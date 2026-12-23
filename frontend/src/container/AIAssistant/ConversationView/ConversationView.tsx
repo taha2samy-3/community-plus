@@ -1,0 +1,209 @@
+import { useCallback, useLayoutEffect, useState } from 'react';
+import cx from 'classnames';
+import type { ManualReferenceDTO } from '@signozhq/noz-client';
+
+import logEvent from 'api/common/logEvent';
+
+import ChatInput from '../components/ChatInput';
+import ConversationSkeleton from '../components/ConversationSkeleton';
+import VirtualizedMessages from '../components/VirtualizedMessages';
+import { AIAssistantEvents } from '../events';
+import { useAIAssistantAnalyticsContext } from '../hooks/useAIAssistantAnalyticsContext';
+import { useSendMessage } from '../hooks/useSendMessage';
+import { useAIAssistantStore } from '../store/useAIAssistantStore';
+import { MessageAttachment } from '../types';
+import { useVariant } from '../VariantContext';
+
+import styles from './ConversationView.module.scss';
+import { usePageContext } from './usePageContext';
+
+const SNAKE_PLACEHOLDER = 'Playing Snake · Esc to quit';
+
+interface ConversationViewProps {
+	conversationId: string;
+}
+
+export default function ConversationView({
+	conversationId,
+}: ConversationViewProps): JSX.Element {
+	const variant = useVariant();
+	const isCompact = variant === 'panel';
+	const isFullPage = variant === 'page';
+
+	const [isPlayingSnake, setIsPlayingSnake] = useState(false);
+	const [inputFocusRequest, setInputFocusRequest] = useState(0);
+	const handleSnakeGameChange = useCallback((isPlaying: boolean): void => {
+		setIsPlayingSnake(isPlaying);
+		if (!isPlaying) {
+			setInputFocusRequest((n) => n + 1);
+		}
+	}, []);
+
+	const conversation = useAIAssistantStore(
+		(s) => s.conversations[conversationId],
+	);
+	const isStreamingHere = useAIAssistantStore(
+		(s) => s.streams[conversationId]?.isStreaming ?? false,
+	);
+	const isLoadingThread = useAIAssistantStore((s) =>
+		s.loadingThreadIds.includes(conversationId),
+	);
+	const pendingApprovalHere = useAIAssistantStore(
+		(s) => s.streams[conversationId]?.pendingApproval ?? null,
+	);
+	const pendingClarificationHere = useAIAssistantStore(
+		(s) => s.streams[conversationId]?.pendingClarification ?? null,
+	);
+	const sendMessage = useSendMessage();
+	const cancelStream = useAIAssistantStore((s) => s.cancelStream);
+	const analyticsCtx = useAIAssistantAnalyticsContext(conversationId);
+
+	const hasUnreadReply = useAIAssistantStore((s) =>
+		s.unreadReplyIds.includes(conversationId),
+	);
+	const markReplyRead = useAIAssistantStore((s) => s.markReplyRead);
+	// Layout effect: clears before paint, so the strip tab never flashes for an on-screen reply.
+	useLayoutEffect(() => {
+		if (hasUnreadReply) {
+			markReplyRead(conversationId);
+		}
+	}, [hasUnreadReply, conversationId, markReplyRead]);
+
+	const { page, dismiss, buildContext } = usePageContext();
+
+	const handleSend = useCallback(
+		(
+			text: string,
+			attachments?: MessageAttachment[],
+			mentions?: ManualReferenceDTO[],
+		) => {
+			const context = buildContext(mentions);
+			const hasAuto = Boolean(context?.page);
+			const hasManual = Boolean(context?.mentions);
+			let contextType: 'manual' | 'auto' | 'both' | undefined;
+			if (hasAuto && hasManual) {
+				contextType = 'both';
+			} else if (hasAuto) {
+				contextType = 'auto';
+			} else if (hasManual) {
+				contextType = 'manual';
+			}
+			void logEvent(AIAssistantEvents.MessageSent, {
+				...analyticsCtx,
+				queryLength: text.length,
+				hasContext: hasAuto || hasManual,
+				contextType,
+				respondingToClarification: Boolean(pendingClarificationHere),
+			});
+			void sendMessage(text, { attachments, context });
+		},
+		[sendMessage, buildContext, analyticsCtx, pendingClarificationHere],
+	);
+
+	// When the current reply began, kept with the stream so a reopened view carries on from it.
+	const streamStartedAt = useAIAssistantStore((s) => {
+		const stream = s.streams[conversationId];
+		return stream?.isStreaming ? stream.startedAt : null;
+	});
+
+	const handleCancel = useCallback(() => {
+		void logEvent(AIAssistantEvents.CancelClicked, {
+			threadId: analyticsCtx.threadId,
+			secondsSinceStart:
+				streamStartedAt !== null
+					? Math.round((Date.now() - streamStartedAt) / 1000)
+					: null,
+		});
+		cancelStream(conversationId);
+	}, [cancelStream, conversationId, analyticsCtx.threadId, streamStartedAt]);
+
+	const messages = conversation?.messages ?? [];
+	const showDisclaimer = messages.length > 0;
+	const inputDisabled = isPlayingSnake || isLoadingThread;
+	const sendDisabled =
+		isStreamingHere ||
+		Boolean(pendingApprovalHere) ||
+		Boolean(pendingClarificationHere);
+	let inputDisabledTooltip: string | undefined;
+	if (isPlayingSnake) {
+		inputDisabledTooltip = SNAKE_PLACEHOLDER;
+	} else if (isStreamingHere) {
+		inputDisabledTooltip = 'Wait for the response to finish';
+	} else if (isLoadingThread) {
+		inputDisabledTooltip = 'Wait for the conversation to load';
+	} else if (pendingApprovalHere) {
+		inputDisabledTooltip = 'Approve or reject the pending action first';
+	} else if (pendingClarificationHere) {
+		inputDisabledTooltip = 'Answer the pending question first';
+	}
+
+	const conversationClass = cx(styles.conversation, {
+		[styles.fullPage]: isFullPage,
+	});
+	const inputWrapperClass = cx(styles.inputWrapper, {
+		[styles.compact]: isCompact,
+		[styles.fullPage]: isFullPage,
+	});
+	const disclaimerClass = cx(styles.disclaimer, {
+		[styles.compact]: isCompact,
+	});
+
+	// Cover the gap between rehydrate (empty primed entry) and the first
+	// loadThread response. `isHydrating` is set on the rehydrated conversation
+	// and cleared once fetchThreads resolves; `isLoadingThread` covers the
+	// per-thread fetch that follows. Together they keep the skeleton visible
+	// for persisted chats without flashing it on freshly-created ones.
+	const isHydrating = Boolean(conversation?.isHydrating);
+	if ((isLoadingThread || isHydrating) && messages.length === 0) {
+		return (
+			<div className={conversationClass}>
+				<ConversationSkeleton />
+				<div className={inputWrapperClass}>
+					<ChatInput
+						key={conversationId}
+						onSend={handleSend}
+						disabled
+						disabledTooltip="Wait for the conversation to load"
+						page={page}
+						onDismissPage={dismiss}
+					/>
+				</div>
+			</div>
+		);
+	}
+
+	return (
+		<div className={conversationClass} data-testid="ai-conversation-view">
+			<VirtualizedMessages
+				key={conversationId}
+				conversationId={conversationId}
+				messages={messages}
+				isStreaming={isStreamingHere}
+				onSnakeGameChange={handleSnakeGameChange}
+				onSendSuggestedPrompt={handleSend}
+			/>
+			{showDisclaimer && (
+				<div className={disclaimerClass} role="note" aria-live="polite">
+					SigNoz AI can make mistakes. Please double-check responses.
+				</div>
+			)}
+			<div className={inputWrapperClass}>
+				<ChatInput
+					key={conversationId}
+					onSend={handleSend}
+					onCancel={handleCancel}
+					disabled={inputDisabled}
+					sendDisabled={sendDisabled}
+					disabledTooltip={inputDisabledTooltip}
+					placeholder={isPlayingSnake ? SNAKE_PLACEHOLDER : undefined}
+					focusRequest={inputFocusRequest}
+					isStreaming={isStreamingHere}
+					streamStartedAt={streamStartedAt}
+					showNozPeek={messages.length === 0 && !isStreamingHere}
+					page={page}
+					onDismissPage={dismiss}
+				/>
+			</div>
+		</div>
+	);
+}

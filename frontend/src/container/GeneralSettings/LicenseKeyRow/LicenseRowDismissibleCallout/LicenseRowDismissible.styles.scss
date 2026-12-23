@@ -1,0 +1,12 @@
+.license-key-callout {
+	margin: var(--spacing-4) var(--spacing-6);
+	width: auto !important;
+
+	.license-key-callout__description {
+		display: flex;
+		align-items: baseline;
+		gap: var(--spacing-2);
+		min-width: 0;
+		flex-wrap: wrap;
+	}
+}

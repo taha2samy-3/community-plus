@@ -1,0 +1,28 @@
+.fieldLabel {
+	composes: fieldLabel from '../../shared.module.scss';
+}
+
+.drawerSection {
+	composes: drawerSection from '../../shared.module.scss';
+}
+
+.patternBox {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-4);
+	padding: var(--spacing-6);
+	border-radius: 6px;
+	border: 1px solid var(--l2-border);
+}
+
+.patternChips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--spacing-4) var(--spacing-3);
+}
+
+.patternAdd {
+	display: flex;
+	gap: var(--spacing-3);
+	--button-flex-shrink: 0;
+}

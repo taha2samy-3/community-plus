@@ -1,0 +1,118 @@
+.qb-trace-operator {
+	padding: 8px;
+	display: flex;
+	gap: 8px;
+
+	&.non-list-view {
+		padding-left: 40px;
+		position: relative;
+		// The query rail runs past the add buttons into this section; the fields' fill is translucent.
+		background: var(--query-builder-v2-surface);
+		box-shadow: 0 -16px 0 0 var(--query-builder-v2-surface);
+
+		&::before {
+			content: '';
+			position: absolute;
+			top: 24px;
+			left: 12px;
+			height: 88px;
+			width: 1px;
+			background: repeating-linear-gradient(
+				to bottom,
+				var(--l2-border),
+				var(--l2-border) 4px,
+				transparent 4px,
+				transparent 8px
+			);
+		}
+	}
+
+	&-arrow {
+		position: relative;
+		&::before {
+			content: '';
+			position: absolute;
+			top: 16px;
+			transform: translateY(-50%);
+			left: -26px;
+			height: 1px;
+			width: 20px;
+			background: repeating-linear-gradient(
+				to right,
+				var(--l2-border),
+				var(--l2-border) 4px,
+				transparent 4px,
+				transparent 8px
+			);
+		}
+
+		&::after {
+			content: '';
+			position: absolute;
+			top: 16px;
+			left: -10px;
+			transform: translateY(-50%);
+			height: 4px;
+			width: 4px;
+			border-radius: 50%;
+			background-color: var(--l2-border);
+		}
+	}
+
+	&-container {
+		flex: 1;
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+	}
+
+	&-aggregation-container {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+	}
+
+	&-add-ons-container {
+		width: 100%;
+		display: flex;
+		flex-direction: row;
+		gap: 16px;
+	}
+
+	&-label-with-input {
+		position: relative;
+		display: flex;
+		align-items: center;
+		flex-direction: row;
+
+		border-radius: 2px;
+		border: 1px solid var(--query-builder-v2-border-color, var(--l2-border));
+		background: var(--query-builder-v2-background-color, var(--input-background));
+
+		// The field draws one outline around the label and the editor, so the
+		// editor inside draws none
+		.qb-trace-operator-editor-container {
+			flex: 1;
+			--query-builder-v2-border-color: transparent;
+			--query-builder-v2-background-color: transparent;
+			.cm-activeLine > span {
+				font-size: 12px;
+			}
+		}
+
+		.label {
+			align-self: stretch;
+			display: flex;
+			align-items: center;
+			color: var(--l2-foreground);
+			white-space: nowrap;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			padding: 0px 8px;
+			border-right: 1px solid
+				var(--query-builder-v2-border-color, var(--l2-border));
+			font-size: 12px;
+			font-weight: 300;
+		}
+	}
+}

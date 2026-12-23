@@ -1,0 +1,27 @@
+.tab {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	padding: 16px 0;
+}
+
+// Break between labels, never inside one.
+.attributesCell {
+	--typography-overflow-wrap: normal;
+}
+
+.volumeCell {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.empty {
+	padding: 32px 16px;
+	text-align: center;
+}
+
+.unavailable {
+	padding: 48px 16px;
+	text-align: center;
+}

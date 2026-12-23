@@ -1,0 +1,14 @@
+[data-run-query-btn] {
+	--button-min-width: 150px;
+	--button-flex-shrink: 0;
+}
+.cmd-hint {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	padding: 2px 4px;
+	border-radius: 4px;
+	//not using var here to support opacity 60%. To be handled at design system level.
+	background: color-mix(in srgb, var(--l1-background) 60%, transparent);
+	color: var(--l1-foreground);
+}

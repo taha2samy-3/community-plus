@@ -1,0 +1,169 @@
+.onboarding-questionaire-container {
+	width: 100%;
+	display: flex;
+	margin: 0 auto;
+	align-items: center;
+	flex-direction: column;
+	justify-content: center;
+	min-height: 100%;
+
+	.onboarding-questionaire-content {
+		width: 100%;
+		max-width: 576px;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 0;
+
+		.questions-container {
+			width: 100%;
+			max-width: 576px;
+			display: flex;
+			flex-direction: column;
+			align-items: center;
+			gap: 32px;
+		}
+
+		.onboarding-header-section {
+			display: flex;
+			flex-direction: column;
+			align-items: center;
+			gap: 8px;
+			width: 100%;
+			padding: 0 24px;
+
+			.onboarding-header-icon {
+				width: 32px;
+				height: 32px;
+				font-size: 24px;
+				display: flex;
+				align-items: center;
+				justify-content: center;
+				line-height: 1;
+			}
+
+			.onboarding-header-title {
+				margin: 0;
+			}
+
+			.onboarding-header-subtitle {
+				max-width: 528px;
+				margin: 0;
+			}
+		}
+
+		.questions-form-container {
+			width: 100%;
+			display: flex;
+			flex-direction: column;
+			gap: 24px;
+		}
+
+		.questions-form {
+			width: 100%;
+			display: flex;
+			padding: 24px;
+			flex-direction: column;
+			align-items: stretch;
+			gap: 24px;
+			border-radius: 4px;
+			border: 1px solid var(--l2-border);
+			background: var(--l2-background);
+
+			&.invite-team-members-form {
+				padding-right: 12px;
+
+				.form-group {
+					gap: 24px !important;
+				}
+			}
+		}
+
+		.question-label {
+			color: var(--l1-foreground);
+			font-variant-numeric: slashed-zero;
+			font-weight: 600;
+			line-height: 100%;
+			letter-spacing: -0.065px;
+		}
+
+		.onboarding-buttons-container {
+			width: 100%;
+			display: flex;
+			flex-direction: column;
+			gap: 8px;
+		}
+
+		.form-group {
+			display: flex;
+			flex-direction: column;
+			align-items: flex-start;
+			gap: 12px;
+			align-self: stretch;
+
+			// RadioGroup lays its items out in a single grid column and has no prop for a
+			// second one; the onboarding options are short enough to pair up.
+			[role='radiogroup'] {
+				width: 100%;
+				grid-template-columns: 1fr 1fr;
+			}
+		}
+
+		.slider-container {
+			width: calc(100% - 16px);
+		}
+
+		.question {
+			font-family: Inter, sans-serif;
+			color: var(--l1-foreground);
+			font-variant-numeric: slashed-zero;
+			font-weight: 600;
+			line-height: 100%;
+			letter-spacing: -0.065px;
+
+			display: flex;
+			align-items: center;
+			gap: 8px;
+			margin-bottom: 4px;
+		}
+
+		.question-slider {
+			color: var(--l1-foreground);
+			font-variant-numeric: slashed-zero;
+			line-height: 100%;
+			letter-spacing: -0.065px;
+			display: flex;
+			align-items: center;
+			gap: 4px;
+			white-space: nowrap;
+		}
+
+		.checkbox-grid {
+			display: flex;
+			flex-direction: column;
+			gap: 0;
+			margin-top: 0;
+			width: 100%;
+		}
+
+		.checkbox-item {
+			display: flex;
+			flex-direction: row;
+			align-items: center;
+			gap: 8px;
+			height: 32px;
+			padding: 0;
+			width: 100%;
+
+			&.checkbox-item-others {
+				.onboarding-questionaire-other-input {
+					display: flex;
+					align-items: center;
+					flex: 1 0 0;
+					min-width: 0;
+				}
+			}
+		}
+	}
+}

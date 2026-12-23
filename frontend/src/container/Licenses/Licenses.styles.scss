@@ -1,0 +1,27 @@
+.licenses-page {
+	.licenses-page-header {
+		border-bottom: 1px solid var(--l1-border);
+		background: var(--l1-background);
+		backdrop-filter: blur(20px);
+
+		.licenses-page-header-title {
+			color: var(--l1-foreground);
+			background: var(--l1-background);
+			border-right: 1px solid var(--l1-border);
+			text-align: center;
+			line-height: 14px;
+			letter-spacing: 0.4px;
+
+			display: flex;
+			align-items: center;
+			gap: 8px;
+			padding: 16px;
+		}
+	}
+
+	.licenses-page-content-container {
+		display: flex;
+		flex-direction: row;
+		align-items: flex-start;
+	}
+}

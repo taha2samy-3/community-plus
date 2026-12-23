@@ -1,0 +1,10 @@
+/* Overlay stays below content */
+[data-slot='dialog-overlay'] {
+	z-index: 1000 !important;
+}
+
+/* Dialog content always above overlay */
+[data-slot='dialog-content'] {
+	position: fixed;
+	z-index: 1001 !important;
+}

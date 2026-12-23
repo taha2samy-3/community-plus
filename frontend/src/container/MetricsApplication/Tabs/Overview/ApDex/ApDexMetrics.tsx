@@ -1,0 +1,96 @@
+import { ReactNode, useMemo } from 'react';
+import { useAppParams } from 'lib/router/useAppParams';
+import Space from 'periscope/components/Space/Space';
+import { Typography } from '@signozhq/ui/typography';
+import TextToolTip from 'components/TextToolTip';
+import {
+	apDexToolTipText,
+	apDexToolTipUrl,
+	apDexToolTipUrlText,
+} from 'constants/apDex';
+import { PANEL_TYPES } from 'constants/queryBuilder';
+import Graph from 'container/WidgetCard/Card';
+import DisplayThreshold from 'container/WidgetCard/Header/DisplayThreshold';
+import {
+	GraphTitle,
+	SERVICE_CHART_ID,
+	SERVICE_DETAIL_DRILLDOWN_ENABLED,
+} from 'container/MetricsApplication/constant';
+import { getWidgetQueryBuilder } from 'container/MetricsApplication/MetricsApplication.factory';
+import { apDexMetricsQueryBuilderQueries } from 'container/MetricsApplication/MetricsPageQueries/OverviewQueries';
+import { EQueryType } from 'types/common/dashboard';
+import { v4 as uuid } from 'uuid';
+import { ApDexDataSwitcherProps } from './types';
+
+function ApDexMetrics({
+	thresholdValue,
+	onDragSelect,
+	tagFilterItems,
+	topLevelOperationsRoute,
+	handleGraphClick,
+}: ApDexDataSwitcherProps): JSX.Element {
+	const { servicename: encodedServiceName } = useAppParams<'servicename'>();
+	const servicename = decodeURIComponent(encodedServiceName || '');
+	const apDexMetricsWidget = useMemo(
+		() =>
+			getWidgetQueryBuilder({
+				query: {
+					queryType: EQueryType.QUERY_BUILDER,
+					promql: [],
+					builder: apDexMetricsQueryBuilderQueries({
+						servicename,
+						tagFilterItems,
+						topLevelOperationsRoute,
+						threshold: thresholdValue || 0,
+					}),
+					clickhouse_sql: [],
+					id: uuid(),
+				},
+				title: (
+					<Space>
+						<Typography
+							variant="paragraph"
+							size="base"
+							weight="regular"
+							color="inherit"
+							as="span"
+							textOverflow="wrap"
+						>
+							{GraphTitle.APDEX}
+						</Typography>
+						<TextToolTip
+							text={apDexToolTipText}
+							url={apDexToolTipUrl}
+							useFilledIcon={false}
+							urlText={apDexToolTipUrlText}
+						/>
+					</Space>
+				),
+				panelTypes: PANEL_TYPES.TIME_SERIES,
+				id: SERVICE_CHART_ID.apdex,
+			}),
+		[servicename, tagFilterItems, thresholdValue, topLevelOperationsRoute],
+	);
+
+	const threshold: ReactNode = useMemo(() => {
+		if (thresholdValue) {
+			return <DisplayThreshold threshold={thresholdValue} />;
+		}
+		return null;
+	}, [thresholdValue]);
+
+	const isQueryEnabled = topLevelOperationsRoute.length > 0;
+
+	return (
+		<Graph
+			widget={apDexMetricsWidget}
+			onDragSelect={onDragSelect}
+			onClickHandler={handleGraphClick('ApDex')}
+			threshold={threshold}
+			isQueryEnabled={isQueryEnabled}
+			enableDrillDown={SERVICE_DETAIL_DRILLDOWN_ENABLED}
+		/>
+	);
+}
+
+export default ApDexMetrics;

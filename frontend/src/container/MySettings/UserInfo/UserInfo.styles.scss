@@ -1,0 +1,84 @@
+.userInfo-label {
+	min-width: 150px;
+}
+
+.userInfo-value {
+	min-width: 20rem;
+}
+
+.user-info-container {
+	border: 1px solid var(--l1-border);
+	background: var(--l2-background);
+	border-radius: 3px;
+	padding: 16px;
+
+	.user-info-card {
+		display: flex;
+		flex-direction: row;
+		gap: 16px;
+	}
+
+	.user-info-header {
+		font-size: 13px;
+		font-weight: 600;
+	}
+
+	.user-info {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+
+		flex: 1;
+
+		.user-name {
+			color: var(--l1-foreground);
+			font-weight: 500;
+			line-height: 20px; /* 142.857% */
+			letter-spacing: -0.07px;
+		}
+
+		.user-info-subsection {
+			display: flex;
+			flex-direction: row;
+			gap: 20px;
+
+			.user-email {
+				display: flex;
+				align-items: center;
+				gap: 8px;
+
+				color: var(--l2-foreground);
+				line-height: 20px; /* 142.857% */
+				letter-spacing: -0.07px;
+			}
+		}
+	}
+
+	.user-info-update-section {
+		display: flex;
+		flex-direction: row;
+		gap: 8px;
+		justify-content: flex-end;
+		flex-wrap: wrap;
+
+		flex: 1;
+	}
+}
+
+.update-name-input {
+	margin-top: 8px;
+	display: flex;
+	gap: 8px;
+}
+
+.reset-password-container {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+
+	.password-error-text {
+		font-size: var(--label-small-400-font-size);
+		color: var(--bg-cherry-400);
+		margin-top: 2px;
+	}
+}

@@ -1,0 +1,114 @@
+[data-testid='log-detail-drawer'] {
+	--drawer-extra-wide-max-inline-size: 60vw;
+	--drawer-body-padding: 0 var(--spacing-8);
+	// OverlayScrollbar owns the scroll. A native scrollbar here changes the
+	// body width when it toggles and shifts the header grid.
+	--drawer-body-overflow-y: hidden;
+}
+
+.log-detail-drawer-query-container {
+	margin-bottom: 16px;
+}
+
+.log-detail-drawer__content {
+	min-height: 100%;
+
+	.log-detail-drawer__log {
+		width: 100%;
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		position: relative;
+		margin-top: 16px;
+
+		.log-body {
+			font-family: 'SF Mono';
+			font-family: var(--code-base-400-font-family);
+
+			font-size: var(--code-base-400-font-size);
+			line-height: 18px;
+			letter-spacing: -0.07px;
+			white-space: nowrap;
+			text-overflow: ellipsis;
+			overflow: hidden;
+			color: var(--l2-foreground);
+			opacity: 0.6;
+		}
+
+		.log-type-indicator {
+			height: 24px;
+			border: 2px solid var(--l1-border);
+			border-radius: 5px;
+			margin-left: 0;
+
+			&.INFO {
+				border-color: var(--l1-border);
+			}
+
+			&.WARNING {
+				border-color: var(--bg-amber-400);
+			}
+
+			&.ERROR {
+				border-color: var(--danger-background);
+			}
+		}
+
+		.log-overflow-shadow {
+			background: linear-gradient(
+				270deg,
+				var(--drawer-background) 10.4%,
+				transparent 100%
+			);
+
+			width: 196px;
+			position: absolute;
+			right: 0;
+		}
+	}
+
+	.log-detail-drawer__section-divider {
+		height: 8px;
+		margin: 12px 0;
+		background-image:
+			radial-gradient(circle, var(--l3-border) 1px, transparent 1px),
+			radial-gradient(circle, var(--l3-border) 1px, transparent 1px);
+		background-size: 6px 2px;
+		background-position:
+			left top,
+			left bottom;
+		background-repeat: repeat-x;
+	}
+
+	.tabs-and-search {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		margin: 16px 0;
+
+		.log-detail-drawer__actions {
+			display: flex;
+			gap: 4px;
+		}
+	}
+
+	.view-title {
+		display: flex;
+		gap: var(--margin-2);
+		align-items: center;
+		justify-content: center;
+		font-size: var(--label-small-400-font-size);
+	}
+
+	.log-detail-drawer__footer-hint {
+		position: sticky;
+		bottom: 0;
+		left: 0;
+		right: 0;
+		padding: 8px 16px;
+		text-align: left;
+		color: var(--l3-foreground);
+		background: var(--drawer-background);
+		z-index: 10;
+	}
+}

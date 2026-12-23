@@ -1,0 +1,37 @@
+@use '../../styles/scrollbar' as *;
+
+.members-settings-page {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-8);
+	padding: var(--padding-4) var(--padding-2) var(--padding-6) var(--padding-4);
+	height: 100%;
+	overflow-y: auto;
+
+	@include custom-scrollbar;
+}
+
+.members-settings {
+	&__header {
+		display: flex;
+		flex-direction: column;
+		gap: var(--spacing-2);
+	}
+
+	&__title {
+		font-size: var(--label-large-500-font-size);
+		font-weight: var(--label-large-500-font-weight);
+		color: var(--l1-foreground);
+		letter-spacing: -0.09px;
+		line-height: var(--label-large-500-line-height);
+		margin: 0;
+	}
+
+	&__subtitle {
+		color: var(--foreground);
+		letter-spacing: -0.07px;
+		line-height: var(--paragraph-base-400-line-height);
+		margin-bottom: var(--spacing-8);
+		margin-top: 0;
+	}
+}

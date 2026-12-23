@@ -1,0 +1,67 @@
+.add-key-modal {
+	&__form {
+		display: flex;
+		flex-direction: column;
+		gap: var(--spacing-8);
+	}
+
+	&__field {
+		display: flex;
+		flex-direction: column;
+		gap: var(--spacing-4);
+	}
+
+	&__label {
+		font-size: var(--paragraph-base-400-font-size);
+		color: var(--foreground);
+		line-height: var(--paragraph-base-400-line-height);
+		letter-spacing: -0.07px;
+	}
+
+	&__datepicker {
+		width: 100%;
+		height: 32px;
+	}
+
+	&__key-display {
+		display: flex;
+		align-items: center;
+		height: 32px;
+		background: var(--l3-background);
+		border: 1px solid var(--l3-border);
+		border-radius: 2px;
+		overflow: hidden;
+		padding-right: 8px;
+	}
+
+	&__key-text {
+		flex: 1;
+		min-width: 0;
+		padding: 0 var(--padding-2);
+		font-size: var(--code-base-400-font-size);
+		color: var(--l1-foreground);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		font-family: monospace;
+	}
+
+	&__expiry-meta {
+		display: flex;
+		flex-direction: column;
+		gap: var(--spacing-2);
+	}
+
+	&__callout-wrapper {
+		display: flex;
+	}
+
+	&__expiry-label {
+		font-size: var(--uppercase-small-500-font-size);
+		font-weight: var(--uppercase-small-500-font-weight);
+		color: var(--foreground);
+		letter-spacing: 0.48px;
+		text-transform: uppercase;
+		margin-bottom: var(--spacing-4);
+	}
+}

@@ -1,0 +1,134 @@
+import type { Meta, StoryObj } from '@storybook/react-vite';
+
+import { storyMocks } from '@/storybook/controls/defineStoryMocks';
+
+import {
+	createRole,
+	enterUnknownRelation,
+	expandAllCards,
+	grantLogsReadToAll,
+	openTelemetryKeyDropdown,
+	openTelemetrySelectorWizard,
+	scopeTelemetryKeyToService,
+	showJsonEditor,
+	updateRoleDescription,
+} from './__story_mockdata__/roleEditor.play';
+import {
+	roleEditorMocks,
+	type RoleEditorArgs,
+} from './RoleEditor.stories.mocks';
+
+import SettingsPage from '../../../Settings';
+
+const pageStory = storyMocks(roleEditorMocks, { layout: 'app' });
+
+/**
+ * Creating or editing a custom role, through the permission wizard or the JSON
+ * editor. Gated on authz permissions.
+ *
+ * Route: `/settings/roles/new` and `/settings/roles/:roleId/edit`.
+ */
+const meta = {
+	title: 'Pages/Settings/Role Editor',
+	tags: ['authz', 'beta', 'play'],
+	component: SettingsPage,
+	...pageStory,
+	parameters: { ...pageStory.parameters },
+} satisfies Meta<RoleEditorArgs>;
+
+export default meta;
+
+type Story = StoryObj<RoleEditorArgs>;
+
+/**
+ * Writing a role from scratch: a name, and a card per resource where each verb
+ * is granted over everything, over named objects, or not at all.
+ */
+export const Default: Story = {};
+
+/** The same editor over a role that already grants a good deal. */
+export const EditExisting: Story = {
+	args: { mode: 'edit' },
+};
+
+/** Loading: the role being edited is still on its way, so the editor holds a skeleton. */
+export const Loading: Story = {
+	args: { mode: 'edit', dataState: 'loading' },
+};
+
+/** The JSON the API stores, which is the other way the same grant is written. */
+export const JsonEditor: Story = {
+	args: { mode: 'edit', editor: 'json' },
+	play: showJsonEditor,
+};
+
+/**
+ * A grant whose relation the schema does not list, which schema validation
+ * underlines and reports under the editor, keeping the role from being saved.
+ */
+export const JsonUnknownRelation: Story = {
+	args: { mode: 'edit', editor: 'json' },
+	play: enterUnknownRelation,
+};
+
+/**
+ * An unlicensed instance, where custom roles do not exist: the editor refuses
+ * rather than letting a role be written that cannot be saved.
+ */
+export const Unlicensed: Story = {
+	args: { license: 'community-enterprise' },
+};
+
+/**
+ * The selector hint on the resource cards, held open: the tallest tooltip in
+ * settings, two lines of prose around a docs link. It only exists on a verb
+ * scoped to named objects that already has some, so this edits a role that
+ * grants those and expands every card to reach them.
+ */
+export const Tooltips: Story = {
+	args: { tooltipsOpen: true, mode: 'edit' },
+	play: expandAllCards,
+};
+
+/** The copy action over the JSON editor, which the resource cards replace. */
+export const TooltipsInJsonEditor: Story = {
+	args: { tooltipsOpen: true, mode: 'edit', editor: 'json' },
+	play: showJsonEditor,
+};
+
+/** The Logs card's first verb granted over everything instead of nothing. */
+export const PermissionEditorScope: Story = {
+	play: grantLogsReadToAll,
+};
+
+/** The selector wizard, opened from a Logs verb scoped to named objects. */
+export const TelemetrySelectorWizard: Story = {
+	play: openTelemetrySelectorWizard,
+};
+
+/** The Key dropdown open, showing the three supported telemetry grant keys. */
+export const TelemetryKeyDropdown: Story = {
+	play: openTelemetryKeyDropdown,
+};
+
+/** A service-name key picked with a value: the selector rebuilds to match. */
+export const TelemetryKeyScoped: Story = {
+	play: scopeTelemetryKeyToService,
+};
+
+/**
+ * A new role saved: the toast confirming it. Set Saving the role to `error` or
+ * `loading` to see the page instead.
+ */
+export const RoleCreatedToast: Story = {
+	play: createRole,
+};
+
+/**
+ * An existing role's description changed and saved: the toast confirming it.
+ * Set Saving the role to `error` or `loading` to see the page instead.
+ */
+export const RoleUpdatedToast: Story = {
+	args: { mode: 'edit' },
+	play: updateRoleDescription,
+};

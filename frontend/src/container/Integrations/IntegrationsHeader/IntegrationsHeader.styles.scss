@@ -1,0 +1,36 @@
+.integrations-header {
+	.integrations-header__subrow {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 16px;
+		flex-wrap: wrap;
+		margin-top: 4px;
+	}
+
+	.integrations-search-request-container {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin-top: 16px;
+	}
+
+	.integrations-search-input {
+		flex: 1;
+	}
+}
+
+.request-integration-form {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+
+.request-integration-form-title {
+	color: var(--l1-foreground);
+	font-family: Inter;
+	font-size: 13px;
+	font-style: normal;
+	font-weight: 400;
+	line-height: 20px; /* 142.857% */
+}

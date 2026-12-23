@@ -1,0 +1,71 @@
+@use '../../_shimmer' as *;
+
+// The row a run of thinking + tool-call steps folds behind: the running step, then a summary.
+.activityGroup {
+	width: 100%;
+}
+
+.activityHeader {
+	display: flex;
+	align-items: center;
+	gap: 3px;
+	width: fit-content;
+	max-width: 100%;
+	padding: 0;
+	background: transparent;
+	border: none;
+	font: inherit;
+	cursor: pointer;
+	color: var(--l2-foreground);
+	user-select: none;
+	transition: color 0.12s ease;
+	text-align: left;
+
+	&:hover {
+		color: var(--l1-foreground);
+	}
+}
+
+.activitySummary {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: var(--label-small-500-font-size);
+	font-weight: var(--label-small-500-font-weight);
+	line-height: 18px;
+	letter-spacing: -0.005em;
+}
+
+.toggleChevron {
+	flex-shrink: 0;
+	color: inherit;
+}
+
+.activityBody {
+	display: flex;
+	flex-direction: column;
+	padding: var(--spacing-2) 0;
+}
+
+.soloBody {
+	padding: var(--spacing-2) 0 var(--spacing-2) var(--spacing-4);
+}
+
+.soloThought {
+	margin: 0;
+	font-size: var(--paragraph-base-400-font-size);
+	line-height: var(--line-height-20);
+	letter-spacing: -0.005em;
+	color: var(--l2-foreground);
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+// While Noz works, the row names the step it's on.
+.live .activitySummary {
+	font-size: var(--paragraph-base-400-font-size);
+	font-weight: var(--paragraph-base-400-font-weight);
+	line-height: var(--line-height-20);
+	@include shimmer-text(var(--l3-foreground), var(--l1-foreground));
+}

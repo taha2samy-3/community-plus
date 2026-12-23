@@ -1,0 +1,70 @@
+// Laid out like the message list, so the thread lands where its placeholder was.
+.thread {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	padding: var(--spacing-8) 0 var(--spacing-32);
+	overflow: hidden;
+}
+
+.message {
+	display: flex;
+	padding: var(--spacing-4) var(--spacing-8);
+
+	.compact & {
+		padding: var(--spacing-3);
+	}
+
+	// As wide as the full-page input; the extra 32px is the rows' own gutters.
+	.fullPage & {
+		width: 100%;
+		max-width: calc(var(--noz-page-column) + 32px);
+		margin: 0 auto;
+	}
+}
+
+.user {
+	justify-content: flex-end;
+}
+
+.userBubble {
+	display: flex;
+	max-width: 80%;
+	padding: var(--spacing-4) var(--spacing-6);
+	border-radius: var(--radius-3);
+	background: var(--l3-background-60);
+}
+
+// Bare lines of text, inset like a reply.
+.reply {
+	display: flex;
+	flex-direction: column;
+	width: 80%;
+	padding: 0 var(--spacing-4);
+
+	.compact & {
+		width: 90%;
+	}
+
+	.fullPage & {
+		width: 100%;
+		padding: 0 0 0 var(--spacing-5);
+	}
+}
+
+// A bar in the middle of a 20px line, the height of the text it stands in for.
+.line {
+	margin-block: 5px;
+	--skeleton-input-sm-height: 10px;
+	--skeleton-border-radius: var(--radius-1);
+	--skeleton-background: color-mix(
+		in srgb,
+		var(--l1-foreground),
+		transparent 92%
+	);
+	--skeleton-active-band-color: color-mix(
+		in srgb,
+		var(--l1-foreground),
+		transparent 92%
+	);
+}

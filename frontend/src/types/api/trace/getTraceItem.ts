@@ -1,0 +1,17 @@
+export type Span = [
+	number,
+	string,
+	string,
+	string,
+	string,
+	string,
+	string,
+	string[],
+	string[],
+	string[],
+	string[],
+	boolean,
+	string,
+	string,
+	string,
+];
