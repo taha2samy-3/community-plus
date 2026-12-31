@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from 'tests/test-utils';
 
 import NavItem from '../NavItem';
-import type { SidebarItem } from '../sideNav.types';
+import type { SidebarItem } from '../../sideNav.types';
 
 const item: SidebarItem = {
 	key: '/logs/logs-explorer',

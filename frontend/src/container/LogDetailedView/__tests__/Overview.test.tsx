@@ -203,9 +203,7 @@ describe('Overview long values', () => {
 			act(() => {
 				jest.advanceTimersByTime(2000);
 			});
-			await waitFor(() =>
-				expect(copyButton).toHaveTextContent('Copy full value'),
-			);
+			await waitFor(() => expect(copyButton).toHaveTextContent('Copy full value'));
 
 			await user.click(screen.getByTestId('log-text-value-body-toggle'));
 			await user.click(copyButton);

@@ -39,6 +39,15 @@ describe('getNavItemHref', () => {
 		expect(getNavItemHref('/alerts?tab=Channels')).toBe('/alerts?tab=Channels');
 	});
 
+	it('carries over the shared filters of the current page', () => {
+		expect(
+			getNavItemHref('/services', {
+				search: '?resourceAttribute=abc&page=2',
+			}),
+		).toBe('/services?resourceAttribute=abc');
+		expect(getNavItemHref('/services', { search: '?page=2' })).toBe('/services');
+	});
+
 	it('returns undefined for non-route actions', () => {
 		expect(getNavItemHref('quick-search')).toBeUndefined();
 		expect(getNavItemHref('chat-support')).toBeUndefined();

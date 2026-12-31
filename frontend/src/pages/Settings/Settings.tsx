@@ -309,7 +309,7 @@ function SettingsPage(): JSX.Element {
 									<NavItem
 										key={item.key}
 										item={item}
-										href={getNavItemHref(item.key)}
+										href={getNavItemHref(item.key, { search })}
 										isActive={isActiveNavItem(item.key as string)}
 										isDisabled={false}
 										showIcon={false}

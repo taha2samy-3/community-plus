@@ -761,6 +761,7 @@ function SideNav({ isPinned }: { isPinned: boolean }): JSX.Element {
 					key={item.key || index}
 					item={item}
 					href={getNavItemHref(item.key, {
+						search,
 						settingsKey: ROUTES.SETTINGS,
 						settingsRoute,
 						aiAssistantKey: aiAssistantMenuItem.key,

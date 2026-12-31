@@ -1,3 +1,5 @@
+import { routeConfig } from './config';
+
 export const getQueryString = (
 	availableParams: string[],
 	params: URLSearchParams,
@@ -21,6 +23,8 @@ export const buildNavUrl = (key: string, queryString: string[]): string => {
 };
 
 export interface NavItemHrefOptions {
+	/** Search of the current page. Shared filters are carried over from it. */
+	search?: string;
 	settingsKey?: string;
 	settingsRoute?: string;
 	aiAssistantKey?: string;
@@ -35,11 +39,12 @@ export const getNavItemHref = (
 	if (typeof key !== 'string') {
 		return undefined;
 	}
-	if (options.settingsKey && options.settingsRoute && key === options.settingsKey) {
+	if (
+		options.settingsKey &&
+		options.settingsRoute &&
+		key === options.settingsKey
+	) {
 		return options.settingsRoute;
-	}
-	if (key === 'quick-search') {
-		return undefined;
 	}
 	if (
 		options.aiAssistantKey &&
@@ -52,5 +57,12 @@ export const getNavItemHref = (
 			options.aiAssistantConversationId,
 		);
 	}
-	return key.startsWith('/') ? key : undefined;
+	if (!key.startsWith('/')) {
+		return undefined;
+	}
+	const sharedFilters = getQueryString(
+		routeConfig[key] ?? [],
+		new URLSearchParams(options.search),
+	).filter(Boolean);
+	return sharedFilters.length ? buildNavUrl(key, sharedFilters) : key;
 };
