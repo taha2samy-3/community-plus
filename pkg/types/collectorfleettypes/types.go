@@ -136,8 +136,13 @@ type GettableCluster struct {
 	State          string                      `json:"state"`
 	LastSeenAt     *time.Time                  `json:"lastSeenAt,omitempty"`
 	Collectors     []GettableCollectorInstance `json:"collectors,omitempty"`
-	CreatedAt      time.Time                   `json:"createdAt"`
-	UpdatedAt      time.Time                   `json:"updatedAt"`
+	// ConfigVersion is 0 until a config is applied for the first time.
+	ConfigVersion int    `json:"configVersion"`
+	ConfigState   string `json:"configState"`
+	// UnappliedChanges tells that the sources or the cluster changed after ConfigVersion.
+	UnappliedChanges bool      `json:"unappliedChanges"`
+	CreatedAt        time.Time `json:"createdAt"`
+	UpdatedAt        time.Time `json:"updatedAt"`
 }
 
 type GettableClusterWithToken struct {

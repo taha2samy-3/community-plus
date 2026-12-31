@@ -1,11 +1,13 @@
 package collectorfleet
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -168,6 +170,50 @@ func TestUISecrets_EncryptedNeverReturnedAndScopedPerCluster(t *testing.T) {
 	h.FetchClusterSecrets(rrOK, reqOK)
 	assert.Equal(t, http.StatusOK, rrOK.Code)
 	assert.Equal(t, "no-store", rrOK.Header().Get("Cache-Control"))
+
+	rrTar := httptest.NewRecorder()
+	reqTar := httptest.NewRequest(http.MethodGet, "/api/v1/collectors/opamp/secrets?format=tar", nil)
+	reqTar.Header.Set("Authorization", "Bearer "+clusterA.Token)
+	h.FetchClusterSecrets(rrTar, reqTar)
+	archive := tar.NewReader(rrTar.Body)
+	header, err := archive.Next()
+	require.NoError(t, err)
+	assert.Equal(t, "pay-token", header.Name)
+	content, err := io.ReadAll(archive)
+	require.NoError(t, err)
+	assert.Equal(t, "rotated-secret-a", string(content))
+	_, err = archive.Next()
+	assert.ErrorIs(t, err, io.EOF)
+}
+
+func TestClusterView_ShowsUnappliedChanges(t *testing.T) {
+	ctx := t.Context()
+	svc, _, orgA, _ := newTestFleet(t)
+	created, err := svc.CreateCluster(ctx, orgA, &collectorfleettypes.PostableCluster{Name: "prod"})
+	require.NoError(t, err)
+	unapplied := func() bool {
+		clusters, err := svc.ListClusters(ctx, orgA)
+		require.NoError(t, err)
+		return clusters[0].UnappliedChanges
+	}
+	assert.False(t, unapplied(), "an empty cluster has nothing to apply")
+
+	_, err = svc.CreateSource(ctx, orgA, &collectorfleettypes.PostableSource{
+		Kind:       "prometheus",
+		Name:       "payments",
+		Spec:       collectorfleettypes.PrometheusSourceSpec{Targets: []string{"payments:9090"}},
+		ClusterIDs: []string{created.ID.StringValue()},
+	})
+	require.NoError(t, err)
+	assert.True(t, unapplied())
+
+	_, err = svc.ApplyClusterConfig(ctx, orgA, "admin", created.ID)
+	require.NoError(t, err)
+	assert.False(t, unapplied())
+
+	_, err = svc.UpdateCluster(ctx, orgA, created.ID, &collectorfleettypes.UpdatableCluster{Name: "prod", DataEndpoint: "https://ingest:4318"})
+	require.NoError(t, err)
+	assert.True(t, unapplied())
 }
 
 func makeTSResp(series []*qbtypes.TimeSeries) *qbtypes.QueryRangeResponse {

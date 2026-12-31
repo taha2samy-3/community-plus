@@ -3009,6 +3009,576 @@ components:
       required:
       - config
       type: object
+    CollectorfleettypesGettableCluster:
+      properties:
+        collectorCount:
+          type: integer
+        collectors:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesGettableCollectorInstance'
+          type: array
+        configState:
+          type: string
+        configVersion:
+          type: integer
+        connectedCount:
+          type: integer
+        createdAt:
+          format: date-time
+          type: string
+        dataEndpoint:
+          type: string
+        id:
+          type: string
+        lastSeenAt:
+          format: date-time
+          nullable: true
+          type: string
+        name:
+          type: string
+        orgId:
+          type: string
+        state:
+          type: string
+        unappliedChanges:
+          type: boolean
+        updatedAt:
+          format: date-time
+          type: string
+      type: object
+    CollectorfleettypesGettableClusterWithToken:
+      properties:
+        collectorCount:
+          type: integer
+        collectors:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesGettableCollectorInstance'
+          type: array
+        configState:
+          type: string
+        configVersion:
+          type: integer
+        connectedCount:
+          type: integer
+        createdAt:
+          format: date-time
+          type: string
+        dataEndpoint:
+          type: string
+        id:
+          type: string
+        lastSeenAt:
+          format: date-time
+          nullable: true
+          type: string
+        name:
+          type: string
+        orgId:
+          type: string
+        state:
+          type: string
+        token:
+          type: string
+        unappliedChanges:
+          type: boolean
+        updatedAt:
+          format: date-time
+          type: string
+      type: object
+    CollectorfleettypesGettableCollectorInstance:
+      properties:
+        clusterId:
+          type: string
+        configError:
+          type: string
+        configHash:
+          type: string
+        configState:
+          type: string
+        id:
+          type: string
+        instanceUid:
+          type: string
+        lastError:
+          type: string
+        lastSeenAt:
+          format: date-time
+          type: string
+        state:
+          type: string
+        version:
+          type: string
+      type: object
+    CollectorfleettypesGettableConfigVersion:
+      properties:
+        clusterId:
+          type: string
+        createdAt:
+          format: date-time
+          type: string
+        createdBy:
+          type: string
+        hash:
+          type: string
+        id:
+          type: string
+        state:
+          type: string
+        updatedAt:
+          format: date-time
+          type: string
+        version:
+          type: integer
+        yaml:
+          type: string
+      type: object
+    CollectorfleettypesGettableSecret:
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        fileName:
+          type: string
+        filePath:
+          type: string
+        hasValue:
+          type: boolean
+        id:
+          type: string
+        kind:
+          type: string
+        name:
+          type: string
+        orgId:
+          type: string
+        updatedAt:
+          format: date-time
+          type: string
+        usedBy:
+          items:
+            type: string
+          nullable: true
+          type: array
+      type: object
+    CollectorfleettypesGettableSource:
+      properties:
+        clusterIds:
+          items:
+            type: string
+          nullable: true
+          type: array
+        createdAt:
+          format: date-time
+          type: string
+        enabled:
+          type: boolean
+        id:
+          type: string
+        kind:
+          type: string
+        name:
+          type: string
+        orgId:
+          type: string
+        spec:
+          $ref: '#/components/schemas/CollectorfleettypesPrometheusSourceSpec'
+        updatedAt:
+          format: date-time
+          type: string
+        yaml:
+          type: string
+      type: object
+    CollectorfleettypesMetricPreviewRequest:
+      properties:
+        clusterName:
+          type: string
+        jobName:
+          type: string
+        limit:
+          type: integer
+        metricName:
+          type: string
+        rules:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesMetricProcessingRule'
+          nullable: true
+          type: array
+        samples:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesMetricSample'
+          type: array
+        window:
+          type: string
+      type: object
+    CollectorfleettypesMetricPreviewResponse:
+      properties:
+        afterCount:
+          type: integer
+        beforeCount:
+          type: integer
+        diffs:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesMetricSampleDiff'
+          nullable: true
+          type: array
+        droppedCount:
+          type: integer
+        error:
+          type: string
+        generatedYaml:
+          type: string
+        reductionPercent:
+          format: double
+          type: number
+        sampleSource:
+          type: string
+        uniqueSeriesAfter:
+          type: integer
+        uniqueSeriesBefore:
+          type: integer
+      type: object
+    CollectorfleettypesMetricProcessingRule:
+      properties:
+        label:
+          type: string
+        match:
+          type: string
+        target:
+          type: string
+        type:
+          type: string
+        value:
+          type: string
+      type: object
+    CollectorfleettypesMetricSample:
+      properties:
+        labels:
+          additionalProperties:
+            type: string
+          type: object
+        name:
+          type: string
+        timestamp:
+          format: date-time
+          type: string
+        value:
+          format: double
+          type: number
+      type: object
+    CollectorfleettypesMetricSampleDiff:
+      properties:
+        after:
+          $ref: '#/components/schemas/CollectorfleettypesMetricSample'
+        before:
+          $ref: '#/components/schemas/CollectorfleettypesMetricSample'
+        changes:
+          items:
+            type: string
+          type: array
+        dropped:
+          type: boolean
+      type: object
+    CollectorfleettypesPostableCluster:
+      properties:
+        dataEndpoint:
+          type: string
+        name:
+          type: string
+      type: object
+    CollectorfleettypesPostableSecret:
+      properties:
+        fileName:
+          type: string
+        kind:
+          type: string
+        name:
+          type: string
+        value:
+          type: string
+      type: object
+    CollectorfleettypesPostableSource:
+      properties:
+        clusterIds:
+          items:
+            type: string
+          nullable: true
+          type: array
+        enabled:
+          nullable: true
+          type: boolean
+        kind:
+          type: string
+        name:
+          type: string
+        spec:
+          $ref: '#/components/schemas/CollectorfleettypesPrometheusSourceSpec'
+      type: object
+    CollectorfleettypesPreviewSourceRequest:
+      properties:
+        kind:
+          type: string
+        name:
+          type: string
+        spec:
+          $ref: '#/components/schemas/CollectorfleettypesPrometheusSourceSpec'
+      type: object
+    CollectorfleettypesPreviewSourceResponse:
+      properties:
+        errors:
+          items:
+            type: string
+          type: array
+        valid:
+          type: boolean
+        yaml:
+          type: string
+      type: object
+    CollectorfleettypesPrometheusSourceSpec:
+      properties:
+        authKind:
+          type: string
+        caFile:
+          type: string
+        certFile:
+          type: string
+        clientId:
+          type: string
+        keyFile:
+          type: string
+        labels:
+          additionalProperties:
+            type: string
+          type: object
+        metricsPath:
+          type: string
+        scheme:
+          type: string
+        scrapeInterval:
+          type: string
+        scrapeTimeout:
+          type: string
+        secretName:
+          type: string
+        targets:
+          items:
+            type: string
+          nullable: true
+          type: array
+        tokenUrl:
+          type: string
+        username:
+          type: string
+      type: object
+    CollectorfleettypesRestoreVersionRequest:
+      properties:
+        version:
+          type: integer
+      type: object
+    CollectorfleettypesSampleMetricPoint:
+      properties:
+        cluster:
+          type: string
+        labels:
+          additionalProperties:
+            type: string
+          type: object
+        name:
+          type: string
+        timestamp:
+          format: date-time
+          type: string
+        value:
+          format: double
+          type: number
+      type: object
+    CollectorfleettypesSourceStatusResponse:
+      properties:
+        checkedAt:
+          format: date-time
+          type: string
+        error:
+          type: string
+        jobName:
+          type: string
+        receivingData:
+          type: boolean
+        sampleMetrics:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesSampleMetricPoint'
+          nullable: true
+          type: array
+        sourceId:
+          type: string
+        targets:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesTargetScrapeStatus'
+          nullable: true
+          type: array
+        targetsTotal:
+          type: integer
+        targetsUp:
+          type: integer
+        window:
+          type: string
+      type: object
+    CollectorfleettypesTargetScrapeStatus:
+      properties:
+        cluster:
+          type: string
+        instance:
+          type: string
+        lastScrapeAt:
+          format: date-time
+          nullable: true
+          type: string
+        samplesScraped:
+          nullable: true
+          type: number
+        scrapeDurationSeconds:
+          nullable: true
+          type: number
+        state:
+          type: string
+        up:
+          nullable: true
+          type: boolean
+      type: object
+    CollectorfleettypesTracePreviewRequest:
+      properties:
+        filter:
+          type: string
+        limit:
+          type: integer
+        rules:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesTraceProcessingRule'
+          nullable: true
+          type: array
+        service:
+          type: string
+        spans:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesTraceSampleSpan'
+          type: array
+        window:
+          type: string
+      type: object
+    CollectorfleettypesTracePreviewResponse:
+      properties:
+        afterCount:
+          type: integer
+        beforeCount:
+          type: integer
+        diffs:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesTraceSpanDiff'
+          nullable: true
+          type: array
+        droppedCount:
+          type: integer
+        error:
+          type: string
+        generatedYaml:
+          type: string
+        notes:
+          items:
+            type: string
+          type: array
+        reductionPercent:
+          format: double
+          type: number
+        sampleSource:
+          type: string
+      type: object
+    CollectorfleettypesTraceProcessingRule:
+      properties:
+        keepErrors:
+          type: boolean
+        key:
+          type: string
+        minDurationMs:
+          format: double
+          type: number
+        nameMatch:
+          type: string
+        samplePercent:
+          format: double
+          type: number
+        service:
+          type: string
+        target:
+          type: string
+        type:
+          type: string
+        value:
+          type: string
+      type: object
+    CollectorfleettypesTraceSampleSpan:
+      properties:
+        attributes:
+          additionalProperties: {}
+          type: object
+        durationMs:
+          format: double
+          type: number
+        kind:
+          type: string
+        name:
+          type: string
+        serviceName:
+          type: string
+        spanId:
+          type: string
+        statusCode:
+          type: string
+        timestamp:
+          format: date-time
+          type: string
+        traceId:
+          type: string
+      type: object
+    CollectorfleettypesTraceSpanDiff:
+      properties:
+        after:
+          $ref: '#/components/schemas/CollectorfleettypesTraceSampleSpan'
+        before:
+          $ref: '#/components/schemas/CollectorfleettypesTraceSampleSpan'
+        changes:
+          items:
+            type: string
+          type: array
+        dropped:
+          type: boolean
+        reason:
+          type: string
+      type: object
+    CollectorfleettypesUpdatableCluster:
+      properties:
+        dataEndpoint:
+          type: string
+        name:
+          type: string
+      type: object
+    CollectorfleettypesUpdatableSecret:
+      properties:
+        value:
+          type: string
+      type: object
+    CollectorfleettypesUpdatableSource:
+      properties:
+        clusterIds:
+          items:
+            type: string
+          nullable: true
+          type: array
+        enabled:
+          nullable: true
+          type: boolean
+        name:
+          type: string
+        spec:
+          $ref: '#/components/schemas/CollectorfleettypesPrometheusSourceSpec'
+      type: object
     CommonJSONRef:
       properties:
         $ref:
@@ -15749,6 +16319,1308 @@ paths:
       summary: Get service
       tags:
       - cloudintegration
+      x-signoz-stability: alpha
+  /api/v1/collectors/clusters:
+    get:
+      deprecated: false
+      description: Returns collector clusters and their live state for the organization.
+      operationId: ListCollectorClusters
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    items:
+                      $ref: '#/components/schemas/CollectorfleettypesGettableCluster'
+                    nullable: true
+                    type: array
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: List collector clusters
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+    post:
+      deprecated: false
+      description: Creates a collector cluster and returns its OpAMP bearer token
+        once.
+      operationId: CreateCollectorCluster
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CollectorfleettypesPostableCluster'
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesGettableClusterWithToken'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Create collector cluster
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/clusters/{id}:
+    delete:
+      deprecated: false
+      description: Deletes a collector cluster and disconnects its active collectors.
+      operationId: DeleteCollectorCluster
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Delete collector cluster
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+    get:
+      deprecated: false
+      description: Returns one collector cluster and its collector instances.
+      operationId: GetCollectorCluster
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesGettableCluster'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Get collector cluster
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+    put:
+      deprecated: false
+      description: Updates a collector cluster's name and data endpoint.
+      operationId: UpdateCollectorCluster
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CollectorfleettypesUpdatableCluster'
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesGettableCluster'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Update collector cluster
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/clusters/{id}/apply:
+    post:
+      deprecated: false
+      description: Builds a merged collector YAML for the cluster's enabled sources,
+        saves a new version, and pushes it over OpAMP.
+      operationId: ApplyCollectorClusterConfig
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesGettableConfigVersion'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Apply cluster collector configuration
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/clusters/{id}/token:
+    post:
+      deprecated: false
+      description: Replaces the cluster's OpAMP token, disconnects active collectors,
+        and returns the new token once.
+      operationId: RotateCollectorClusterToken
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesGettableClusterWithToken'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Rotate collector cluster token
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/clusters/{id}/versions:
+    get:
+      deprecated: false
+      description: Returns configuration version history for the cluster. YAML is
+        omitted for viewers.
+      operationId: ListCollectorClusterVersions
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    items:
+                      $ref: '#/components/schemas/CollectorfleettypesGettableConfigVersion'
+                    nullable: true
+                    type: array
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: List cluster config versions
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+    post:
+      deprecated: false
+      description: When version > 0, copies that version's YAML into a new version
+        and pushes it; otherwise builds and applies the current enabled sources.
+      operationId: CreateOrRestoreCollectorClusterVersion
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CollectorfleettypesRestoreVersionRequest'
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesGettableConfigVersion'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Apply new config version or restore an earlier one
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/preview/metrics:
+    post:
+      deprecated: false
+      description: Read-only simulation of drop/keep/label rules against live or provided
+        metric samples. YAML is omitted for viewers.
+      operationId: PreviewCollectorMetricRules
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CollectorfleettypesMetricPreviewRequest'
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesMetricPreviewResponse'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Preview metric processing rules against sample series
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/preview/traces:
+    post:
+      deprecated: false
+      description: Read-only simulation of span filter, attribute, redaction, and
+        tail sampling rules against live or provided spans. YAML is omitted for viewers.
+      operationId: PreviewCollectorTraceRules
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CollectorfleettypesTracePreviewRequest'
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesTracePreviewResponse'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Preview trace processing rules against sample spans
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/secrets:
+    get:
+      deprecated: false
+      description: Returns secret names, kinds, file paths, and referencing sources.
+        Values are never returned.
+      operationId: ListCollectorSecrets
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    items:
+                      $ref: '#/components/schemas/CollectorfleettypesGettableSecret'
+                    nullable: true
+                    type: array
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: List collector secrets
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+    post:
+      deprecated: false
+      description: Stores an encrypted UI secret or a Kubernetes Secret file reference.
+        Values are never returned.
+      operationId: CreateCollectorSecret
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CollectorfleettypesPostableSecret'
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesGettableSecret'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Create collector secret
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/secrets/{id}:
+    delete:
+      deprecated: false
+      description: Deletes a secret that is not referenced by any source.
+      operationId: DeleteCollectorSecret
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Delete collector secret
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+    put:
+      deprecated: false
+      description: Replaces the encrypted value of a UI secret without returning it.
+      operationId: ReplaceCollectorSecret
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CollectorfleettypesUpdatableSecret'
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesGettableSecret'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Replace collector secret value
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/sources:
+    get:
+      deprecated: false
+      description: Returns configured scrape sources and their generated YAML.
+      operationId: ListCollectorSources
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    items:
+                      $ref: '#/components/schemas/CollectorfleettypesGettableSource'
+                    nullable: true
+                    type: array
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: List collector sources
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+    post:
+      deprecated: false
+      description: Creates a Prometheus scrape source linked to clusters.
+      operationId: CreateCollectorSource
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CollectorfleettypesPostableSource'
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesGettableSource'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Create collector source
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/sources/{id}:
+    delete:
+      deprecated: false
+      description: Deletes a scrape source and its cluster links.
+      operationId: DeleteCollectorSource
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Delete collector source
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+    get:
+      deprecated: false
+      description: Returns one scrape source by id.
+      operationId: GetCollectorSource
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesGettableSource'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Get collector source
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+    put:
+      deprecated: false
+      description: Updates a scrape source and its assigned clusters.
+      operationId: UpdateCollectorSource
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CollectorfleettypesUpdatableSource'
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesGettableSource'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Update collector source
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/sources/{id}/status:
+    get:
+      deprecated: false
+      description: Queries up, scrape_duration_seconds, scrape_samples_scraped, and
+        sample metric values for the source job.
+      operationId: GetCollectorSourceStatus
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesSourceStatusResponse'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Check collector source scrape status and values
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/sources/preview:
+    post:
+      deprecated: false
+      description: Validates a source and returns generated collector YAML without
+        saving.
+      operationId: PreviewCollectorSource
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CollectorfleettypesPreviewSourceRequest'
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesPreviewSourceResponse'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Preview collector source YAML
+      tags:
+      - collectors
       x-signoz-stability: alpha
   /api/v1/complete/google:
     get:

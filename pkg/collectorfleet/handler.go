@@ -1,10 +1,14 @@
 package collectorfleet
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"net/http"
+	"sort"
 	"time"
 
+	"github.com/SigNoz/signoz/pkg/errors"
 	"github.com/SigNoz/signoz/pkg/http/binding"
 	"github.com/SigNoz/signoz/pkg/http/render"
 	"github.com/SigNoz/signoz/pkg/types/authtypes"
@@ -189,7 +193,7 @@ func (h *handler) ApplyClusterConfig(rw http.ResponseWriter, r *http.Request) {
 		render.Error(rw, err)
 		return
 	}
-	ver, err := h.service.ApplyClusterConfig(ctx, orgID, claims.IdentityID(), clusterID)
+	ver, err := h.service.ApplyClusterConfig(ctx, orgID, createdBy(claims), clusterID)
 	if err != nil {
 		render.Error(rw, err)
 		return
@@ -242,9 +246,9 @@ func (h *handler) CreateOrRestoreClusterVersion(rw http.ResponseWriter, r *http.
 	}
 	var ver *collectorfleettypes.GettableConfigVersion
 	if req.Version > 0 {
-		ver, err = h.service.RestoreClusterVersion(ctx, orgID, claims.IdentityID(), clusterID, req.Version)
+		ver, err = h.service.RestoreClusterVersion(ctx, orgID, createdBy(claims), clusterID, req.Version)
 	} else {
-		ver, err = h.service.ApplyClusterConfig(ctx, orgID, claims.IdentityID(), clusterID)
+		ver, err = h.service.ApplyClusterConfig(ctx, orgID, createdBy(claims), clusterID)
 	}
 	if err != nil {
 		render.Error(rw, err)
@@ -515,7 +519,47 @@ func (h *handler) FetchClusterSecrets(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rw.Header().Set("Cache-Control", "no-store")
+	if r.URL.Query().Get("format") == "tar" {
+		writeSecretsTar(rw, bundle.Secrets)
+		return
+	}
 	render.Success(rw, http.StatusOK, bundle)
+}
+
+// writeSecretsTar lets a collector container store the files with wget and tar alone.
+func writeSecretsTar(rw http.ResponseWriter, secrets map[string]string) {
+	names := make([]string, 0, len(secrets))
+	for name := range secrets {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var buf bytes.Buffer
+	archive := tar.NewWriter(&buf)
+	for _, name := range names {
+		value := secrets[name]
+		header := &tar.Header{Name: name, Mode: 0o600, Size: int64(len(value))}
+		if err := archive.WriteHeader(header); err != nil {
+			render.Error(rw, errors.WrapInternalf(err, errors.CodeInternal, "failed to pack secrets"))
+			return
+		}
+		if _, err := archive.Write([]byte(value)); err != nil {
+			render.Error(rw, errors.WrapInternalf(err, errors.CodeInternal, "failed to pack secrets"))
+			return
+		}
+	}
+	if err := archive.Close(); err != nil {
+		render.Error(rw, errors.WrapInternalf(err, errors.CodeInternal, "failed to pack secrets"))
+		return
+	}
+	rw.Header().Set("Content-Type", "application/x-tar")
+	_, _ = rw.Write(buf.Bytes())
+}
+
+func createdBy(claims authtypes.Claims) string {
+	if claims.Email != "" {
+		return claims.Email
+	}
+	return claims.IdentityID()
 }
 
 func orgIDFromContext(ctx context.Context) (valuer.UUID, error) {

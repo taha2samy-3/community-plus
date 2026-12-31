@@ -165,6 +165,9 @@ func (s *service) ListClusters(ctx context.Context, orgID valuer.UUID) ([]collec
 	out := make([]collectorfleettypes.GettableCluster, len(clusters))
 	for i, c := range clusters {
 		out[i] = s.buildClusterView(c, byCluster[c.ID.StringValue()], false)
+		if err := s.addConfigStatus(ctx, c, &out[i]); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }
@@ -179,6 +182,9 @@ func (s *service) GetCluster(ctx context.Context, orgID, id valuer.UUID) (*colle
 		return nil, err
 	}
 	view := s.buildClusterView(*cluster, instances, true)
+	if err := s.addConfigStatus(ctx, *cluster, &view); err != nil {
+		return nil, err
+	}
 	return &view, nil
 }
 
@@ -202,6 +208,9 @@ func (s *service) UpdateCluster(ctx context.Context, orgID, id valuer.UUID, req 
 		return nil, err
 	}
 	view := s.buildClusterView(*cluster, instances, true)
+	if err := s.addConfigStatus(ctx, *cluster, &view); err != nil {
+		return nil, err
+	}
 	return &view, nil
 }
 
@@ -304,6 +313,44 @@ func (s *service) buildClusterView(cluster collectorfleettypes.CollectorCluster,
 	return view
 }
 
+// addConfigStatus fills in what the collectors of a cluster were last told to run.
+func (s *service) addConfigStatus(ctx context.Context, cluster collectorfleettypes.CollectorCluster, view *collectorfleettypes.GettableCluster) error {
+	sources, err := s.store.ListEnabledSourcesForCluster(ctx, cluster.ID)
+	if err != nil {
+		return err
+	}
+	latest, err := s.store.GetLatestConfigVersion(ctx, cluster.ID)
+	if err != nil {
+		if !errors.Ast(err, errors.TypeNotFound) {
+			return err
+		}
+		view.UnappliedChanges = len(sources) > 0
+		return nil
+	}
+	view.ConfigVersion = latest.Version
+	view.ConfigState = latest.State
+	_, hash, err := s.renderClusterConfig(ctx, cluster, sources)
+	// A config that cannot be built is reported by Apply, and must not hide the cluster.
+	view.UnappliedChanges = err != nil || hash != latest.Hash
+	return nil
+}
+
+func (s *service) renderClusterConfig(ctx context.Context, cluster collectorfleettypes.CollectorCluster, sources []collectorfleettypes.CollectorSource) (string, string, error) {
+	secretFiles, err := s.secretFileMap(ctx, cluster.OrgID)
+	if err != nil {
+		return "", "", err
+	}
+	configSources := make([]collectorfleettypes.ClusterConfigSource, 0, len(sources))
+	for _, src := range sources {
+		var spec collectorfleettypes.PrometheusSourceSpec
+		if err := json.Unmarshal([]byte(src.Spec), &spec); err != nil {
+			return "", "", errors.WrapInternalf(err, errors.CodeInternal, "failed to decode source spec for %q", src.Name)
+		}
+		configSources = append(configSources, collectorfleettypes.ClusterConfigSource{Name: src.Name, Spec: spec})
+	}
+	return collectorfleettypes.BuildClusterCollectorYAML(cluster, configSources, secretFiles)
+}
+
 func (s *service) ApplyClusterConfig(ctx context.Context, orgID valuer.UUID, userID string, clusterID valuer.UUID) (*collectorfleettypes.GettableConfigVersion, error) {
 	cluster, err := s.store.GetCluster(ctx, orgID, clusterID)
 	if err != nil {
@@ -313,19 +360,7 @@ func (s *service) ApplyClusterConfig(ctx context.Context, orgID valuer.UUID, use
 	if err != nil {
 		return nil, err
 	}
-	secretFiles, err := s.secretFileMap(ctx, orgID)
-	if err != nil {
-		return nil, err
-	}
-	configSources := make([]collectorfleettypes.ClusterConfigSource, 0, len(sources))
-	for _, src := range sources {
-		var spec collectorfleettypes.PrometheusSourceSpec
-		if err := json.Unmarshal([]byte(src.Spec), &spec); err != nil {
-			return nil, errors.WrapInternalf(err, errors.CodeInternal, "failed to decode source spec for %q", src.Name)
-		}
-		configSources = append(configSources, collectorfleettypes.ClusterConfigSource{Name: src.Name, Spec: spec})
-	}
-	yamlStr, hashHex, err := collectorfleettypes.BuildClusterCollectorYAML(*cluster, configSources, secretFiles)
+	yamlStr, hashHex, err := s.renderClusterConfig(ctx, *cluster, sources)
 	if err != nil {
 		return nil, err
 	}
