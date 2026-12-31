@@ -391,8 +391,9 @@ func fingerprint(text []byte) (hash string, empty bool) {
 	return hex.EncodeToString(sum[:8]), leaves == 0
 }
 
-// volatile fields differ between two identical requests.
-var volatile = map[string]bool{"meta": true, "durationMs": true, "rowsScanned": true, "bytesScanned": true, "stepIntervals": true}
+// volatile fields differ between two identical requests, or, like the opaque
+// nextCursor, between two versions that return the same rows.
+var volatile = map[string]bool{"meta": true, "nextCursor": true, "durationMs": true, "rowsScanned": true, "bytesScanned": true, "stepIntervals": true}
 
 func canonicalize(value any, leaves *int) string {
 	switch typed := value.(type) {

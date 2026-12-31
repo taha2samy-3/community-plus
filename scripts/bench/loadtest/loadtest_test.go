@@ -31,6 +31,7 @@ func TestFingerprint(t *testing.T) {
 		same bool
 	}{
 		{"OtherTiming", `{"status":"success","data":{"meta":{"durationMs":99},"rows":[{"a":1.00000001,"b":"x"},{"a":2,"b":"y"}]}}`, true},
+		{"OtherCursor", `{"status":"success","data":{"meta":{},"nextCursor":"abc","rows":[{"a":1,"b":"x"},{"a":2,"b":"y"}]}}`, true},
 		{"OtherOrder", `{"status":"success","data":{"meta":{},"rows":[{"b":"y","a":2},{"b":"x","a":1}]}}`, true},
 		{"OtherValue", `{"status":"success","data":{"meta":{},"rows":[{"a":1,"b":"x"},{"a":3,"b":"y"}]}}`, false},
 		{"MissingRow", `{"status":"success","data":{"meta":{},"rows":[{"a":1,"b":"x"}]}}`, false},
