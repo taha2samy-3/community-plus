@@ -1,223 +1,208 @@
-import { fireEvent, render, screen, waitFor } from 'tests/test-utils';
+import {
+	NO_DELAY_USER_EVENT,
+	render,
+	screen,
+	userEvent,
+	waitFor,
+	within,
+} from 'tests/test-utils';
 import * as collectorsApi from 'api/collectors';
 import { USER_ROLES } from 'types/roles';
 
+import ClustersTab from '../components/ClustersTab/ClustersTab';
+import SecretsTab from '../components/SecretsTab/SecretsTab';
+import SourcesTab from '../components/SourcesTab/SourcesTab';
 import CollectorsPage from '../index';
+import { cluster, secret, source, status, version } from './fixtures';
 
 jest.mock('api/collectors');
 
-const mockApi = jest.mocked(collectorsApi);
+const api = jest.mocked(collectorsApi);
 
-const sampleCluster: collectorsApi.CollectorCluster = {
-	id: 'c1',
-	orgId: 'org1',
-	name: 'prod-eu',
-	dataEndpoint: 'https://ingest.example.com:4318',
-	collectorCount: 2,
-	connectedCount: 2,
-	state: 'connected',
-	lastSeenAt: new Date().toISOString(),
-	createdAt: '2027-01-01T00:00:00Z',
-	updatedAt: '2027-01-01T00:00:00Z',
-};
+describe('Collectors', () => {
+	const user = userEvent.setup(NO_DELAY_USER_EVENT);
 
-const sampleSource: collectorsApi.CollectorSource = {
-	id: 's1',
-	orgId: 'org1',
-	kind: 'prometheus',
-	name: 'payments',
-	enabled: true,
-	spec: {
-		targets: ['payments:9090'],
-		metricsPath: '/metrics',
-		scheme: 'https',
-		scrapeInterval: '30s',
-		authKind: 'bearer',
-		secretName: 'payments-token',
-	},
-	clusterIds: ['c1'],
-	yaml: 'receivers:\n  prometheus:\n    config:\n      scrape_configs: []\n',
-	createdAt: '2027-01-01T00:00:00Z',
-	updatedAt: '2027-01-01T00:00:00Z',
-};
-
-const sampleSecret: collectorsApi.CollectorSecret = {
-	id: 'sec1',
-	orgId: 'org1',
-	name: 'payments-token',
-	kind: 'ui',
-	fileName: 'payments-token',
-	filePath: '/etc/signoz-secrets/payments-token',
-	hasValue: true,
-	usedBy: ['payments'],
-	createdAt: '2027-01-01T00:00:00Z',
-	updatedAt: '2027-01-01T00:00:00Z',
-};
-
-const sampleStatus: collectorsApi.SourceStatusResponse = {
-	sourceId: 's1',
-	jobName: 'payments',
-	window: '15m',
-	checkedAt: new Date().toISOString(),
-	receivingData: true,
-	targetsUp: 1,
-	targetsTotal: 1,
-	targets: [
-		{
-			instance: 'payments:9090',
-			state: 'up',
-			up: true,
-			scrapeDurationSeconds: 0.042,
-			samplesScraped: 420,
-			lastScrapeAt: new Date().toISOString(),
-		},
-	],
-	sampleMetrics: [
-		{
-			name: 'http_requests_total',
-			value: 152,
-			labels: { instance: 'payments:9090', method: 'GET' },
-			timestamp: new Date().toISOString(),
-		},
-	],
-};
-
-describe('CollectorsPage', () => {
 	beforeEach(() => {
 		jest.resetAllMocks();
-		mockApi.listClusters.mockResolvedValue([sampleCluster]);
-		mockApi.listSources.mockResolvedValue([sampleSource]);
-		mockApi.listSecrets.mockResolvedValue([sampleSecret]);
-		mockApi.getSourceStatus.mockResolvedValue(sampleStatus);
+		api.listClusters.mockResolvedValue([cluster]);
+		api.listSources.mockResolvedValue([source]);
+		api.listSecrets.mockResolvedValue([secret]);
+		api.getSourceStatus.mockResolvedValue(status);
+		api.getCluster.mockResolvedValue(cluster);
+		api.listClusterVersions.mockResolvedValue([version]);
 	});
 
-	it('displays live Prometheus scrape status, samples, and metric values', async () => {
-		render(<CollectorsPage />);
+	it('does not ask for secrets or offer changes to a viewer', async () => {
+		render(<CollectorsPage />, undefined, { role: USER_ROLES.VIEWER });
 
-		expect(await screen.findByText('payments')).toBeInTheDocument();
-		expect(await screen.findByText('1/1 up')).toBeInTheDocument();
-		expect(screen.getByText('420')).toBeInTheDocument();
-		expect(screen.getByText('42 ms')).toBeInTheDocument();
-
-		fireEvent.click(screen.getByTestId('check-values-payments'));
-		expect(await screen.findByText('http_requests_total')).toBeInTheDocument();
-		expect(screen.getByText('152')).toBeInTheDocument();
-
-		fireEvent.click(screen.getByRole('button', { name: '6h' }));
-		await waitFor(() => {
-			expect(mockApi.getSourceStatus).toHaveBeenCalledWith('s1', '6h', undefined);
-		});
-	});
-
-	it('previews Prometheus YAML without saving', async () => {
-		mockApi.previewSource.mockResolvedValue({
-			valid: true,
-			yaml: 'receivers:\n  prometheus:\n    job_name: api\n',
-		});
-
-		render(<CollectorsPage />);
-		fireEvent.click(await screen.findByTestId('add-prometheus-source-btn'));
-
-		fireEvent.change(screen.getByLabelText('Job name'), {
-			target: { value: 'api' },
-		});
-		fireEvent.change(
-			screen.getByLabelText(/Targets/),
-			{ target: { value: 'api:9090' } },
-		);
-		fireEvent.click(screen.getByRole('button', { name: 'Preview YAML' }));
-
-		expect(await screen.findByText(/job_name: api/)).toBeInTheDocument();
-		expect(mockApi.createSource).not.toHaveBeenCalled();
-	});
-
-	it('manages UI-encrypted secrets without exposing values and disables delete when in use', async () => {
-		mockApi.replaceSecret.mockResolvedValue(sampleSecret);
-		render(<CollectorsPage />, undefined, { role: USER_ROLES.ADMIN });
-
-		fireEvent.click(await screen.findByRole('tab', { name: 'Secrets' }));
-		expect(await screen.findByText('Encrypted')).toBeInTheDocument();
+		expect(await screen.findByTestId('cluster-prod-eu')).toBeInTheDocument();
+		expect(screen.queryByTestId('add-cluster')).not.toBeInTheDocument();
 		expect(
-			screen.getByRole('button', { name: 'Delete payments-token' }),
-		).toBeDisabled();
-
-		fireEvent.click(screen.getByRole('button', { name: 'Replace' }));
-		fireEvent.change(screen.getByLabelText('New value for payments-token'), {
-			target: { value: 'new-token-value' },
-		});
-		fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-
-		await waitFor(() => {
-			expect(mockApi.replaceSecret).toHaveBeenCalledWith('sec1', 'new-token-value');
-		});
-		expect(screen.queryByText('new-token-value')).not.toBeInTheDocument();
+			screen.queryByTestId('delete-cluster-prod-eu'),
+		).not.toBeInTheDocument();
+		expect(api.listSecrets).not.toHaveBeenCalled();
 	});
 
-	it('shows newly issued cluster token once and clears it on dismiss', async () => {
-		mockApi.createCluster.mockResolvedValue({
-			...sampleCluster,
+	it('keeps the token of a new cluster on screen while the list reloads', async () => {
+		api.createCluster.mockResolvedValue({
+			...cluster,
 			id: 'c2',
 			name: 'staging',
 			token: 'sgz_col_once',
 		});
+		render(<CollectorsPage />, undefined, { role: USER_ROLES.ADMIN });
 
-		render(<CollectorsPage />);
-		fireEvent.click(await screen.findByRole('tab', { name: 'Clusters' }));
-		fireEvent.click(await screen.findByRole('button', { name: 'Add cluster' }));
-		fireEvent.change(screen.getByLabelText('Cluster name'), {
-			target: { value: 'staging' },
-		});
-		fireEvent.click(screen.getByRole('button', { name: 'Create cluster' }));
+		await user.click(await screen.findByTestId('add-cluster'));
+		await user.click(screen.getByTestId('cluster-name-field'));
+		await user.paste('staging');
+		await user.click(screen.getByTestId('collectors-form-submit'));
 
-		expect(await screen.findByTestId('cluster-token-notice')).toBeInTheDocument();
-		expect(screen.getByText('sgz_col_once')).toBeInTheDocument();
-
-		fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-		expect(screen.queryByTestId('cluster-token-notice')).not.toBeInTheDocument();
+		const dialog = await screen.findByTestId('install-dialog');
+		await waitFor(() => expect(api.listClusters).toHaveBeenCalledTimes(2));
+		expect(within(dialog).getByTestId('code-block-container')).toHaveTextContent(
+			'SIGNOZ_CLUSTER_TOKEN=sgz_col_once',
+		);
 	});
 
-	it('applies cluster config, shows versions, and restores an earlier version', async () => {
-		const v1: collectorsApi.CollectorConfigVersion = {
-			id: 'v1',
-			clusterId: 'c1',
-			version: 1,
-			yaml: 'receivers:\n  prometheus: {}\n',
-			hash: 'abc123',
-			state: 'applied',
-			createdBy: 'admin',
-			createdAt: new Date().toISOString(),
-			updatedAt: new Date().toISOString(),
-		};
-		mockApi.applyClusterConfig.mockResolvedValue(v1);
-		mockApi.listClusterVersions.mockResolvedValue([v1]);
-		mockApi.restoreClusterVersion.mockResolvedValue({
-			...v1,
-			id: 'v2',
-			version: 2,
-			state: 'sent',
-		});
+	it('offers to apply only when something changed', async () => {
+		api.applyClusterConfig.mockResolvedValue({ ...version, version: 2 });
+		const { rerender } = render(<ClustersTab clusters={[cluster]} isAdmin />);
+		expect(screen.queryByTestId('apply-prod-eu')).not.toBeInTheDocument();
 
-		render(<CollectorsPage />);
-		fireEvent.click(await screen.findByRole('tab', { name: 'Clusters' }));
-		fireEvent.click(await screen.findByRole('button', { name: 'Apply changes' }));
-
-		await waitFor(() => {
-			expect(mockApi.applyClusterConfig).toHaveBeenCalledWith('c1');
-		});
-		expect(await screen.findByText('v1')).toBeInTheDocument();
-		expect(screen.getByText('applied')).toBeInTheDocument();
-
-		fireEvent.click(screen.getByRole('button', { name: 'Restore v1' }));
-		await waitFor(() => {
-			expect(mockApi.restoreClusterVersion).toHaveBeenCalledWith('c1', 1);
-		});
+		rerender(
+			<ClustersTab clusters={[{ ...cluster, unappliedChanges: true }]} isAdmin />,
+		);
+		await user.click(screen.getByTestId('apply-prod-eu'));
+		await waitFor(() =>
+			expect(api.applyClusterConfig).toHaveBeenCalledWith('c1'),
+		);
 	});
 
-	it('hides Secrets tab and skips listSecrets for non-admin viewers', async () => {
-		render(<CollectorsPage />, undefined, { role: USER_ROLES.VIEWER });
+	it('shows why a collector refused its settings', async () => {
+		api.getCluster.mockResolvedValue({
+			...cluster,
+			collectors: [
+				{
+					id: 'i1',
+					clusterId: 'c1',
+					instanceUid: '019a0000-0000-7000-8000-000000000001',
+					version: '0.167.0',
+					state: 'connected',
+					lastSeenAt: '2027-01-01T00:00:00Z',
+					lastError: '',
+					configHash: version.hash,
+					configState: 'failed',
+					configError: 'unknown receiver',
+				},
+			],
+		});
+		render(<ClustersTab clusters={[cluster]} isAdmin />);
 
-		expect(await screen.findByText('payments')).toBeInTheDocument();
-		expect(screen.queryByRole('tab', { name: 'Secrets' })).not.toBeInTheDocument();
-		expect(mockApi.listSecrets).not.toHaveBeenCalled();
+		await user.click(screen.getByTestId('cluster-toggle-prod-eu'));
+		const table = await screen.findByTestId('collectors-table');
+		expect(within(table).getByText('unknown receiver')).toBeInTheDocument();
+		expect(within(table).getByText('v1')).toBeInTheDocument();
+	});
+
+	it('asks before it restores an older version', async () => {
+		api.listClusterVersions.mockResolvedValue([
+			{ ...version, id: 'v2', version: 2 },
+			version,
+		]);
+		api.restoreClusterVersion.mockResolvedValue({ ...version, version: 3 });
+		render(<ClustersTab clusters={[cluster]} isAdmin />);
+
+		await user.click(screen.getByTestId('cluster-toggle-prod-eu'));
+		await user.click(await screen.findByTestId('restore-v1'));
+		expect(api.restoreClusterVersion).not.toHaveBeenCalled();
+		expect(screen.queryByTestId('restore-v2')).not.toBeInTheDocument();
+
+		await user.click(screen.getByTestId('restore-version-confirm'));
+		await waitFor(() =>
+			expect(api.restoreClusterVersion).toHaveBeenCalledWith('c1', 1),
+		);
+	});
+
+	it('keeps the confirmation open when a delete fails', async () => {
+		api.deleteCluster.mockRejectedValue(new Error('still in use'));
+		render(<ClustersTab clusters={[cluster]} isAdmin />);
+
+		await user.click(screen.getByTestId('delete-cluster-prod-eu'));
+		await user.click(screen.getByTestId('delete-cluster-confirm'));
+		expect(await screen.findByTestId('delete-cluster-error')).toHaveTextContent(
+			'still in use',
+		);
+	});
+
+	it('shows the state of a source and the values that arrived', async () => {
+		render(<SourcesTab sources={[source]} clusters={[cluster]} isAdmin />);
+		await waitFor(() =>
+			expect(screen.getByTestId('source-state-payments')).toHaveTextContent(
+				'1/1 up',
+			),
+		);
+
+		await user.click(screen.getByTestId('source-toggle-payments'));
+		const samples = await screen.findByTestId('sample-metrics-table');
+		expect(within(samples).getByText('http_requests_total')).toBeInTheDocument();
+		expect(within(samples).getByText('152')).toBeInTheDocument();
+	});
+
+	it('edits a source without losing the fields that the form does not show', async () => {
+		api.updateSource.mockResolvedValue(source);
+		render(
+			<SourcesTab
+				sources={[source]}
+				clusters={[cluster]}
+				secrets={[secret]}
+				isAdmin
+			/>,
+		);
+
+		await user.click(screen.getByTestId('edit-source-payments'));
+		const targets = screen.getByTestId('source-targets-field');
+		await user.clear(targets);
+		await user.click(targets);
+		await user.paste('payments-v2:9090');
+		await user.click(screen.getByTestId('collectors-form-submit'));
+
+		await waitFor(() =>
+			expect(api.updateSource).toHaveBeenCalledWith('s1', {
+				name: 'payments',
+				enabled: true,
+				clusterIds: ['c1'],
+				spec: { ...source.spec, targets: ['payments-v2:9090'] },
+			}),
+		);
+	});
+
+	it('turns a source off', async () => {
+		api.updateSource.mockResolvedValue({ ...source, enabled: false });
+		render(<SourcesTab sources={[source]} clusters={[cluster]} isAdmin />);
+
+		await user.click(screen.getByTestId('source-enabled-payments'));
+		await waitFor(() =>
+			expect(api.updateSource).toHaveBeenCalledWith(
+				's1',
+				expect.objectContaining({ enabled: false, spec: source.spec }),
+			),
+		);
+	});
+
+	it('replaces a secret and keeps one that is in use', async () => {
+		api.replaceSecret.mockResolvedValue(secret);
+		render(<SecretsTab secrets={[secret]} />);
+		expect(screen.getByTestId('delete-secret-payments-token')).toHaveAttribute(
+			'aria-disabled',
+			'true',
+		);
+
+		await user.click(screen.getByTestId('replace-secret-payments-token'));
+		await user.click(screen.getByTestId('secret-value-field'));
+		await user.paste('new-value');
+		await user.click(screen.getByTestId('collectors-form-submit'));
+		await waitFor(() =>
+			expect(api.replaceSecret).toHaveBeenCalledWith('sec1', 'new-value'),
+		);
 	});
 });

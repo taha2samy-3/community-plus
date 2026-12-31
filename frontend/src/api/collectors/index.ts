@@ -19,6 +19,9 @@ export interface CollectorInstance {
 	state: CollectorState;
 	lastSeenAt: string;
 	lastError: string;
+	configHash: string;
+	configState: ConfigVersionState | '';
+	configError: string;
 }
 
 export interface CollectorCluster {
@@ -31,6 +34,9 @@ export interface CollectorCluster {
 	state: CollectorState;
 	lastSeenAt?: string;
 	collectors?: CollectorInstance[];
+	configVersion: number;
+	configState: ConfigVersionState | '';
+	unappliedChanges: boolean;
 	createdAt: string;
 	updatedAt: string;
 }
@@ -146,6 +152,8 @@ export interface CreateSourceInput {
 	clusterIds: string[];
 }
 
+export type UpdateSourceInput = Omit<CreateSourceInput, 'kind'>;
+
 export interface CreateSecretInput {
 	name: string;
 	kind: SecretKind;
@@ -163,6 +171,15 @@ export const createCluster = async (
 ): Promise<CollectorClusterWithToken> =>
 	unwrap(await axios.post('/collectors/clusters', input));
 
+export const getCluster = async (id: string): Promise<CollectorCluster> =>
+	unwrap(await axios.get(`/collectors/clusters/${id}`));
+
+export const updateCluster = async (
+	id: string,
+	input: CreateClusterInput,
+): Promise<CollectorCluster> =>
+	unwrap(await axios.put(`/collectors/clusters/${id}`, input));
+
 export const rotateClusterToken = async (
 	id: string,
 ): Promise<CollectorClusterWithToken> =>
@@ -179,6 +196,12 @@ export const createSource = async (
 	input: CreateSourceInput,
 ): Promise<CollectorSource> =>
 	unwrap(await axios.post('/collectors/sources', input));
+
+export const updateSource = async (
+	id: string,
+	input: UpdateSourceInput,
+): Promise<CollectorSource> =>
+	unwrap(await axios.put(`/collectors/sources/${id}`, input));
 
 export const deleteSource = async (id: string): Promise<void> => {
 	await axios.delete(`/collectors/sources/${id}`);

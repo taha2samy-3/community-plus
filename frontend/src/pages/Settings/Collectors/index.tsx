@@ -1,128 +1,128 @@
-import { useCallback, useEffect, useState } from 'react';
-import {
-	CollectorCluster,
-	CollectorSecret,
-	CollectorSource,
-	listClusters,
-	listSecrets,
-	listSources,
-} from 'api/collectors';
-import cx from 'classnames';
+import { useCallback, useMemo } from 'react';
+import { CircleAlert } from '@signozhq/icons';
+import { Callout } from '@signozhq/ui/callout';
+import { Tabs } from '@signozhq/ui/tabs';
+import { Typography } from '@signozhq/ui/typography';
+import { parseAsStringLiteral, useQueryState } from 'nuqs';
 import { useAppContext } from 'providers/App/App';
 import { USER_ROLES } from 'types/roles';
 
-import ClustersTab from './components/ClustersTab';
-import ProcessingTab from './components/ProcessingTab';
-import SecretsTab from './components/SecretsTab';
-import SourcesTab from './components/SourcesTab';
+import ClustersTab from './components/ClustersTab/ClustersTab';
+import ProcessingTab from './components/ProcessingTab/ProcessingTab';
+import SecretsTab from './components/SecretsTab/SecretsTab';
+import SourcesTab from './components/SourcesTab/SourcesTab';
+import { COLLECTORS_TABS } from './constants';
+import { useClusters, useSecrets, useSources } from './hooks/useCollectors';
+import { getErrorMessage } from './utils';
 
 import styles from './Collectors.module.scss';
-
-type CollectorsTabKey = 'sources' | 'processing' | 'clusters' | 'secrets';
-
-const TABS: Array<{ key: CollectorsTabKey; label: string }> = [
-	{ key: 'sources', label: 'Sources' },
-	{ key: 'processing', label: 'Processing' },
-	{ key: 'clusters', label: 'Clusters' },
-	{ key: 'secrets', label: 'Secrets' },
-];
 
 function CollectorsPage(): JSX.Element {
 	const { user } = useAppContext();
 	const isAdmin = user.role === USER_ROLES.ADMIN;
-	const [activeTab, setActiveTab] = useState<CollectorsTabKey>('sources');
-	const [clusters, setClusters] = useState<CollectorCluster[]>([]);
-	const [sources, setSources] = useState<CollectorSource[]>([]);
-	const [secrets, setSecrets] = useState<CollectorSecret[]>([]);
-	const [error, setError] = useState<string | null>(null);
-	const [loading, setLoading] = useState(true);
+	const [tab, setTab] = useQueryState(
+		'tab',
+		parseAsStringLiteral(COLLECTORS_TABS).withDefault('clusters'),
+	);
+	const clustersQuery = useClusters();
+	const sourcesQuery = useSources();
+	const secretsQuery = useSecrets(isAdmin);
+	const clusters = clustersQuery.data;
+	const sources = sourcesQuery.data;
+	const secrets = secretsQuery.data;
 
-	const visibleTabs = isAdmin
-		? TABS
-		: TABS.filter((tab) => tab.key !== 'secrets');
+	const handleTabChange = useCallback(
+		(key: string): void => {
+			const next = COLLECTORS_TABS.find((item) => item === key);
+			void setTab(next ?? null);
+		},
+		[setTab],
+	);
 
-	const loadAll = useCallback(async (): Promise<void> => {
-		setLoading(true);
-		setError(null);
-		try {
-			const [clusterList, sourceList, secretList] = await Promise.all([
-				listClusters(),
-				listSources(),
-				isAdmin ? listSecrets() : Promise.resolve([]),
-			]);
-			setClusters(clusterList ?? []);
-			setSources(sourceList ?? []);
-			setSecrets(secretList ?? []);
-		} catch (err) {
-			setError(
-				err instanceof Error ? err.message : 'Failed to load collector settings.',
-			);
-		} finally {
-			setLoading(false);
+	const items = useMemo(() => {
+		const all = [
+			{
+				key: 'clusters',
+				label: 'Clusters',
+				children: <ClustersTab clusters={clusters} isAdmin={isAdmin} />,
+			},
+			{
+				key: 'sources',
+				label: 'Prometheus sources',
+				children: (
+					<SourcesTab
+						sources={sources}
+						clusters={clusters}
+						secrets={secrets}
+						isAdmin={isAdmin}
+					/>
+				),
+			},
+			{
+				key: 'processing',
+				label: 'Processing preview',
+				children: <ProcessingTab />,
+			},
+		];
+		if (isAdmin) {
+			all.push({
+				key: 'secrets',
+				label: 'Secrets',
+				children: <SecretsTab secrets={secrets} />,
+			});
 		}
-	}, [isAdmin]);
+		return all;
+	}, [clusters, sources, secrets, isAdmin]);
 
-	useEffect(() => {
-		if (!isAdmin && activeTab === 'secrets') {
-			setActiveTab('sources');
-		}
-	}, [isAdmin, activeTab]);
-
-	useEffect(() => {
-		void loadAll();
-	}, [loadAll]);
+	const error = clustersQuery.error ?? sourcesQuery.error ?? secretsQuery.error;
 
 	return (
 		<div className={styles.page} data-testid="collectors-page">
 			<header className={styles.header}>
-				<h1 className={styles.title}>Collectors</h1>
-				<p className={styles.subtitle}>
-					Manage cluster collectors, Prometheus scrape sources, and secret values.
-				</p>
+				<Typography
+					as="h1"
+					variant="label"
+					size="large"
+					weight="medium"
+					color="main"
+					textOverflow="wrap"
+				>
+					Collectors
+				</Typography>
+				<Typography
+					as="p"
+					variant="paragraph"
+					size="base"
+					weight="regular"
+					color="secondary"
+					textOverflow="wrap"
+				>
+					Control the OpenTelemetry collectors in your clusters: what they collect,
+					which credentials they use, and which version of the settings they run.
+				</Typography>
 			</header>
 
-			<div className={styles.tabs} role="tablist" aria-label="Collector sections">
-				{visibleTabs.map((tab) => (
-					<button
-						key={tab.key}
-						type="button"
-						role="tab"
-						aria-selected={activeTab === tab.key}
-						className={cx(styles.tab, activeTab === tab.key && styles.tabActive)}
-						onClick={(): void => setActiveTab(tab.key)}
-					>
-						{tab.label}
-					</button>
-				))}
-			</div>
-
-			{error && (
-				<div className={styles.errorBox} role="alert">
-					{error}
-				</div>
+			{Boolean(error) && (
+				<Callout
+					color="danger"
+					size="sm"
+					icon={<CircleAlert />}
+					testId="collectors-error"
+				>
+					{getErrorMessage(error, 'The collector settings could not be loaded.')}
+				</Callout>
 			)}
 
-			{loading ? (
-				<div className={styles.emptyState}>Loading collectors...</div>
-			) : (
-				<>
-					{activeTab === 'sources' && (
-						<SourcesTab
-							sources={sources}
-							clusters={clusters}
-							secrets={secrets}
-							onChanged={loadAll}
-						/>
-					)}
-					{activeTab === 'processing' && <ProcessingTab />}
-					{activeTab === 'clusters' && (
-						<ClustersTab clusters={clusters} onChanged={loadAll} />
-					)}
-					{activeTab === 'secrets' && isAdmin && (
-						<SecretsTab secrets={secrets} onChanged={loadAll} />
-					)}
-				</>
-			)}
+			<Tabs
+				variant="primary"
+				orientation="horizontal"
+				alignment="start"
+				noTabContentPadding
+				value={!isAdmin && tab === 'secrets' ? 'clusters' : tab}
+				onChange={handleTabChange}
+				items={items}
+				testId="collectors-tabs"
+			/>
 		</div>
 	);
 }

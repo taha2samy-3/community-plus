@@ -1,0 +1,151 @@
+import { useState } from 'react';
+import { ChevronDown, ChevronRight, Pencil, Trash2 } from '@signozhq/icons';
+import { Button } from '@signozhq/ui/button';
+import { Switch } from '@signozhq/ui/switch';
+import { toast } from '@signozhq/ui/toast';
+import {
+	CollectorCluster,
+	CollectorSource,
+	updateSource,
+} from 'api/collectors';
+
+import { STATUS_WINDOWS } from '../../constants';
+import {
+	useCollectorMutation,
+	useSourceStatus,
+} from '../../hooks/useCollectors';
+import { getErrorMessage, summarizeSource } from '../../utils';
+import StatusBadge from '../StatusBadge';
+import SourceDetails from './SourceDetails';
+
+import styles from '../../Collectors.module.scss';
+
+const COLUMN_COUNT = 8;
+
+interface SourceRowProps {
+	source: CollectorSource;
+	clusters: CollectorCluster[];
+	isAdmin: boolean;
+	onEdit: (source: CollectorSource) => void;
+	onDelete: (source: CollectorSource) => void;
+}
+
+function SourceRow({
+	source,
+	clusters,
+	isAdmin,
+	onEdit,
+	onDelete,
+}: SourceRowProps): JSX.Element {
+	const [isOpen, setIsOpen] = useState(false);
+	const { data: status } = useSourceStatus(
+		source.id,
+		STATUS_WINDOWS[0],
+		undefined,
+		source.enabled,
+	);
+	const summary = summarizeSource(source, status);
+	const { mutateAsync: update, isLoading: isUpdating } = useCollectorMutation(
+		(enabled: boolean) =>
+			updateSource(source.id, {
+				name: source.name,
+				spec: source.spec,
+				clusterIds: source.clusterIds,
+				enabled,
+			}),
+	);
+	const sourceClusters = clusters.filter((cluster) =>
+		source.clusterIds.includes(cluster.id),
+	);
+
+	const handleToggle = async (enabled: boolean): Promise<void> => {
+		try {
+			await update(enabled);
+		} catch (err) {
+			toast.danger(getErrorMessage(err, 'The source could not be changed.'), {
+				action: { label: 'Dismiss' },
+			});
+		}
+	};
+
+	return (
+		<>
+			<tr data-testid={`source-${source.name}`}>
+				<td>
+					<Button
+						variant="ghost"
+						color="secondary"
+						size="sm"
+						prefix={isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+						aria-expanded={isOpen}
+						onClick={(): void => setIsOpen((prev) => !prev)}
+						testId={`source-toggle-${source.name}`}
+					>
+						{source.name}
+					</Button>
+				</td>
+				<td>
+					{sourceClusters.length > 0 ? (
+						sourceClusters.map((cluster) => cluster.name).join(', ')
+					) : (
+						<span className={styles.danger}>No cluster</span>
+					)}
+				</td>
+				<td className={styles.code}>{source.spec.targets.join(', ')}</td>
+				<td>
+					<StatusBadge status={summary} testId={`source-state-${source.name}`} />
+				</td>
+				<td className={styles.numeric}>{summary.samples}</td>
+				<td className={styles.numeric}>{summary.duration}</td>
+				<td className={styles.numeric}>{summary.lastScrape}</td>
+				<td>
+					{isAdmin && (
+						<div className={styles.actionsEnd}>
+							<Switch
+								color="primary"
+								textPlacement="right"
+								aria-label={`Collect ${source.name}`}
+								value={source.enabled}
+								disabled={isUpdating}
+								disabledTooltip="Saving"
+								onChange={handleToggle}
+								testId={`source-enabled-${source.name}`}
+							/>
+							<Button
+								variant="ghost"
+								color="secondary"
+								size="sm"
+								icon
+								aria-label={`Edit ${source.name}`}
+								onClick={(): void => onEdit(source)}
+								testId={`edit-source-${source.name}`}
+							>
+								<Pencil size={14} />
+							</Button>
+							<Button
+								variant="ghost"
+								color="secondary"
+								size="sm"
+								icon
+								aria-label={`Delete ${source.name}`}
+								onClick={(): void => onDelete(source)}
+								testId={`delete-source-${source.name}`}
+							>
+								<Trash2 size={14} />
+							</Button>
+						</div>
+					)}
+				</td>
+			</tr>
+			{isOpen && (
+				<tr>
+					<td colSpan={COLUMN_COUNT} className={styles.detailCell}>
+						<SourceDetails source={source} clusters={sourceClusters} />
+					</td>
+				</tr>
+			)}
+		</>
+	);
+}
+
+export default SourceRow;
