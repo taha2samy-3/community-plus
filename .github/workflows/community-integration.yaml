@@ -72,9 +72,12 @@ jobs:
             args: integration/tests/quickfilter/
           - suite: promqlconformance
             args: integration/tests/promqlconformance/
-          - suite: postgres-smoke
+          - suite: postgres-rootuser
             provider: postgres
-            args: integration/tests/rootuser/ integration/tests/preference/
+            args: integration/tests/rootuser/
+          - suite: postgres-preference
+            provider: postgres
+            args: integration/tests/preference/
     name: ${{ matrix.suite }}
     defaults:
       run:
