@@ -11,11 +11,12 @@ Working folder for Phase 2 continuation (interface improvements, UI/UX polish, t
 
 | Stream | Branch / PR | Status | Notes |
 |---|---|---|---|
-| **PR 1: Test & benchmark expansion + PR comment reporting** | `feat/phase2-bench-and-tests` | In progress | All heavy tests and benchmarks run on GitHub Actions CI only (no local benchmarks). Adds Go micro-benchmarks, loadtest/frontend scenarios, PostgreSQL CI job, additional unlicensed integration suites, and `<!-- community-integration -->` PR comment reporting |
-| UI/UX Quick Wins (`NavItem` real links, self-hosted fonts, `contentEditable` hotkey guard, long-log Copy button) | Planned | Not started | Wait for PR 1 CI baseline first |
-| Logs table resize/persistence, Audit Logs cursor pagination, filter retention, auto-refresh drawer fix | Planned | Not started | See [ROADMAP.md](../ROADMAP.md) |
-| Default UTC timezone, auto step `< 60s` + PromQL limit, fullscreen Trace/ClickHouse editor, side legend | Planned | Not started | See [ROADMAP.md](../ROADMAP.md) |
-| Long-range (6–12h+) browser memory/lag investigation | Planned | Not started | Measure via new `logs-6h` and `metrics-6h` pages in `scripts/bench/frontend` first |
+| Test and benchmark expansion, reports as pull request comments | `feat/phase2-bench-and-tests` | Done | |
+| Real links in the menu, self-hosted fonts, `contentEditable` hotkey guard, copy of long log values | `feat/phase2-ui-quick-wins` | Done | D-008 to D-011 |
+| Before and after screenshots, Audit Logs cursor and polish, Exceptions filters | `feat/phase2-screenshots-audit-exceptions` | Done | D-012 to D-014 |
+| PromQL step limit, fullscreen trace and ClickHouse editor, timezone fallback | `feat/phase2-remaining-ux-and-step` | Done | D-015 to D-017 |
+| Dynamic quick filters, side legend, light-mode contrast, default timezone as a server setting | | Not started | See [ROADMAP.md](../ROADMAP.md) |
+| Browser memory and lag on long ranges (6–12h+) | | Not started | Measure first with the `logs-6h` and `metrics-6h` pages |
 
 ## Ground rules
 

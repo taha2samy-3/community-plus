@@ -94,6 +94,22 @@ jobs:
           google-chrome --version
           chromedriver --version
       - run: uv sync --frozen
+      # The tests try each download only once, so one error of Docker Hub would fail a whole suite.
+      - name: download images
+        run: |
+          version() { grep -A3 -- "\"--$1-version\"" conftest.py | sed -n 's/.*default="\(.*\)".*/\1/p'; }
+          for image in \
+            "clickhouse/clickhouse-server:$(version clickhouse)" \
+            "clickhouse/clickhouse-keeper:$(version clickhouse)" \
+            "signoz/signoz-otel-collector:$(version signoz-otel-collector)" \
+            "postgres:$(version postgres)" \
+            wiremock/wiremock:2.35.1-1 \
+            maildev/maildev:2.2.1; do
+            for attempt in 1 2 3 4 5; do
+              docker pull -q "$image" && break
+              sleep $((attempt * 10))
+            done
+          done
       # Versions of ClickHouse and the collector are the defaults in tests/conftest.py.
       - name: test
         env:
