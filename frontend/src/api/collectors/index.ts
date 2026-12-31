@@ -20,6 +20,8 @@ export interface CollectorInstance {
 	lastSeenAt: string;
 	lastError: string;
 	configHash: string;
+	/** 0 when it runs none of the versions of the cluster. */
+	configVersion: number;
 	configState: ConfigVersionState | '';
 	configError: string;
 }

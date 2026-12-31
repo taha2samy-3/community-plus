@@ -1,4 +1,4 @@
-import type { CollectorConfigVersion, CollectorInstance } from 'api/collectors';
+import type { CollectorInstance } from 'api/collectors';
 
 import { describeVersionState, formatRelativeTime } from '../../utils';
 import StatusBadge from '../StatusBadge';
@@ -8,7 +8,6 @@ import styles from '../../Collectors.module.scss';
 
 interface CollectorsTableProps {
 	collectors: CollectorInstance[];
-	versions: CollectorConfigVersion[];
 }
 
 const STATE_VIEW = {
@@ -17,10 +16,7 @@ const STATE_VIEW = {
 	error: { label: 'Error', color: 'danger' },
 } as const;
 
-function CollectorsTable({
-	collectors,
-	versions,
-}: CollectorsTableProps): JSX.Element {
+function CollectorsTable({ collectors }: CollectorsTableProps): JSX.Element {
 	if (collectors.length === 0) {
 		return (
 			<Text>
@@ -44,9 +40,6 @@ function CollectorsTable({
 				</thead>
 				<tbody>
 					{collectors.map((collector) => {
-						const version = versions.find(
-							(item) => item.hash === collector.configHash,
-						);
 						const problem = collector.configError || collector.lastError;
 						return (
 							<tr key={collector.id}>
@@ -58,8 +51,8 @@ function CollectorsTable({
 								</td>
 								<td>
 									<div className={styles.actions}>
-										{version && (
-											<span className={styles.numeric}>v{version.version}</span>
+										{collector.configVersion > 0 && (
+											<span className={styles.numeric}>v{collector.configVersion}</span>
 										)}
 										<StatusBadge status={describeVersionState(collector.configState)} />
 									</div>

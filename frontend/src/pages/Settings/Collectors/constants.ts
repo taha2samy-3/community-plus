@@ -5,6 +5,7 @@ import type {
 	TraceRuleType,
 } from 'api/collectors';
 
+import type { OtlpAccess } from './installCommand';
 import type { RuleFieldDefinition, RuleTypeDefinition } from './types';
 
 export const COLLECTORS_TABS = [
@@ -20,6 +21,12 @@ export const SOURCE_STATUS_REFRESH_MS = 30_000;
 export const SECRETS_DIR = '/etc/signoz-secrets/';
 
 export const STATUS_WINDOWS: SourceStatusWindow[] = ['15m', '1h', '6h'];
+
+export const OTLP_ACCESS_OPTIONS: { value: OtlpAccess; label: string }[] = [
+	{ value: 'machine', label: 'Apps on this machine' },
+	{ value: 'network', label: 'Apps on other machines too' },
+	{ value: 'containers', label: 'Only containers, no open ports' },
+];
 
 export const AUTH_OPTIONS: { value: PrometheusAuthKind; label: string }[] = [
 	{ value: 'none', label: 'None' },

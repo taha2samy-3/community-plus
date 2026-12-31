@@ -1,9 +1,20 @@
 const SUPERVISOR_VERSION = '0.167.0';
 
+/** Who can send OTLP data to the collector: this machine, other machines too, or only containers. */
+export type OtlpAccess = 'machine' | 'network' | 'containers';
+
 interface InstallCommandArgs {
-	clusterName: string;
+	clusterId: string;
 	signozUrl: string;
 	token: string;
+	otlpAccess: OtlpAccess;
+	grpcPort: number;
+	httpPort: number;
+}
+
+/** The end of the ID is random. The start is a time, which clusters can share. */
+export function getProjectName(clusterId: string): string {
+	return `signoz-collector-${clusterId.slice(-8)}`;
 }
 
 /**
@@ -13,25 +24,29 @@ interface InstallCommandArgs {
  * need them. `$$` is an escaped dollar for Compose.
  */
 export function buildInstallCommand({
-	clusterName,
+	clusterId,
 	signozUrl,
 	token,
+	otlpAccess,
+	grpcPort,
+	httpPort,
 }: InstallCommandArgs): string {
 	const url = signozUrl.trim().replace(/\/+$/, '');
-	const slug =
-		clusterName
-			.toLowerCase()
-			.replace(/[^a-z0-9]+/g, '-')
-			.replace(/^-+|-+$/g, '') || 'cluster';
-	const project = `signoz-collector-${slug}`;
+	const project = getProjectName(clusterId);
+	const host = otlpAccess === 'machine' ? '127.0.0.1:' : '';
+	const ports =
+		otlpAccess === 'containers'
+			? ''
+			: `
+    ports:
+      - "${host}${grpcPort}:4317"
+      - "${host}${httpPort}:4318"`;
 
 	return `mkdir -p ${project} && cd ${project}
 cat > .env <<'EOF'
 SIGNOZ_URL=${url}
 SIGNOZ_OPAMP_URL=${url.replace(/^http/, 'ws')}/api/v1/collectors/opamp
 SIGNOZ_CLUSTER_TOKEN=${token}
-OTLP_GRPC_PORT=4317
-OTLP_HTTP_PORT=4318
 EOF
 chmod 600 .env
 cat > compose.yaml <<'EOF'
@@ -53,10 +68,7 @@ services:
         SCRIPT
         USER 10001:10001
     restart: unless-stopped
-    env_file: .env
-    ports:
-      - \${OTLP_GRPC_PORT}:4317
-      - \${OTLP_HTTP_PORT}:4318
+    env_file: .env${ports}
     entrypoint: [/bin/sh, -c]
     command:
       - |

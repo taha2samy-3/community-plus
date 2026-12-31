@@ -319,6 +319,10 @@ export function getDefaultDataEndpoint(): string {
 	return `${protocol}//${hostname}:4318`;
 }
 
+export function isValidPort(port: string): boolean {
+	return /^\d+$/.test(port) && Number(port) >= 1 && Number(port) <= 65535;
+}
+
 export function isLocalAddress(address: string): boolean {
 	return /^https?:\/\/(localhost|127\.|\[::1\])/i.test(address.trim());
 }

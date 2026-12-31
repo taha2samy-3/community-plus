@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Check, Loader, TriangleAlert } from '@signozhq/icons';
 import { Button } from '@signozhq/ui/button';
 import { Callout } from '@signozhq/ui/callout';
@@ -8,12 +8,11 @@ import type {
 	CollectorCluster,
 	CollectorClusterWithToken,
 } from 'api/collectors';
-import CodeBlock from 'components/CodeBlock/CodeBlock';
 import { getBaseUrl } from 'utils/basePath';
 
-import { buildInstallCommand } from '../../installCommand';
 import { isLocalAddress } from '../../utils';
 import Text from '../Text';
+import InstallCommand from './InstallCommand';
 
 import styles from '../../Collectors.module.scss';
 
@@ -31,15 +30,6 @@ function InstallDialog({
 }: InstallDialogProps): JSX.Element {
 	const [signozUrl, setSignozUrl] = useState(getBaseUrl);
 	const isConnected = (cluster?.connectedCount ?? 0) > 0;
-	const command = useMemo(
-		() =>
-			buildInstallCommand({
-				clusterName: issued.name,
-				signozUrl,
-				token: issued.token,
-			}),
-		[issued.name, issued.token, signozUrl],
-	);
 
 	return (
 		<Dialog
@@ -87,7 +77,7 @@ function InstallDialog({
 					onChange={(e): void => setSignozUrl(e.target.value)}
 					testId="install-signoz-url"
 				/>
-				<CodeBlock code={command} language="bash" />
+				<InstallCommand issued={issued} signozUrl={signozUrl} />
 				<div className={styles.actions} data-testid="install-state">
 					{isConnected ? <Check size={14} /> : <Loader size={14} />}
 					<Text color={isConnected ? 'main' : 'secondary'}>

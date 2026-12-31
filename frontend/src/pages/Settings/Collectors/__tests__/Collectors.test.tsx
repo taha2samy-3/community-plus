@@ -68,6 +68,19 @@ describe('Collectors', () => {
 		expect(within(dialog).getByTestId('code-block-container')).toHaveTextContent(
 			'SIGNOZ_CLUSTER_TOKEN=sgz_col_once',
 		);
+
+		const httpPort = within(dialog).getByTestId('install-http-port-field');
+		expect(httpPort).toHaveValue('14318');
+		await user.clear(httpPort);
+		await user.paste('99999');
+		expect(
+			within(dialog).queryByTestId('code-block-container'),
+		).not.toBeInTheDocument();
+		await user.clear(httpPort);
+		await user.paste('24318');
+		expect(within(dialog).getByTestId('code-block-container')).toHaveTextContent(
+			'127.0.0.1:24318:4318',
+		);
 	});
 
 	it('offers to apply only when something changed', async () => {
@@ -78,6 +91,22 @@ describe('Collectors', () => {
 		rerender(
 			<ClustersTab clusters={[{ ...cluster, unappliedChanges: true }]} isAdmin />,
 		);
+		await user.click(screen.getByTestId('apply-prod-eu'));
+		await waitFor(() =>
+			expect(api.applyClusterConfig).toHaveBeenCalledWith('c1'),
+		);
+	});
+
+	it('offers an admin to retry settings that failed', async () => {
+		const failed = { ...cluster, configState: 'failed' as const };
+		api.applyClusterConfig.mockResolvedValue({ ...version, version: 2 });
+		const { rerender } = render(
+			<ClustersTab clusters={[failed]} isAdmin={false} />,
+		);
+		expect(screen.queryByTestId('apply-prod-eu')).not.toBeInTheDocument();
+
+		rerender(<ClustersTab clusters={[failed]} isAdmin />);
+		expect(screen.getByTestId('apply-prod-eu')).toHaveTextContent('Retry');
 		await user.click(screen.getByTestId('apply-prod-eu'));
 		await waitFor(() =>
 			expect(api.applyClusterConfig).toHaveBeenCalledWith('c1'),
@@ -96,7 +125,8 @@ describe('Collectors', () => {
 					state: 'connected',
 					lastSeenAt: '2027-01-01T00:00:00Z',
 					lastError: '',
-					configHash: version.hash,
+					configHash: 'delivered-hash',
+					configVersion: 7,
 					configState: 'failed',
 					configError: 'unknown receiver',
 				},
@@ -107,7 +137,7 @@ describe('Collectors', () => {
 		await user.click(screen.getByTestId('cluster-toggle-prod-eu'));
 		const table = await screen.findByTestId('collectors-table');
 		expect(within(table).getByText('unknown receiver')).toBeInTheDocument();
-		expect(within(table).getByText('v1')).toBeInTheDocument();
+		expect(within(table).getByText('v7')).toBeInTheDocument();
 	});
 
 	it('asks before it restores an older version', async () => {

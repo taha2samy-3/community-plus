@@ -43,6 +43,8 @@ function ClusterRow({
 	const { mutateAsync: apply, isLoading: isApplying } =
 		useCollectorMutation(applyClusterConfig);
 
+	const canRetry = cluster.configState === 'failed' && !cluster.unappliedChanges;
+
 	const handleApply = async (): Promise<void> => {
 		try {
 			const version = await apply(cluster.id);
@@ -104,7 +106,7 @@ function ClusterRow({
 				<td>
 					{isAdmin && (
 						<div className={styles.actionsEnd}>
-							{cluster.unappliedChanges && (
+							{(cluster.unappliedChanges || canRetry) && (
 								<Button
 									variant="solid"
 									color="primary"
@@ -113,7 +115,7 @@ function ClusterRow({
 									onClick={handleApply}
 									testId={`apply-${cluster.name}`}
 								>
-									Apply
+									{canRetry ? 'Retry' : 'Apply'}
 								</Button>
 							)}
 							<Button

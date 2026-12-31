@@ -47,10 +47,7 @@ function ClusterDetails({
 				<Text strong color="main">
 					Collectors
 				</Text>
-				<CollectorsTable
-					collectors={cluster.collectors ?? []}
-					versions={versions}
-				/>
+				<CollectorsTable collectors={cluster.collectors ?? []} />
 			</div>
 			<div className={styles.section}>
 				<Text strong color="main">

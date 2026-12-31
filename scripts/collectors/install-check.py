@@ -2,16 +2,19 @@
 
 Usage: install-check.py <server-binary>
 
-Passes when the collector connects and applies settings that need a secret, and
-its cluster labels are on a metric, a log and a trace that were sent to it.
+Passes when the collector connects, scrapes a target that needs a secret, and
+puts its cluster labels on that metric and on a metric, a log and a trace that
+were sent to it.
 """
 
+import http.server
 import json
 import os
 import pathlib
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -22,6 +25,8 @@ CONTRIB = "otel/opentelemetry-collector-contrib:0.167.0"
 HOST = "172.17.0.1"
 SERVER = f"http://{HOST}:8080"
 EMAIL, PASSWORD = "admin@example.com", "Test-Passw0rd-1234"
+SECRET = "check-secret"
+TARGET_PORT = 9109
 SINK = """
 receivers: {otlp: {protocols: {http: {endpoint: 0.0.0.0:4318}}}}
 exporters: {debug: {verbosity: detailed}}
@@ -56,6 +61,19 @@ def wait_for(what, check, seconds=90):
             pass
         time.sleep(1)
     raise SystemExit(f"timed out: {what}")
+
+
+class Target(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        allowed = self.headers.get("Authorization") == f"Bearer {SECRET}"
+        self.send_response(200 if allowed else 401)
+        self.send_header("Content-Type", "text/plain; version=0.0.4")
+        self.end_headers()
+        if allowed:
+            self.wfile.write(b"# TYPE check_scraped gauge\ncheck_scraped 1\n")
+
+    def log_message(self, *_):
+        pass
 
 
 def telemetry():
@@ -94,7 +112,9 @@ def main():
     )
     log = (work / "server.log").open("w")
     server = subprocess.Popen([sys.argv[1], "server"], env=env, cwd=work, stdout=log, stderr=log)
-    project = work / "signoz-collector-check"
+    target = http.server.ThreadingHTTPServer(("0.0.0.0", TARGET_PORT), Target)
+    threading.Thread(target=target.serve_forever, daemon=True).start()
+    project = work
     try:
         wait_for("server", lambda: call("GET", f"{SERVER}/api/v1/health") is None)
         call("POST", f"{SERVER}/api/v1/register", {"name": "Admin", "orgDisplayName": "Org", "orgName": "org", "email": EMAIL, "password": PASSWORD})
@@ -106,8 +126,10 @@ def main():
         cluster_url = f"{api}/clusters/{cluster['id']}"
         call("POST", f"{cluster_url}/apply")
 
-        script = f"import({json.dumps(str(UI))}).then((m) => console.log(m.buildInstallCommand({json.dumps({'clusterName': 'check', 'signozUrl': SERVER, 'token': cluster['token']})})))"
+        args = {"clusterId": cluster["id"], "signozUrl": SERVER, "token": cluster["token"], "otlpAccess": "machine", "grpcPort": 14317, "httpPort": 14318}
+        script = f"import({json.dumps(str(UI))}).then((m) => console.log(m.buildInstallCommand({json.dumps(args)})))"
         command = subprocess.run(["node", "--experimental-strip-types", "--no-warnings", "-e", script], check=True, capture_output=True, text=True).stdout
+        project = work / f"signoz-collector-{cluster['id'][-8:]}"
         subprocess.run(["bash", "-e", "-c", command], cwd=work, check=True)
 
         def applied(version):
@@ -116,25 +138,25 @@ def main():
 
         wait_for("first settings applied", lambda: applied(1))
 
-        call("POST", f"{api}/secrets", {"name": "check-token", "kind": "ui", "fileName": "check-token", "value": "check"})
-        spec = {"targets": ["127.0.0.1:8888"], "metricsPath": "/metrics", "scheme": "http", "scrapeInterval": "15s", "authKind": "bearer", "secretName": "check-token"}
-        call("POST", f"{api}/sources", {"kind": "prometheus", "name": "self", "enabled": True, "clusterIds": [cluster["id"]], "spec": spec})
+        call("POST", f"{api}/secrets", {"name": "check-token", "kind": "ui", "fileName": "check-token", "value": SECRET})
+        spec = {"targets": [f"{HOST}:{TARGET_PORT}"], "metricsPath": "/metrics", "scheme": "http", "scrapeInterval": "15s", "authKind": "bearer", "secretName": "check-token"}
+        call("POST", f"{api}/sources", {"kind": "prometheus", "name": "target", "enabled": True, "clusterIds": [cluster["id"]], "spec": spec})
         call("POST", f"{cluster_url}/apply")
         wait_for("settings with a new secret applied", lambda: applied(2))
 
         for signal, body in telemetry().items():
-            wait_for(f"{signal} accepted", lambda s=signal, b=body: call("POST", f"http://127.0.0.1:4318/v1/{s}", b) is None)
+            wait_for(f"{signal} accepted", lambda s=signal, b=body: call("POST", f"http://127.0.0.1:14318/v1/{s}", b) is None)
 
         def labelled():
             out = subprocess.run(["docker", "logs", "sink"], capture_output=True, text=True).stderr
-            for name in ("check-log", "check-span", "check-metric"):
+            for name in ("check-log", "check-span", "check-metric", "check_scraped"):
                 before = out.split(name)[0] if name in out else ""
                 resource = before[before.rfind("Resource SchemaURL"):]
                 if not before or "k8s.cluster.name: Str(check)" not in resource or "region: Str(eu)" not in resource:
                     return False
             return True
 
-        wait_for("labels on the metric, log and trace", labelled, 30)
+        wait_for("labels on the metrics, log and trace", labelled, 60)
     except BaseException:
         subprocess.run(["docker", "compose", "logs", "--tail", "60"], cwd=project if project.exists() else work)
         subprocess.run(["docker", "logs", "--tail", "60", "sink"])

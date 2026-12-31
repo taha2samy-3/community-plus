@@ -199,8 +199,8 @@ function SettingsPage(): JSX.Element {
 					item.key === ROUTES.AI_CONNECTORS
 						? isAIAssistantEnabled
 						: item.key === ROUTES.COLLECTORS
-						? isAdmin
-						: item.isEnabled,
+							? isAdmin || isEditor || isViewer
+							: item.isEnabled,
 			}));
 
 			return updatedItems;
