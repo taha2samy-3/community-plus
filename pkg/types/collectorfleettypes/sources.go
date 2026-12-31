@@ -356,6 +356,11 @@ func BuildPrometheusYAML(name string, spec PrometheusSourceSpec, secretFilePath 
 	return string(encoded), nil
 }
 
+type SourceStatusParams struct {
+	Window  string `query:"window" default:"15m" enum:"15m,1h,6h" description:"How far back to look."`
+	Cluster string `query:"cluster" description:"Name of the cluster. All clusters when empty."`
+}
+
 func ParseStatusWindow(raw string) (string, time.Duration, error) {
 	switch strings.TrimSpace(raw) {
 	case "", "15m":

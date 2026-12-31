@@ -176,6 +176,7 @@ func (migration *addCollectorFleet) Up(ctx context.Context, db *bun.DB) error {
 		{TableName: "collector_instance", ColumnNames: []sqlschema.ColumnName{"cluster_id", "instance_uid"}},
 		{TableName: "collector_source", ColumnNames: []sqlschema.ColumnName{"org_id", "name"}},
 		{TableName: "collector_secret", ColumnNames: []sqlschema.ColumnName{"org_id", "name"}},
+		{TableName: "collector_secret", ColumnNames: []sqlschema.ColumnName{"org_id", "file_name"}},
 		{TableName: "collector_config_version", ColumnNames: []sqlschema.ColumnName{"cluster_id", "version"}},
 	} {
 		sqls = append(sqls, op.CreateIndex(index)...)

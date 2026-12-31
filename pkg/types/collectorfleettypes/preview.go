@@ -5,6 +5,7 @@ import (
 	"hash/fnv"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -190,11 +191,7 @@ func compileMetricRules(rules []MetricProcessingRule) ([]compiledMetricRule, err
 			}
 			cr.labelRe = re
 			if r.Match != "" {
-				nameRe, err := regexp.Compile(r.Match)
-				if err != nil {
-					return nil, errors.WrapInvalidInputf(err, errors.CodeInvalidInput, "rule %d (keep_label): invalid match regex", i+1)
-				}
-				cr.nameRe = nameRe
+				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "rule %d (keep_label): collectors can only do this for all metrics, so match is not supported", i+1)
 			}
 		case MetricRuleRenameLabel:
 			if strings.TrimSpace(r.Label) == "" || strings.TrimSpace(r.Target) == "" {
@@ -270,9 +267,6 @@ func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule
 					changes = append(changes, fmt.Sprintf("removed label %s", r.Label))
 				}
 			case MetricRuleKeepLabel:
-				if cr.nameRe != nil && !cr.nameRe.MatchString(cur.Name) {
-					continue
-				}
 				var removed []string
 				for k := range cur.Labels {
 					if !cr.labelRe.MatchString(k) {
@@ -358,49 +352,65 @@ func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule
 	}, nil
 }
 
+// containsRegex makes a Prometheus regex, which must match the whole value, behave like the
+// ones of the preview, which may match any part of it.
+func containsRegex(expr string) string {
+	if expr == "" {
+		return "(?s:.*)"
+	}
+	return "(?s:.*)(?:" + expr + ")(?s:.*)"
+}
+
 func buildMetricRelabelYAML(rules []MetricProcessingRule) (string, error) {
 	relabels := make([]map[string]any, 0, len(rules))
+	// The replacement of a relabel rule has its own meaning for the dollar sign.
+	literal := func(value string) string { return strings.ReplaceAll(value, "$", "$$") }
+	replace := func(r MetricProcessingRule, target, value string) map[string]any {
+		entry := map[string]any{
+			"target_label": EscapeCollectorDollar(target),
+			"replacement":  EscapeCollectorDollar(literal(value)),
+			"action":       "replace",
+		}
+		if r.Match != "" {
+			entry["source_labels"] = []string{"__name__"}
+			entry["regex"] = EscapeCollectorDollar(containsRegex(r.Match))
+		}
+		return entry
+	}
 	for _, r := range rules {
 		switch r.Type {
-		case MetricRuleDropMetric:
+		case MetricRuleDropMetric, MetricRuleKeepMetric:
+			action := "drop"
+			if r.Type == MetricRuleKeepMetric {
+				action = "keep"
+			}
 			relabels = append(relabels, map[string]any{
 				"source_labels": []string{"__name__"},
-				"regex":         EscapeCollectorDollar(r.Match),
-				"action":        "drop",
-			})
-		case MetricRuleKeepMetric:
-			relabels = append(relabels, map[string]any{
-				"source_labels": []string{"__name__"},
-				"regex":         EscapeCollectorDollar(r.Match),
-				"action":        "keep",
+				"regex":         EscapeCollectorDollar(containsRegex(r.Match)),
+				"action":        action,
 			})
 		case MetricRuleDropLabel:
-			relabels = append(relabels, map[string]any{
-				"regex":  "^" + regexp.QuoteMeta(EscapeCollectorDollar(r.Label)) + "$",
-				"action": "labeldrop",
-			})
+			// Prometheus removes a label that becomes empty.
+			relabels = append(relabels, replace(r, r.Label, ""))
 		case MetricRuleKeepLabel:
 			relabels = append(relabels, map[string]any{
-				"regex":  EscapeCollectorDollar(r.Label),
+				"regex":  EscapeCollectorDollar("__name__|" + containsRegex(r.Label)),
 				"action": "labelkeep",
 			})
 		case MetricRuleRenameLabel:
+			if r.Label == r.Target {
+				continue
+			}
 			relabels = append(relabels, map[string]any{
-				"source_labels": []string{EscapeCollectorDollar(r.Label)},
+				"source_labels": []string{"__name__", EscapeCollectorDollar(r.Label)},
+				"separator":     ";",
+				"regex":         EscapeCollectorDollar(containsRegex(r.Match) + ";(?P<renamed>(?s:.+))"),
 				"target_label":  EscapeCollectorDollar(r.Target),
+				"replacement":   EscapeCollectorDollar("${renamed}"),
 				"action":        "replace",
-			})
+			}, replace(r, r.Label, ""))
 		case MetricRuleSetLabel:
-			entry := map[string]any{
-				"target_label": EscapeCollectorDollar(r.Label),
-				"replacement":  EscapeCollectorDollar(r.Value),
-				"action":       "replace",
-			}
-			if r.Match != "" {
-				entry["source_labels"] = []string{"__name__"}
-				entry["regex"] = EscapeCollectorDollar(r.Match)
-			}
-			relabels = append(relabels, entry)
+			relabels = append(relabels, replace(r, r.Label, r.Value))
 		}
 	}
 	doc := map[string]any{
@@ -468,6 +478,9 @@ func compileTraceRules(rules []TraceProcessingRule) ([]compiledTraceRule, error)
 			if r.SamplePercent < 0 || r.SamplePercent > 100 {
 				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "rule %d (tail_sample): samplePercent must be between 0 and 100", i+1)
 			}
+			if !r.KeepErrors && r.MinDurationMs == 0 && r.SamplePercent == 0 {
+				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "rule %d (tail_sample): choose which traces to keep", i+1)
+			}
 		default:
 			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "rule %d: unsupported trace rule type %q", i+1, r.Type)
 		}
@@ -497,7 +510,6 @@ func SimulateTracesPreview(spans []TraceSampleSpan, rules []TraceProcessingRule,
 
 	diffs := make([]TraceSpanDiff, 0, len(spans))
 	droppedCount := 0
-	hasTailSample := false
 
 	for _, s := range spans {
 		beforeCopy := cloneTraceSpan(s)
@@ -556,19 +568,6 @@ func SimulateTracesPreview(spans []TraceSampleSpan, rules []TraceProcessingRule,
 					cur.Attributes[r.Key] = "[REDACTED]"
 					changes = append(changes, fmt.Sprintf("redacted %s", r.Key))
 				}
-			case TraceRuleTailSample:
-				hasTailSample = true
-				switch {
-				case r.KeepErrors && strings.EqualFold(cur.StatusCode, "ERROR"):
-					reason = "kept: error span"
-				case r.MinDurationMs > 0 && cur.DurationMs >= r.MinDurationMs:
-					reason = fmt.Sprintf("kept: slow span (>= %.0f ms)", r.MinDurationMs)
-				case r.SamplePercent > 0 && traceHashBucket(cur.TraceID, cur.SpanID) < r.SamplePercent:
-					reason = fmt.Sprintf("kept: sampled (%.0f%%)", r.SamplePercent)
-				default:
-					dropped = true
-					reason = "dropped by tail_sample"
-				}
 			}
 			if dropped {
 				break
@@ -578,22 +577,17 @@ func SimulateTracesPreview(spans []TraceSampleSpan, rules []TraceProcessingRule,
 		if len(cur.Attributes) == 0 {
 			cur.Attributes = nil
 		}
-		if dropped {
+		diff := TraceSpanDiff{Before: beforeCopy, Dropped: dropped, Reason: reason, Changes: changes}
+		if !dropped {
+			diff.After = &cur
+		}
+		diffs = append(diffs, diff)
+	}
+
+	hasTailSample := sampleTraces(diffs, rules)
+	for _, diff := range diffs {
+		if diff.Dropped {
 			droppedCount++
-			diffs = append(diffs, TraceSpanDiff{
-				Before:  beforeCopy,
-				Dropped: true,
-				Reason:  reason,
-				Changes: changes,
-			})
-		} else {
-			afterPtr := cur
-			diffs = append(diffs, TraceSpanDiff{
-				Before:  beforeCopy,
-				After:   &afterPtr,
-				Reason:  reason,
-				Changes: changes,
-			})
 		}
 	}
 
@@ -610,7 +604,11 @@ func SimulateTracesPreview(spans []TraceSampleSpan, rules []TraceProcessingRule,
 		"For AI (gen_ai.*) span mapping rules, SigNoz also exposes POST /api/v1/span_mapper_groups/test.",
 	}
 	if hasTailSample {
-		notes = append([]string{"tail_sampling requires all spans of a trace to reach a single collector."}, notes...)
+		tailNotes := []string{"tail_sampling requires all spans of a trace to reach a single collector."}
+		if sampleSource == SampleSourceLive {
+			tailNotes = append(tailNotes, "A trace may have more spans than this sample, so a collector can keep traces that are dropped here.")
+		}
+		notes = append(tailNotes, notes...)
 	}
 
 	return &TracePreviewResponse{
@@ -625,56 +623,119 @@ func SimulateTracesPreview(spans []TraceSampleSpan, rules []TraceProcessingRule,
 	}, nil
 }
 
+// sampleTraces applies the tail_sample rules to the spans that are left. Like the
+// tail_sampling processor, it keeps or drops whole traces, and one match is enough.
+func sampleTraces(diffs []TraceSpanDiff, rules []TraceProcessingRule) bool {
+	var policies []TraceProcessingRule
+	for _, r := range rules {
+		if r.Type == TraceRuleTailSample {
+			policies = append(policies, r)
+		}
+	}
+	if len(policies) == 0 {
+		return false
+	}
+	traces := map[string][]int{}
+	for i, diff := range diffs {
+		if diff.Dropped {
+			continue
+		}
+		key := "trace:" + diff.After.TraceID
+		if diff.After.TraceID == "" {
+			key = fmt.Sprintf("span:%d", i)
+		}
+		traces[key] = append(traces[key], i)
+	}
+	for _, members := range traces {
+		spans := make([]TraceSampleSpan, len(members))
+		for i, member := range members {
+			spans[i] = *diffs[member].After
+		}
+		reason, kept := sampleTrace(spans, policies)
+		for _, member := range members {
+			diffs[member].Reason = reason
+			if !kept {
+				diffs[member].Dropped = true
+				diffs[member].After = nil
+			}
+		}
+	}
+	return true
+}
+
+func sampleTrace(spans []TraceSampleSpan, policies []TraceProcessingRule) (string, bool) {
+	hasError := false
+	start, end := spans[0].Timestamp, spans[0].Timestamp
+	for _, span := range spans {
+		hasError = hasError || strings.EqualFold(span.StatusCode, "ERROR")
+		if span.Timestamp.Before(start) {
+			start = span.Timestamp
+		}
+		if spanEnd := span.Timestamp.Add(time.Duration(span.DurationMs * float64(time.Millisecond))); spanEnd.After(end) {
+			end = spanEnd
+		}
+	}
+	durationMs := float64(end.Sub(start)) / float64(time.Millisecond)
+	for _, p := range policies {
+		switch {
+		case p.KeepErrors && hasError:
+			return "kept: trace with an error", true
+		case p.MinDurationMs > 0 && durationMs >= p.MinDurationMs:
+			return fmt.Sprintf("kept: slow trace (>= %.0f ms)", p.MinDurationMs), true
+		case p.SamplePercent > 0 && traceHashBucket(spans[0].TraceID, spans[0].SpanID) < p.SamplePercent:
+			return fmt.Sprintf("kept: sampled (%.0f%%)", p.SamplePercent), true
+		}
+	}
+	return "dropped by tail_sample", false
+}
+
+// spanCondition is the OTTL form of spanMatches. Empty when the rule covers every span.
+func spanCondition(r TraceProcessingRule, nameField string) string {
+	var parts []string
+	if r.Service != "" {
+		parts = append(parts, fmt.Sprintf(`resource.attributes["service.name"] == %q`, r.Service))
+	}
+	if r.NameMatch != "" {
+		parts = append(parts, fmt.Sprintf(`IsMatch(%s, %q)`, nameField, r.NameMatch))
+	}
+	return strings.Join(parts, " and ")
+}
+
 func buildTraceProcessorsYAML(rules []TraceProcessingRule) (string, error) {
 	processors := map[string]any{}
 	var filterConds []string
-	var attrActions []map[string]any
+	var statements []string
 	var tailPolicies []map[string]any
 
+	edit := func(statement string, conditions ...string) {
+		conditions = slices.DeleteFunc(conditions, func(c string) bool { return c == "" })
+		if len(conditions) > 0 {
+			statement += " where " + strings.Join(conditions, " and ")
+		}
+		statements = append(statements, EscapeCollectorDollar(statement))
+	}
 	for i, r := range rules {
+		attribute := fmt.Sprintf("span.attributes[%q]", r.Key)
+		scope := spanCondition(r, "span.name")
 		switch r.Type {
 		case TraceRuleDropSpan, TraceRuleKeepSpan:
-			var parts []string
-			if r.Service != "" {
-				parts = append(parts, fmt.Sprintf(`resource.attributes["service.name"] == %q`, EscapeCollectorDollar(r.Service)))
-			}
-			if r.NameMatch != "" {
-				parts = append(parts, fmt.Sprintf(`IsMatch(name, %q)`, EscapeCollectorDollar(r.NameMatch)))
-			}
-			expr := strings.Join(parts, " and ")
+			expr := EscapeCollectorDollar(spanCondition(r, "name"))
 			if r.Type == TraceRuleKeepSpan {
 				expr = "not (" + expr + ")"
 			}
 			filterConds = append(filterConds, expr)
 		case TraceRuleSetAttribute:
-			attrActions = append(attrActions, map[string]any{
-				"key":    EscapeCollectorDollar(r.Key),
-				"value":  EscapeCollectorDollar(r.Value),
-				"action": "upsert",
-			})
+			edit(fmt.Sprintf("set(%s, %q)", attribute, r.Value), scope)
 		case TraceRuleRemoveAttribute:
-			attrActions = append(attrActions, map[string]any{
-				"key":    EscapeCollectorDollar(r.Key),
-				"action": "delete",
-			})
+			edit(fmt.Sprintf("delete_key(span.attributes, %q)", r.Key), scope)
 		case TraceRuleRenameAttribute:
-			attrActions = append(attrActions,
-				map[string]any{
-					"key":            EscapeCollectorDollar(r.Target),
-					"from_attribute": EscapeCollectorDollar(r.Key),
-					"action":         "insert",
-				},
-				map[string]any{
-					"key":    EscapeCollectorDollar(r.Key),
-					"action": "delete",
-				},
-			)
+			if r.Key == r.Target {
+				continue
+			}
+			edit(fmt.Sprintf("set(span.attributes[%q], %s)", r.Target, attribute), attribute+" != nil", scope)
+			edit(fmt.Sprintf("delete_key(span.attributes, %q)", r.Key), scope)
 		case TraceRuleRedactAttribute:
-			attrActions = append(attrActions, map[string]any{
-				"key":    EscapeCollectorDollar(r.Key),
-				"value":  "[REDACTED]",
-				"action": "update",
-			})
+			edit(fmt.Sprintf("set(%s, %q)", attribute, "[REDACTED]"), attribute+" != nil", scope)
 		case TraceRuleTailSample:
 			if r.KeepErrors {
 				tailPolicies = append(tailPolicies, map[string]any{
@@ -687,7 +748,7 @@ func buildTraceProcessorsYAML(rules []TraceProcessingRule) (string, error) {
 				tailPolicies = append(tailPolicies, map[string]any{
 					"name":    fmt.Sprintf("slow-%d", i+1),
 					"type":    "latency",
-					"latency": map[string]any{"threshold_ms": int64(r.MinDurationMs)},
+					"latency": map[string]any{"threshold_ms": int64(math.Ceil(r.MinDurationMs))},
 				})
 			}
 			if r.SamplePercent > 0 {
@@ -705,9 +766,9 @@ func buildTraceProcessorsYAML(rules []TraceProcessingRule) (string, error) {
 			"traces": map[string]any{"span": filterConds},
 		}
 	}
-	if len(attrActions) > 0 {
-		processors["attributes/traces"] = map[string]any{
-			"actions": attrActions,
+	if len(statements) > 0 {
+		processors["transform/traces"] = map[string]any{
+			"trace_statements": statements,
 		}
 	}
 	if len(tailPolicies) > 0 {

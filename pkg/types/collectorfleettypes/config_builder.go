@@ -41,29 +41,69 @@ func EscapeCollectorDollar(s string) string {
 	return strings.ReplaceAll(s, "$", "$$")
 }
 
-// SourceSecretRefs returns every secret name or secret file basename referenced by a source,
-// including mTLS certificate files under /etc/signoz-secrets/.
-func SourceSecretRefs(spec PrometheusSourceSpec) []string {
-	seen := map[string]struct{}{}
-	out := make([]string, 0, 4)
-	add := func(ref string) {
-		trimmed := strings.TrimSpace(ref)
-		if trimmed == "" {
-			return
-		}
-		if _, dup := seen[trimmed]; dup {
-			return
-		}
-		seen[trimmed] = struct{}{}
-		out = append(out, trimmed)
+// SourceSecretFiles returns the names of the files that a source reads from the secrets
+// folder. secretFiles maps the names of secrets to their paths.
+func SourceSecretFiles(spec PrometheusSourceSpec, secretFiles map[string]string) []string {
+	var paths []string
+	switch spec.AuthKind {
+	case AuthKindBearer, AuthKindBasic, AuthKindOAuth2:
+		paths = []string{secretFiles[spec.SecretName]}
+	case AuthKindMTLS:
+		paths = []string{spec.CAFile, spec.CertFile, spec.KeyFile}
 	}
-	add(spec.SecretName)
-	for _, p := range []string{spec.CAFile, spec.CertFile, spec.KeyFile} {
-		if clean, err := ValidateSecretPath(p); err == nil {
-			add(filepath.Base(clean))
+	return secretFileNames(paths)
+}
+
+// ConfigSecretFiles returns the names of the files that a rendered config reads from the
+// secrets folder. Credentials always belong to a secret, certificates may also be put
+// there by hand.
+func ConfigSecretFiles(yamlText string) (credentials, certificates []string, err error) {
+	var doc struct {
+		Receivers struct {
+			Prometheus struct {
+				Config struct {
+					ScrapeConfigs []struct {
+						Authorization struct {
+							File string `yaml:"credentials_file"`
+						} `yaml:"authorization"`
+						BasicAuth struct {
+							File string `yaml:"password_file"`
+						} `yaml:"basic_auth"`
+						OAuth2 struct {
+							File string `yaml:"client_secret_file"`
+						} `yaml:"oauth2"`
+						TLS struct {
+							CA   string `yaml:"ca_file"`
+							Cert string `yaml:"cert_file"`
+							Key  string `yaml:"key_file"`
+						} `yaml:"tls_config"`
+					} `yaml:"scrape_configs"`
+				} `yaml:"config"`
+			} `yaml:"prometheus"`
+		} `yaml:"receivers"`
+	}
+	if err := yaml.Unmarshal([]byte(yamlText), &doc); err != nil {
+		return nil, nil, errors.WrapInternalf(err, errors.CodeInternal, "failed to read the collector config")
+	}
+	for _, job := range doc.Receivers.Prometheus.Config.ScrapeConfigs {
+		credentials = append(credentials, job.Authorization.File, job.BasicAuth.File, job.OAuth2.File)
+		certificates = append(certificates, job.TLS.CA, job.TLS.Cert, job.TLS.Key)
+	}
+	return secretFileNames(credentials), secretFileNames(certificates), nil
+}
+
+func secretFileNames(paths []string) []string {
+	var names []string
+	for _, p := range paths {
+		clean, err := ValidateSecretPath(p)
+		if p == "" || err != nil {
+			continue
+		}
+		if name := filepath.Base(clean); !slices.Contains(names, name) {
+			names = append(names, name)
 		}
 	}
-	return out
+	return names
 }
 
 func buildScrapeJobMap(name string, spec PrometheusSourceSpec, secretFilePath string) (map[string]any, error) {

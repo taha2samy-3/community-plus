@@ -54,12 +54,13 @@ type Service interface {
 	FetchClusterSecrets(ctx context.Context, authHeader string) (*collectorfleettypes.ClusterSecretBundle, error)
 }
 
+// liveOpAMPConn is never changed: a collector that gets another UID gets a new entry.
 type liveOpAMPConn struct {
 	conn           opampTypes.Connection
 	instanceUID    string
 	rawInstanceUID []byte
 	session        *opampSession
-	sendMu         sync.Mutex
+	sendMu         *sync.Mutex
 }
 
 type service struct {
@@ -71,6 +72,8 @@ type service struct {
 
 	mu          sync.RWMutex
 	connections map[string]map[opampTypes.Connection]*liveOpAMPConn // clusterID -> conn -> entry
+
+	rolloutMu sync.Mutex
 
 	opampOnce    sync.Once
 	opampHandler http.Handler
@@ -170,7 +173,7 @@ func (s *service) ListClusters(ctx context.Context, orgID valuer.UUID) ([]collec
 	out := make([]collectorfleettypes.GettableCluster, len(clusters))
 	for i, c := range clusters {
 		out[i] = s.buildClusterView(c, byCluster[c.ID.StringValue()], false)
-		if err := s.addConfigStatus(ctx, c, &out[i]); err != nil {
+		if err := s.addConfigStatus(ctx, c, byCluster[c.ID.StringValue()], &out[i]); err != nil {
 			return nil, err
 		}
 	}
@@ -187,7 +190,7 @@ func (s *service) GetCluster(ctx context.Context, orgID, id valuer.UUID) (*colle
 		return nil, err
 	}
 	view := s.buildClusterView(*cluster, instances, true)
-	if err := s.addConfigStatus(ctx, *cluster, &view); err != nil {
+	if err := s.addConfigStatus(ctx, *cluster, instances, &view); err != nil {
 		return nil, err
 	}
 	return &view, nil
@@ -218,7 +221,7 @@ func (s *service) UpdateCluster(ctx context.Context, orgID, id valuer.UUID, req 
 		return nil, err
 	}
 	view := s.buildClusterView(*cluster, instances, true)
-	if err := s.addConfigStatus(ctx, *cluster, &view); err != nil {
+	if err := s.addConfigStatus(ctx, *cluster, instances, &view); err != nil {
 		return nil, err
 	}
 	return &view, nil
@@ -325,7 +328,7 @@ func (s *service) buildClusterView(cluster collectorfleettypes.CollectorCluster,
 }
 
 // addConfigStatus fills in what the collectors of a cluster were last told to run.
-func (s *service) addConfigStatus(ctx context.Context, cluster collectorfleettypes.CollectorCluster, view *collectorfleettypes.GettableCluster) error {
+func (s *service) addConfigStatus(ctx context.Context, cluster collectorfleettypes.CollectorCluster, instances []collectorfleettypes.CollectorInstance, view *collectorfleettypes.GettableCluster) error {
 	sources, err := s.store.ListEnabledSourcesForCluster(ctx, cluster.ID)
 	if err != nil {
 		return err
@@ -339,10 +342,24 @@ func (s *service) addConfigStatus(ctx context.Context, cluster collectorfleettyp
 		return nil
 	}
 	view.ConfigVersion = latest.Version
-	view.ConfigState = latest.State
+	view.ConfigState = latest.RolloutState(instances, s.now(), s.staleAfter)
 	_, hash, err := s.renderClusterConfig(ctx, cluster, sources)
 	// A config that cannot be built is reported by Apply, and must not hide the cluster.
 	view.UnappliedChanges = err != nil || hash != latest.Hash
+	if len(view.Collectors) == 0 {
+		return nil
+	}
+	versions, err := s.store.ListConfigVersions(ctx, cluster.ID)
+	if err != nil {
+		return err
+	}
+	numbers := make(map[string]int, len(versions))
+	for _, ver := range versions {
+		numbers[ver.DeliveryHash()] = ver.Version
+	}
+	for i := range view.Collectors {
+		view.Collectors[i].ConfigVersion = numbers[view.Collectors[i].ConfigHash]
+	}
 	return nil
 }
 
@@ -379,9 +396,16 @@ func (s *service) ApplyClusterConfig(ctx context.Context, orgID valuer.UUID, use
 	if err != nil && !errors.Ast(err, errors.TypeNotFound) {
 		return nil, err
 	}
-	if err == nil && latest.Hash == hashHex && latest.State != collectorfleettypes.VersionStateFailed {
-		unchanged := toGettableConfigVersion(*latest)
-		return &unchanged, nil
+	if err == nil && latest.Hash == hashHex {
+		instances, err := s.store.ListInstancesByCluster(ctx, clusterID)
+		if err != nil {
+			return nil, err
+		}
+		latest.State = latest.RolloutState(instances, s.now(), s.staleAfter)
+		if latest.State != collectorfleettypes.VersionStateFailed {
+			unchanged := toGettableConfigVersion(*latest)
+			return &unchanged, nil
+		}
 	}
 	return s.saveAndPushConfigVersion(ctx, clusterID, yamlStr, hashHex, userID)
 }
@@ -393,6 +417,13 @@ func (s *service) ListClusterVersions(ctx context.Context, orgID, clusterID valu
 	versions, err := s.store.ListConfigVersions(ctx, clusterID)
 	if err != nil {
 		return nil, err
+	}
+	if len(versions) > 0 {
+		instances, err := s.store.ListInstancesByCluster(ctx, clusterID)
+		if err != nil {
+			return nil, err
+		}
+		versions[0].State = versions[0].RolloutState(instances, s.now(), s.staleAfter)
 	}
 	out := make([]collectorfleettypes.GettableConfigVersion, len(versions))
 	for i, v := range versions {
@@ -412,6 +443,9 @@ func (s *service) RestoreClusterVersion(ctx context.Context, orgID valuer.UUID, 
 	if err != nil {
 		return nil, err
 	}
+	if err := s.checkCredentialsExist(ctx, orgID, target); err != nil {
+		return nil, err
+	}
 	return s.saveAndPushConfigVersion(ctx, clusterID, target.YAML, target.Hash, userID)
 }
 
@@ -423,7 +457,7 @@ func (s *service) saveAndPushConfigVersion(ctx context.Context, clusterID valuer
 	}
 	if s.pushConfigToCluster(ctx, clusterID, ver) {
 		sentAt := s.now()
-		if err := s.store.UpdateConfigVersionStateByID(ctx, ver.ID, collectorfleettypes.VersionStateSent, sentAt); err != nil {
+		if err := s.store.MarkConfigVersionSent(ctx, ver.ID, sentAt); err != nil {
 			return nil, err
 		}
 		ver.State = collectorfleettypes.VersionStateSent
@@ -459,7 +493,7 @@ func (s *service) pushConfigToCluster(ctx context.Context, clusterID valuer.UUID
 			s.logger.Errorf(ctx, "failed to send the config to collector %s: %v", entry.instanceUID, err)
 			continue
 		}
-		entry.session.setKnownHash(ver.Hash)
+		entry.session.setKnownHash(ver.DeliveryHash())
 		sent = true
 	}
 	return sent
@@ -488,35 +522,43 @@ func (s *service) trackConnection(session *opampSession, conn opampTypes.Connect
 	if s.connections[clusterID] == nil {
 		s.connections[clusterID] = make(map[opampTypes.Connection]*liveOpAMPConn)
 	}
+	sendMu := &sync.Mutex{}
 	if existing, ok := s.connections[clusterID][conn]; ok {
-		existing.instanceUID = instanceUID
-		existing.rawInstanceUID = rawCopy
-		return
+		if existing.instanceUID == instanceUID {
+			return
+		}
+		sendMu = existing.sendMu
 	}
 	s.connections[clusterID][conn] = &liveOpAMPConn{
 		conn:           conn,
 		instanceUID:    instanceUID,
 		rawInstanceUID: rawCopy,
 		session:        session,
+		sendMu:         sendMu,
 	}
 }
 
-func (s *service) untrackConnection(clusterID string, conn opampTypes.Connection) (string, bool) {
+// untrackConnection reports whether the collector is gone, and since when. It is not gone
+// if it has already opened another connection.
+func (s *service) untrackConnection(clusterID string, conn opampTypes.Connection) (string, time.Time, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	closedAt := s.now()
 	bucket := s.connections[clusterID]
-	if bucket == nil {
-		return "", false
-	}
 	entry, ok := bucket[conn]
+	if !ok {
+		return "", closedAt, false
+	}
 	delete(bucket, conn)
 	if len(bucket) == 0 {
 		delete(s.connections, clusterID)
 	}
-	if !ok {
-		return "", false
+	for _, other := range bucket {
+		if other.instanceUID == entry.instanceUID {
+			return "", closedAt, false
+		}
 	}
-	return entry.instanceUID, true
+	return entry.instanceUID, closedAt, entry.instanceUID != ""
 }
 
 func (s *service) disconnectCluster(clusterID valuer.UUID, markDisconnected bool) {

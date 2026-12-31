@@ -173,7 +173,7 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 	switch {
 	case heartbeat.ConfigHash != "":
 		session.setKnownHash(heartbeat.ConfigHash)
-		if err := s.refreshConfigVersionState(ctx, session.cluster.ID, heartbeat.ConfigHash); err != nil {
+		if err := s.refreshConfigVersionState(ctx, session.cluster.ID); err != nil {
 			s.logger.Errorf(ctx, "failed to update the config state of cluster %s: %v", session.cluster.ID.StringValue(), err)
 		}
 	case session.isHTTP && msg.GetAgentDescription() == nil:
@@ -193,7 +193,7 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 		}
 		return resp
 	}
-	if latest.Hash == session.getKnownHash() {
+	if latest.DeliveryHash() == session.getKnownHash() {
 		return resp
 	}
 	rc, err := buildAgentRemoteConfig(latest)
@@ -202,11 +202,9 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 		return resp
 	}
 	resp.RemoteConfig = rc
-	session.setKnownHash(latest.Hash)
-	if latest.State == collectorfleettypes.VersionStatePending {
-		if err := s.store.UpdateConfigVersionStateByID(ctx, latest.ID, collectorfleettypes.VersionStateSent, s.now()); err != nil {
-			s.logger.Errorf(ctx, "failed to update the config state of cluster %s: %v", session.cluster.ID.StringValue(), err)
-		}
+	session.setKnownHash(latest.DeliveryHash())
+	if err := s.store.MarkConfigVersionSent(ctx, latest.ID, s.now()); err != nil {
+		s.logger.Errorf(ctx, "failed to update the config state of cluster %s: %v", session.cluster.ID.StringValue(), err)
 	}
 	return resp
 }
@@ -224,10 +222,13 @@ func (s *service) storedConfigHash(ctx context.Context, clusterID valuer.UUID, i
 	return ""
 }
 
-// refreshConfigVersionState derives the state of a version from its connected collectors:
-// failed if one refused it, applied once all of them run it.
-func (s *service) refreshConfigVersionState(ctx context.Context, clusterID valuer.UUID, hash string) error {
-	ver, err := s.store.GetLatestConfigVersionByHash(ctx, clusterID, hash)
+// refreshConfigVersionState stores the state of the newest version, for the time when no
+// collector is connected and for the history.
+func (s *service) refreshConfigVersionState(ctx context.Context, clusterID valuer.UUID) error {
+	// Answers that arrive together must not store an older view over a newer one.
+	s.rolloutMu.Lock()
+	defer s.rolloutMu.Unlock()
+	latest, err := s.store.GetLatestConfigVersion(ctx, clusterID)
 	if err != nil {
 		if errors.Ast(err, errors.TypeNotFound) {
 			return nil
@@ -239,33 +240,11 @@ func (s *service) refreshConfigVersionState(ctx context.Context, clusterID value
 		return err
 	}
 	now := s.now()
-	connected, applied, failed := 0, 0, 0
-	for _, inst := range instances {
-		if collectorfleettypes.EffectiveInstanceState(inst.State, inst.LastSeenAt, now, s.staleAfter) == collectorfleettypes.StateDisconnected {
-			continue
-		}
-		connected++
-		if inst.ConfigHash != hash {
-			continue
-		}
-		switch inst.ConfigState {
-		case collectorfleettypes.VersionStateApplied:
-			applied++
-		case collectorfleettypes.VersionStateFailed:
-			failed++
-		}
-	}
-	state := collectorfleettypes.VersionStateSent
-	switch {
-	case failed > 0:
-		state = collectorfleettypes.VersionStateFailed
-	case connected > 0 && applied == connected:
-		state = collectorfleettypes.VersionStateApplied
-	}
-	if state == ver.State {
+	state := latest.RolloutState(instances, now, s.staleAfter)
+	if state == latest.State {
 		return nil
 	}
-	return s.store.UpdateConfigVersionStateByID(ctx, ver.ID, state, now)
+	return s.store.UpdateConfigVersionStateByID(ctx, latest.ID, state, now)
 }
 
 func mapRemoteConfigStatus(status protobufs.RemoteConfigStatuses) (string, bool) {
@@ -282,7 +261,7 @@ func mapRemoteConfigStatus(status protobufs.RemoteConfigStatuses) (string, bool)
 }
 
 func buildAgentRemoteConfig(ver *collectorfleettypes.CollectorConfigVersion) (*protobufs.AgentRemoteConfig, error) {
-	hashBytes, err := hex.DecodeString(ver.Hash)
+	hashBytes, err := hex.DecodeString(ver.DeliveryHash())
 	if err != nil {
 		return nil, err
 	}
@@ -304,11 +283,17 @@ func (s *service) onConnectionClose(session *opampSession, conn opampTypes.Conne
 		// Plain HTTP OpAMP polling closes the virtual connection after every poll.
 		return
 	}
-	uid, ok := s.untrackConnection(session.cluster.ID.StringValue(), conn)
-	if !ok || uid == "" {
+	uid, closedAt, gone := s.untrackConnection(session.cluster.ID.StringValue(), conn)
+	if !gone {
 		return
 	}
-	_ = s.store.MarkInstanceDisconnected(context.Background(), session.cluster.ID, uid, s.now())
+	ctx := context.Background()
+	if err := s.store.MarkInstanceDisconnected(ctx, session.cluster.ID, uid, closedAt); err != nil {
+		s.logger.Errorf(ctx, "failed to store the state of collector %s: %v", uid, err)
+	}
+	if err := s.refreshConfigVersionState(ctx, session.cluster.ID); err != nil {
+		s.logger.Errorf(ctx, "failed to update the config state of cluster %s: %v", session.cluster.ID.StringValue(), err)
+	}
 }
 
 func formatInstanceUID(raw []byte) string {

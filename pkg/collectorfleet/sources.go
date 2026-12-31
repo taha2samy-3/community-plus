@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,10 +28,7 @@ func (s *service) ListSources(ctx context.Context, orgID valuer.UUID) ([]collect
 	if err != nil {
 		return nil, err
 	}
-	secretFiles := make(map[string]string, len(secrets))
-	for _, sec := range secrets {
-		secretFiles[sec.Name] = collectorfleettypes.FormatSecretFilePath(sec.FileName)
-	}
+	secretFiles := secretPaths(secrets)
 	out := make([]collectorfleettypes.GettableSource, 0, len(sources))
 	for _, src := range sources {
 		view, err := s.buildSourceView(src, links[src.ID.StringValue()], secretFiles)
@@ -444,8 +442,72 @@ func maxTimePtr(cur *time.Time, next time.Time) *time.Time {
 	return cur
 }
 
-func secretMatchesRef(sec collectorfleettypes.CollectorSecret, ref string) bool {
-	return sec.Name == ref || sec.FileName == ref
+// sourcesBySecretFile returns the names of the sources that read each secret file.
+func sourcesBySecretFile(sources []collectorfleettypes.CollectorSource, secrets []collectorfleettypes.CollectorSecret) map[string][]string {
+	paths := secretPaths(secrets)
+	users := map[string][]string{}
+	for _, src := range sources {
+		var spec collectorfleettypes.PrometheusSourceSpec
+		if err := json.Unmarshal([]byte(src.Spec), &spec); err != nil {
+			continue
+		}
+		for _, file := range collectorfleettypes.SourceSecretFiles(spec, paths) {
+			users[file] = append(users[file], src.Name)
+		}
+	}
+	return users
+}
+
+// deployedSecretFiles returns the secret files that the collectors of a cluster may need:
+// those of the newest config, and of the last one that worked, which they go back to when
+// they refuse the newest.
+func (s *service) deployedSecretFiles(ctx context.Context, clusterID valuer.UUID) (map[string]struct{}, error) {
+	files := map[string]struct{}{}
+	for _, get := range []func(context.Context, valuer.UUID) (*collectorfleettypes.CollectorConfigVersion, error){
+		s.store.GetLatestConfigVersion,
+		s.store.GetLatestAppliedConfigVersion,
+	} {
+		ver, err := get(ctx, clusterID)
+		if err != nil {
+			if errors.Ast(err, errors.TypeNotFound) {
+				continue
+			}
+			return nil, err
+		}
+		credentials, certificates, err := collectorfleettypes.ConfigSecretFiles(ver.YAML)
+		if err != nil {
+			return nil, err
+		}
+		for _, file := range append(credentials, certificates...) {
+			files[file] = struct{}{}
+		}
+	}
+	return files, nil
+}
+
+func (s *service) checkCredentialsExist(ctx context.Context, orgID valuer.UUID, ver *collectorfleettypes.CollectorConfigVersion) error {
+	credentials, _, err := collectorfleettypes.ConfigSecretFiles(ver.YAML)
+	if err != nil {
+		return err
+	}
+	secrets, err := s.store.ListSecrets(ctx, orgID)
+	if err != nil {
+		return err
+	}
+	for _, file := range credentials {
+		if !slices.ContainsFunc(secrets, func(sec collectorfleettypes.CollectorSecret) bool { return sec.FileName == file }) {
+			return errors.NewInvalidInputf(errors.CodeInvalidInput, "version %d needs the secret file %q, which no longer exists", ver.Version, file)
+		}
+	}
+	return nil
+}
+
+func secretPaths(secrets []collectorfleettypes.CollectorSecret) map[string]string {
+	paths := make(map[string]string, len(secrets))
+	for _, sec := range secrets {
+		paths[sec.Name] = collectorfleettypes.FormatSecretFilePath(sec.FileName)
+	}
+	return paths
 }
 
 func (s *service) ListSecrets(ctx context.Context, orgID valuer.UUID) ([]collectorfleettypes.GettableSecret, error) {
@@ -457,28 +519,10 @@ func (s *service) ListSecrets(ctx context.Context, orgID valuer.UUID) ([]collect
 	if err != nil {
 		return nil, err
 	}
-	usedByID := make(map[string][]string, len(secrets))
-	for _, sec := range secrets {
-		seen := map[string]struct{}{}
-		for _, src := range sources {
-			var spec collectorfleettypes.PrometheusSourceSpec
-			if err := json.Unmarshal([]byte(src.Spec), &spec); err != nil {
-				continue
-			}
-			for _, ref := range collectorfleettypes.SourceSecretRefs(spec) {
-				if secretMatchesRef(sec, ref) {
-					if _, dup := seen[src.Name]; !dup {
-						seen[src.Name] = struct{}{}
-						usedByID[sec.ID.StringValue()] = append(usedByID[sec.ID.StringValue()], src.Name)
-					}
-					break
-				}
-			}
-		}
-	}
+	usedBy := sourcesBySecretFile(sources, secrets)
 	out := make([]collectorfleettypes.GettableSecret, len(secrets))
 	for i, sec := range secrets {
-		refs := usedByID[sec.ID.StringValue()]
+		refs := usedBy[sec.FileName]
 		if refs == nil {
 			refs = []string{}
 		}
@@ -585,46 +629,39 @@ func (s *service) DeleteSecret(ctx context.Context, orgID, id valuer.UUID) error
 	if err != nil {
 		return err
 	}
-	var users []string
-	for _, src := range sources {
-		var spec collectorfleettypes.PrometheusSourceSpec
-		if err := json.Unmarshal([]byte(src.Spec), &spec); err != nil {
-			continue
-		}
-		for _, ref := range collectorfleettypes.SourceSecretRefs(spec) {
-			if secretMatchesRef(*sec, ref) {
-				users = append(users, src.Name)
-				break
-			}
-		}
+	secrets, err := s.store.ListSecrets(ctx, orgID)
+	if err != nil {
+		return err
 	}
-	if len(users) > 0 {
+	if users := sourcesBySecretFile(sources, secrets)[sec.FileName]; len(users) > 0 {
 		return errors.Newf(errors.TypeAlreadyExists, errors.CodeAlreadyExists, "secret %q is used by source(s): %s", sec.Name, strings.Join(users, ", "))
+	}
+	clusters, err := s.store.ListClusters(ctx, orgID)
+	if err != nil {
+		return err
+	}
+	for _, cluster := range clusters {
+		files, err := s.deployedSecretFiles(ctx, cluster.ID)
+		if err != nil {
+			return err
+		}
+		if _, ok := files[sec.FileName]; ok {
+			return errors.Newf(errors.TypeAlreadyExists, errors.CodeAlreadyExists, "secret %q is used by the settings that cluster %q runs: apply its changes first", sec.Name, cluster.Name)
+		}
 	}
 	return s.store.DeleteSecret(ctx, orgID, id)
 }
 
 // FetchClusterSecrets authenticates by cluster bearer token and returns only
-// decrypted UI secrets referenced by enabled sources attached to that cluster,
-// including mTLS CA/client cert/key files.
+// decrypted UI secrets that the config of that cluster reads.
 func (s *service) FetchClusterSecrets(ctx context.Context, authHeader string) (*collectorfleettypes.ClusterSecretBundle, error) {
 	cluster, err := s.AuthenticateBearerToken(ctx, authHeader)
 	if err != nil {
 		return nil, err
 	}
-	sources, err := s.store.ListEnabledSourcesForCluster(ctx, cluster.ID)
+	needed, err := s.deployedSecretFiles(ctx, cluster.ID)
 	if err != nil {
 		return nil, err
-	}
-	needed := map[string]struct{}{}
-	for _, src := range sources {
-		var spec collectorfleettypes.PrometheusSourceSpec
-		if err := json.Unmarshal([]byte(src.Spec), &spec); err != nil {
-			continue
-		}
-		for _, ref := range collectorfleettypes.SourceSecretRefs(spec) {
-			needed[ref] = struct{}{}
-		}
 	}
 	bundle := &collectorfleettypes.ClusterSecretBundle{Secrets: map[string]string{}}
 	if len(needed) == 0 {
@@ -641,14 +678,7 @@ func (s *service) FetchClusterSecrets(ctx context.Context, authHeader string) (*
 		if sec.Kind != collectorfleettypes.SecretKindUI || sec.Ciphertext == "" {
 			continue
 		}
-		matched := false
-		for ref := range needed {
-			if secretMatchesRef(sec, ref) {
-				matched = true
-				break
-			}
-		}
-		if !matched {
+		if _, ok := needed[sec.FileName]; !ok {
 			continue
 		}
 		plaintext, err := c.Decrypt(sec.Ciphertext)
@@ -703,11 +733,7 @@ func (s *service) secretFileMap(ctx context.Context, orgID valuer.UUID) (map[str
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[string]string, len(secrets))
-	for _, sec := range secrets {
-		out[sec.Name] = collectorfleettypes.FormatSecretFilePath(sec.FileName)
-	}
-	return out, nil
+	return secretPaths(secrets), nil
 }
 
 func (s *service) validateClusterIDs(ctx context.Context, orgID valuer.UUID, rawIDs []string) ([]valuer.UUID, error) {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +20,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/gorilla/websocket"
 	"github.com/open-telemetry/opamp-go/protobufs"
+	opampTypes "github.com/open-telemetry/opamp-go/server/types"
 	"github.com/prometheus/prometheus/promql/parser"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -125,6 +125,9 @@ func TestMTLSCertSecrets_TrackedFetchedAndProtectedFromDelete(t *testing.T) {
 		assert.True(t, errors.Ast(err, errors.TypeAlreadyExists))
 	}
 
+	_, err = svc.ApplyClusterConfig(ctx, orgA, "admin", clusterA.ID)
+	require.NoError(t, err)
+
 	// Cluster A receives all three mTLS files; Cluster B receives none.
 	bundleA, err := svc.FetchClusterSecrets(ctx, "Bearer "+clusterA.Token)
 	require.NoError(t, err)
@@ -212,7 +215,6 @@ func TestOpAMP_RemoteConfigApplyAckFailAndRestore(t *testing.T) {
 	assert.NotZero(t, s2a.GetCapabilities()&uint64(protobufs.ServerCapabilities_ServerCapabilities_OffersRemoteConfig))
 	require.NotNil(t, s2a.GetRemoteConfig())
 	assert.Equal(t, v1.YAML, string(s2a.GetRemoteConfig().GetConfig().GetConfigMap()[opampConfigFileName].GetBody()))
-	assert.Equal(t, v1.Hash, hex.EncodeToString(s2a.GetRemoteConfig().GetConfigHash()))
 
 	// Agent replies APPLIED -> v1 transitions to applied.
 	sendOpAMPFrame(t, conn, &protobufs.AgentToServer{
@@ -247,7 +249,7 @@ func TestOpAMP_RemoteConfigApplyAckFailAndRestore(t *testing.T) {
 
 	pushedV2 := readOpAMPFrame(t, conn)
 	require.NotNil(t, pushedV2.GetRemoteConfig())
-	assert.Equal(t, v2.Hash, hex.EncodeToString(pushedV2.GetRemoteConfig().GetConfigHash()))
+	assert.NotEqual(t, s2a.GetRemoteConfig().GetConfigHash(), pushedV2.GetRemoteConfig().GetConfigHash())
 
 	// Agent replies FAILED -> v2 becomes failed.
 	sendOpAMPFrame(t, conn, &protobufs.AgentToServer{
@@ -269,6 +271,7 @@ func TestOpAMP_RemoteConfigApplyAckFailAndRestore(t *testing.T) {
 	pushedV3 := readOpAMPFrame(t, conn)
 	require.NotNil(t, pushedV3.GetRemoteConfig())
 	assert.Equal(t, v1.YAML, string(pushedV3.GetRemoteConfig().GetConfig().GetConfigMap()[opampConfigFileName].GetBody()))
+	assert.NotEqual(t, s2a.GetRemoteConfig().GetConfigHash(), pushedV3.GetRemoteConfig().GetConfigHash(), "an answer about v1 must not count for v3")
 
 	sendOpAMPFrame(t, conn, &protobufs.AgentToServer{
 		InstanceUid: uidBytes,
@@ -482,4 +485,83 @@ func TestOpAMP_ConfigIsSentOnceAndStateCoversEveryCollector(t *testing.T) {
 
 	reportConfig(t, connB, uidB, hash, applied, "")
 	assert.Equal(t, collectorfleettypes.VersionStateApplied, stateOf())
+}
+
+func TestOpAMP_LateCloseDoesNotHideTheNewConnection(t *testing.T) {
+	ctx := t.Context()
+	svc, _, orgA, _ := newTestFleet(t)
+	cluster, err := svc.CreateCluster(ctx, orgA, &collectorfleettypes.PostableCluster{Name: "prod"})
+	require.NoError(t, err)
+	srv := httptest.NewUnstartedServer(svc.OpAMPHandler())
+	srv.Config.ConnContext = svc.OpAMPConnContext()
+	srv.Start()
+	t.Cleanup(srv.Close)
+
+	uid, err := valuer.GenerateUUID().MarshalBinary()
+	require.NoError(t, err)
+	connect := func() *websocket.Conn {
+		conn, resp, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), http.Header{"Authorization": {"Bearer " + cluster.Token}})
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		require.NoError(t, err)
+		sendOpAMPFrame(t, conn, &protobufs.AgentToServer{InstanceUid: uid})
+		readOpAMPFrame(t, conn)
+		return conn
+	}
+	connections := func() int {
+		s := svc.(*service)
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+		return len(s.connections[cluster.ID.StringValue()])
+	}
+	state := func() string {
+		view, err := svc.GetCluster(ctx, orgA, cluster.ID)
+		require.NoError(t, err)
+		return view.State
+	}
+
+	old, current := connect(), connect()
+	require.Equal(t, 2, connections())
+	require.NoError(t, old.Close())
+	require.Eventually(t, func() bool { return connections() == 1 }, 5*time.Second, 10*time.Millisecond)
+	assert.Never(t, func() bool { return state() != collectorfleettypes.StateConnected }, 200*time.Millisecond, 20*time.Millisecond)
+
+	require.NoError(t, current.Close())
+	assert.Eventually(t, func() bool { return state() == collectorfleettypes.StateDisconnected }, 5*time.Second, 10*time.Millisecond)
+}
+
+func TestOpAMP_ApplyDuringHeartbeats(t *testing.T) {
+	ctx := t.Context()
+	svc, _, orgA, _ := newTestFleet(t)
+	cluster, err := svc.CreateCluster(ctx, orgA, &collectorfleettypes.PostableCluster{Name: "prod"})
+	require.NoError(t, err)
+	s := svc.(*service)
+	session := &opampSession{cluster: &collectorfleettypes.CollectorCluster{}}
+	session.cluster.ID = cluster.ID
+	conn := fakeConnection{}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 200 {
+			uid := valuer.GenerateUUID()
+			raw, _ := uid.MarshalBinary()
+			s.trackConnection(session, conn, uid.StringValue(), raw)
+		}
+	}()
+	ver := &collectorfleettypes.CollectorConfigVersion{}
+	for range 200 {
+		s.pushConfigToCluster(ctx, cluster.ID, ver)
+	}
+	<-done
+}
+
+type opampConnection = opampTypes.Connection
+
+type fakeConnection struct{ opampConnection }
+
+func (fakeConnection) Send(_ context.Context, msg *protobufs.ServerToAgent) error {
+	_, err := proto.Marshal(msg)
+	return err
 }

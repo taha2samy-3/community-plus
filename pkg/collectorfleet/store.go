@@ -43,7 +43,8 @@ type Store interface {
 	GetLatestConfigVersion(ctx context.Context, clusterID valuer.UUID) (*collectorfleettypes.CollectorConfigVersion, error)
 	GetConfigVersion(ctx context.Context, clusterID valuer.UUID, version int) (*collectorfleettypes.CollectorConfigVersion, error)
 	ListConfigVersions(ctx context.Context, clusterID valuer.UUID) ([]collectorfleettypes.CollectorConfigVersion, error)
-	GetLatestConfigVersionByHash(ctx context.Context, clusterID valuer.UUID, hash string) (*collectorfleettypes.CollectorConfigVersion, error)
+	GetLatestAppliedConfigVersion(ctx context.Context, clusterID valuer.UUID) (*collectorfleettypes.CollectorConfigVersion, error)
+	MarkConfigVersionSent(ctx context.Context, id valuer.UUID, updatedAt time.Time) error
 	UpdateConfigVersionStateByID(ctx context.Context, id valuer.UUID, state string, updatedAt time.Time) error
 }
 
@@ -266,6 +267,8 @@ func (s *sqlStore) MarkInstanceDisconnected(ctx context.Context, clusterID value
 		Set("updated_at = ?", at).
 		Where("cluster_id = ?", clusterID).
 		Where("instance_uid = ?", instanceUID).
+		// A collector that came back in the meantime has a later message.
+		Where("last_seen_at <= ?", at).
 		Exec(ctx)
 	return err
 }
@@ -390,7 +393,7 @@ func (s *sqlStore) ListEnabledSourcesForCluster(ctx context.Context, clusterID v
 
 func (s *sqlStore) CreateSecret(ctx context.Context, secret *collectorfleettypes.CollectorSecret) error {
 	if _, err := s.sqlstore.BunDB().NewInsert().Model(secret).Exec(ctx); err != nil {
-		return s.sqlstore.WrapAlreadyExistsErrf(err, errors.CodeAlreadyExists, "collector secret %q already exists", secret.Name)
+		return s.sqlstore.WrapAlreadyExistsErrf(err, errors.CodeAlreadyExists, "a collector secret with the name %q or the file name %q already exists", secret.Name, secret.FileName)
 	}
 	return nil
 }
@@ -455,8 +458,17 @@ func (s *sqlStore) CreateNextConfigVersion(ctx context.Context, clusterID valuer
 	var created *collectorfleettypes.CollectorConfigVersion
 	err := s.sqlstore.RunInTxCtx(ctx, nil, func(txCtx context.Context) error {
 		db := s.sqlstore.BunDBCtx(txCtx)
+		// Locks the cluster, so that two versions made at the same time get different numbers.
+		_, err := db.NewUpdate().
+			Model((*collectorfleettypes.CollectorCluster)(nil)).
+			Set("updated_at = updated_at").
+			Where("id = ?", clusterID).
+			Exec(txCtx)
+		if err != nil {
+			return err
+		}
 		var maxVer int
-		err := db.NewSelect().
+		err = db.NewSelect().
 			Model((*collectorfleettypes.CollectorConfigVersion)(nil)).
 			ColumnExpr("COALESCE(MAX(version), 0)").
 			Where("cluster_id = ?", clusterID).
@@ -526,21 +538,31 @@ func (s *sqlStore) ListConfigVersions(ctx context.Context, clusterID valuer.UUID
 	return versions, nil
 }
 
-// GetLatestConfigVersionByHash returns the newest version with this content: restoring an
-// older version makes a new row with the same hash.
-func (s *sqlStore) GetLatestConfigVersionByHash(ctx context.Context, clusterID valuer.UUID, hash string) (*collectorfleettypes.CollectorConfigVersion, error) {
+func (s *sqlStore) GetLatestAppliedConfigVersion(ctx context.Context, clusterID valuer.UUID) (*collectorfleettypes.CollectorConfigVersion, error) {
 	ver := new(collectorfleettypes.CollectorConfigVersion)
 	err := s.sqlstore.BunDB().NewSelect().
 		Model(ver).
 		Where("cluster_id = ?", clusterID).
-		Where("hash = ?", hash).
+		Where("state = ?", collectorfleettypes.VersionStateApplied).
 		OrderExpr("version DESC").
 		Limit(1).
 		Scan(ctx)
 	if err != nil {
-		return nil, s.sqlstore.WrapNotFoundErrf(err, errors.CodeNotFound, "config version with hash %q not found", hash)
+		return nil, s.sqlstore.WrapNotFoundErrf(err, errors.CodeNotFound, "no applied config version found for cluster %q", clusterID.StringValue())
 	}
 	return ver, nil
+}
+
+// MarkConfigVersionSent leaves a version alone that a collector has already answered.
+func (s *sqlStore) MarkConfigVersionSent(ctx context.Context, id valuer.UUID, updatedAt time.Time) error {
+	_, err := s.sqlstore.BunDB().NewUpdate().
+		Model((*collectorfleettypes.CollectorConfigVersion)(nil)).
+		Set("state = ?", collectorfleettypes.VersionStateSent).
+		Set("updated_at = ?", updatedAt).
+		Where("id = ?", id).
+		Where("state = ?", collectorfleettypes.VersionStatePending).
+		Exec(ctx)
+	return err
 }
 
 func (s *sqlStore) UpdateConfigVersionStateByID(ctx context.Context, id valuer.UUID, state string, updatedAt time.Time) error {

@@ -118,22 +118,30 @@ func TestValidateClusterLabels(t *testing.T) {
 	}
 }
 
-func TestSourceSecretRefs_IncludesMTLSCerts(t *testing.T) {
-	refs := SourceSecretRefs(PrometheusSourceSpec{
+func TestSourceSecretFiles_OnlyOfTheChosenAuthentication(t *testing.T) {
+	paths := map[string]string{"pay-tok": "/etc/signoz-secrets/pay.txt"}
+	spec := PrometheusSourceSpec{
+		AuthKind:   AuthKindBearer,
 		SecretName: "pay-tok",
 		CAFile:     "/etc/signoz-secrets/ca.pem",
-		CertFile:   "/etc/signoz-secrets/client.pem",
-		KeyFile:    "/etc/signoz-secrets/client.key",
-	})
-	assert.Equal(t, []string{"pay-tok", "ca.pem", "client.pem", "client.key"}, refs)
+	}
+	assert.Equal(t, []string{"pay.txt"}, SourceSecretFiles(spec, paths))
 
-	// Duplicate basename and unsafe paths are excluded.
-	refs2 := SourceSecretRefs(PrometheusSourceSpec{
-		SecretName: "ca.pem",
-		CAFile:     "/etc/signoz-secrets/ca.pem",
-		CertFile:   "/etc/passwd",
-	})
-	assert.Equal(t, []string{"ca.pem"}, refs2)
+	spec.AuthKind = AuthKindMTLS
+	spec.CertFile = "/etc/passwd"
+	assert.Equal(t, []string{"ca.pem"}, SourceSecretFiles(spec, paths))
+}
+
+func TestConfigSecretFiles_IgnoresLabels(t *testing.T) {
+	raw, _, err := BuildClusterCollectorYAML(CollectorCluster{Name: "prod"}, []ClusterConfigSource{
+		{Name: "a", Spec: PrometheusSourceSpec{AuthKind: AuthKindBearer, SecretName: "tok", Labels: map[string]string{"ca_file": "/etc/signoz-secrets/other"}}},
+		{Name: "b", Spec: PrometheusSourceSpec{AuthKind: AuthKindMTLS, CAFile: "/etc/signoz-secrets/ca.pem"}},
+	}, map[string]string{"tok": "/etc/signoz-secrets/tok.txt"})
+	require.NoError(t, err)
+	credentials, certificates, err := ConfigSecretFiles(raw)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tok.txt"}, credentials)
+	assert.Equal(t, []string{"ca.pem"}, certificates)
 }
 
 func TestEscapeCollectorDollar(t *testing.T) {

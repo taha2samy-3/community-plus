@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SigNoz/signoz/pkg/valuer"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -69,4 +70,35 @@ func TestEffectiveInstanceState(t *testing.T) {
 	assert.Equal(t, StateError, EffectiveInstanceState(StateError, now.Add(-10*time.Second), now, DefaultStaleAfter))
 	assert.Equal(t, StateDisconnected, EffectiveInstanceState(StateConnected, now.Add(-2*time.Minute), now, DefaultStaleAfter))
 	assert.Equal(t, StateDisconnected, EffectiveInstanceState(StateDisconnected, now, now, DefaultStaleAfter))
+}
+
+func TestRolloutState_FollowsTheConnectedCollectors(t *testing.T) {
+	now := time.Now()
+	ver := CollectorConfigVersion{Hash: "content", State: VersionStateSent}
+	ver.ID = valuer.GenerateUUID()
+	instance := func(state, configState string, seen time.Time) CollectorInstance {
+		return CollectorInstance{State: state, ConfigHash: ver.DeliveryHash(), ConfigState: configState, LastSeenAt: seen}
+	}
+	applied := instance(StateConnected, VersionStateApplied, now)
+	silent := CollectorInstance{State: StateConnected, LastSeenAt: now}
+	earlier := CollectorConfigVersion{Hash: "content"}
+	earlier.ID = valuer.GenerateUUID()
+	earlierFailure := CollectorInstance{State: StateConnected, ConfigHash: earlier.DeliveryHash(), ConfigState: VersionStateFailed, LastSeenAt: now}
+
+	for name, tc := range map[string]struct {
+		instances []CollectorInstance
+		want      string
+	}{
+		"nobody connected keeps the stored state": {nil, VersionStateSent},
+		"all applied":                                    {[]CollectorInstance{applied}, VersionStateApplied},
+		"a new collector has not answered":               {[]CollectorInstance{applied, silent}, VersionStateSent},
+		"one failed":                                     {[]CollectorInstance{applied, instance(StateError, VersionStateFailed, now)}, VersionStateFailed},
+		"the failed one is gone":                         {[]CollectorInstance{applied, instance(StateDisconnected, VersionStateFailed, now)}, VersionStateApplied},
+		"the failed one is stale":                        {[]CollectorInstance{applied, instance(StateConnected, VersionStateFailed, now.Add(-time.Hour))}, VersionStateApplied},
+		"a failure of an earlier version does not count": {[]CollectorInstance{earlierFailure}, VersionStateSent},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, ver.RolloutState(tc.instances, now, time.Minute))
+		})
+	}
 }

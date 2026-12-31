@@ -53,7 +53,7 @@ func TestPreviewMetricsRules_AllRulesAndCardinalityCollapse(t *testing.T) {
 	assert.False(t, resp.Diffs[0].Dropped)
 	assert.Equal(t, map[string]string{"env": "prod", "version": "v1", "tier": "web$1"}, resp.Diffs[0].After.Labels)
 	assert.True(t, resp.Diffs[2].Dropped)
-	assert.Contains(t, resp.GeneratedYAML, "web$$1")
+	assert.Contains(t, resp.GeneratedYAML, "web$$$$1")
 	assert.Contains(t, resp.GeneratedYAML, "metric_relabel_configs")
 
 	// keep_metric and keep_label rules.
@@ -151,17 +151,16 @@ func TestPreviewTracesRules_AllRulesTailSampleAndLiveFetch(t *testing.T) {
 	assert.Equal(t, "matched drop_span rule", resp.Diffs[0].Reason)
 
 	require.NotNil(t, resp.Diffs[1].After)
-	assert.Equal(t, "kept: error span", resp.Diffs[1].Reason)
+	assert.Equal(t, "kept: trace with an error", resp.Diffs[1].Reason)
 	assert.Equal(t, "[REDACTED]", resp.Diffs[1].After.Attributes["user.email"])
 	assert.Equal(t, "1", resp.Diffs[1].After.Attributes["new"])
 	assert.Equal(t, "prod$1", resp.Diffs[1].After.Attributes["env"])
 	_, hasDrop := resp.Diffs[1].After.Attributes["drop_me"]
 	assert.False(t, hasDrop)
 
-	assert.Equal(t, "kept: slow span (>= 500 ms)", resp.Diffs[2].Reason)
+	assert.Equal(t, "kept: slow trace (>= 500 ms)", resp.Diffs[2].Reason)
 	assert.True(t, resp.Diffs[3].Dropped)
 	assert.Contains(t, resp.GeneratedYAML, "tail_sampling")
-	assert.Contains(t, resp.GeneratedYAML, "from_attribute: old")
 	assert.Contains(t, resp.GeneratedYAML, "prod$$1")
 	require.GreaterOrEqual(t, len(resp.Notes), 2)
 	assert.Contains(t, resp.Notes[0], "single collector")
@@ -170,6 +169,9 @@ func TestPreviewTracesRules_AllRulesTailSampleAndLiveFetch(t *testing.T) {
 	svc.SetQuerier(&queriertest.MockQuerier{
 		QueryRangeFunc: func(_ context.Context, _ valuer.UUID, req *qbtypes.QueryRangeRequest) (*qbtypes.QueryRangeResponse, error) {
 			assert.Equal(t, qbtypes.RequestTypeRaw, req.RequestType)
+			spec := req.CompositeQuery.Queries[0].Spec.(qbtypes.QueryBuilderQuery[qbtypes.TraceAggregation])
+			assert.Empty(t, spec.SelectFields)
+			assert.Equal(t, `service.name = 'check\\out\'s'`, spec.Filter.Expression)
 			return &qbtypes.QueryRangeResponse{
 				Type: qbtypes.RequestTypeRaw,
 				Data: qbtypes.QueryData{
@@ -181,7 +183,10 @@ func TestPreviewTracesRules_AllRulesTailSampleAndLiveFetch(t *testing.T) {
 								Data: map[string]any{
 									"trace_id":           "abc",
 									"span_id":            "def",
-									"service.name":       "checkout",
+									"kind_string":        "Server",
+									"resource":           map[string]string{"service.name": "checkout"},
+									"attributes":         map[string]any{"user.email": "a@b.com", "items": float64(2)},
+									"http_method":        "POST",
 									"name":               "POST /pay",
 									"duration_nano":      float64(250_000_000),
 									"status_code_string": "OK",
@@ -196,13 +201,19 @@ func TestPreviewTracesRules_AllRulesTailSampleAndLiveFetch(t *testing.T) {
 	})
 	liveResp, err := svc.PreviewTracesRules(ctx, orgA, &collectorfleettypes.TracePreviewRequest{
 		Window:  "15m",
-		Service: "checkout",
-		Rules:   []collectorfleettypes.TraceProcessingRule{{Type: collectorfleettypes.TraceRuleTailSample, KeepErrors: true}},
+		Service: `check\out's`,
+		Rules: []collectorfleettypes.TraceProcessingRule{
+			{Type: collectorfleettypes.TraceRuleRedactAttribute, Key: "user.email"},
+			{Type: collectorfleettypes.TraceRuleTailSample, KeepErrors: true},
+		},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, collectorfleettypes.SampleSourceLive, liveResp.SampleSource)
 	assert.Equal(t, 1, liveResp.AfterCount)
-	assert.Equal(t, "ERROR", liveResp.Diffs[0].Before.StatusCode)
+	before := liveResp.Diffs[0].Before
+	assert.Equal(t, "ERROR", before.StatusCode)
+	assert.Equal(t, []string{"abc", "def", "checkout", "Server"}, []string{before.TraceID, before.SpanID, before.ServiceName, before.Kind})
+	assert.Equal(t, map[string]any{"user.email": "[REDACTED]", "items": float64(2)}, liveResp.Diffs[0].After.Attributes)
 	assert.InDelta(t, 250.0, liveResp.Diffs[0].Before.DurationMs, 0.01)
 
 	// Viewer handler strips generatedYaml while preserving diff results.

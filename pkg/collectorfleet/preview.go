@@ -148,7 +148,7 @@ func (s *service) PreviewTracesRules(ctx context.Context, orgID valuer.UUID, req
 
 	var filterParts []string
 	if svcName := strings.TrimSpace(req.Service); svcName != "" {
-		escaped := strings.ReplaceAll(svcName, `'`, `\'`)
+		escaped := strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(svcName)
 		filterParts = append(filterParts, fmt.Sprintf(`service.name = '%s'`, escaped))
 	}
 	if extra := strings.TrimSpace(req.Filter); extra != "" {
@@ -169,14 +169,8 @@ func (s *service) PreviewTracesRules(ctx context.Context, orgID valuer.UUID, req
 					Name:   "A",
 					Signal: telemetrytypes.SignalTraces,
 					Filter: &qbtypes.Filter{Expression: strings.Join(filterParts, " AND ")},
-					Limit:  limit,
-					SelectFields: []telemetrytypes.TelemetryFieldKey{
-						{Name: "service.name", FieldContext: telemetrytypes.FieldContextResource, FieldDataType: telemetrytypes.FieldDataTypeString},
-						{Name: "name", FieldContext: telemetrytypes.FieldContextSpan, FieldDataType: telemetrytypes.FieldDataTypeString},
-						{Name: "duration_nano", FieldContext: telemetrytypes.FieldContextSpan, FieldDataType: telemetrytypes.FieldDataTypeNumber},
-						{Name: "status_code_string", FieldContext: telemetrytypes.FieldContextSpan, FieldDataType: telemetrytypes.FieldDataTypeString},
-						{Name: "has_error", FieldContext: telemetrytypes.FieldContextSpan, FieldDataType: telemetrytypes.FieldDataTypeBool},
-					},
+					// Without selected fields, a span comes with its IDs and all attributes.
+					Limit: limit,
 				},
 			}},
 		},
@@ -212,18 +206,23 @@ func extractRawSpans(res *qbtypes.QueryRangeResponse, limit int) []collectorflee
 				Timestamp: row.Timestamp.UTC(),
 			}
 			hasError := false
-			attrs := map[string]any{}
 			for k, v := range row.Data {
 				switch k {
 				case "trace_id", "traceId":
 					span.TraceID = fmt.Sprint(v)
 				case "span_id", "spanId":
 					span.SpanID = fmt.Sprint(v)
-				case "service.name", "serviceName":
-					span.ServiceName = fmt.Sprint(v)
+				case "resource":
+					if resource, ok := v.(map[string]string); ok {
+						span.ServiceName = resource["service.name"]
+					}
+				case "attributes":
+					if attrs, ok := v.(map[string]any); ok && len(attrs) > 0 {
+						span.Attributes = attrs
+					}
 				case "name":
 					span.Name = fmt.Sprint(v)
-				case "kind_string", "kind":
+				case "kind_string":
 					span.Kind = fmt.Sprint(v)
 				case "duration_nano":
 					if ns, ok := toFloat64(v); ok {
@@ -245,17 +244,12 @@ func extractRawSpans(res *qbtypes.QueryRangeResponse, limit int) []collectorflee
 							span.Timestamp = t.UTC()
 						}
 					}
-				default:
-					attrs[k] = v
 				}
 			}
 			if hasError {
 				span.StatusCode = "ERROR"
 			} else if span.StatusCode == "" {
 				span.StatusCode = "OK"
-			}
-			if len(attrs) > 0 {
-				span.Attributes = attrs
 			}
 			out = append(out, span)
 			if len(out) >= limit {

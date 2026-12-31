@@ -111,6 +111,48 @@ type CollectorConfigVersion struct {
 	CreatedBy string      `bun:"created_by,type:text,notnull"`
 }
 
+// DeliveryHash identifies this version to the collectors. A retry or a restore has the
+// content of an earlier version, and must not be mistaken for it.
+func (v CollectorConfigVersion) DeliveryHash() string {
+	sum := sha256.Sum256([]byte(v.ID.StringValue() + v.Hash))
+	return hex.EncodeToString(sum[:])
+}
+
+// RolloutState derives what became of a version from the connected collectors: failed if
+// one refused it, applied once all of them run it.
+func (v CollectorConfigVersion) RolloutState(instances []CollectorInstance, now time.Time, staleAfter time.Duration) string {
+	hash := v.DeliveryHash()
+	connected, answered, applied, failed := 0, 0, 0, 0
+	for _, inst := range instances {
+		if EffectiveInstanceState(inst.State, inst.LastSeenAt, now, staleAfter) == StateDisconnected {
+			continue
+		}
+		connected++
+		if inst.ConfigHash != hash {
+			continue
+		}
+		answered++
+		switch inst.ConfigState {
+		case VersionStateApplied:
+			applied++
+		case VersionStateFailed:
+			failed++
+		}
+	}
+	switch {
+	case connected == 0:
+		return v.State
+	case failed > 0:
+		return VersionStateFailed
+	case applied == connected:
+		return VersionStateApplied
+	case answered == 0 && v.State == VersionStatePending:
+		return VersionStatePending
+	default:
+		return VersionStateSent
+	}
+}
+
 type PostableCluster struct {
 	Name         string            `json:"name"`
 	DataEndpoint string            `json:"dataEndpoint"`
@@ -132,8 +174,10 @@ type GettableCollectorInstance struct {
 	LastSeenAt  time.Time   `json:"lastSeenAt"`
 	LastError   string      `json:"lastError"`
 	ConfigHash  string      `json:"configHash"`
-	ConfigState string      `json:"configState"`
-	ConfigError string      `json:"configError"`
+	// ConfigVersion is 0 when the collector did not report a version of this cluster.
+	ConfigVersion int    `json:"configVersion"`
+	ConfigState   string `json:"configState"`
+	ConfigError   string `json:"configError"`
 }
 
 type GettableCluster struct {

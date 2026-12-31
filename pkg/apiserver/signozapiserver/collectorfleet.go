@@ -312,6 +312,7 @@ func (provider *provider) addCollectorFleetRoutes(router *mux.Router) error {
 			Tags:                []string{"collectors"},
 			Summary:             "Check collector source scrape status and values",
 			Description:         "Queries up, scrape_duration_seconds, scrape_samples_scraped, and sample metric values for the source job.",
+			RequestQuery:        new(collectorfleettypes.SourceStatusParams),
 			Response:            new(collectorfleettypes.SourceStatusResponse),
 			ResponseContentType: "application/json",
 			SuccessStatusCode:   http.StatusOK,

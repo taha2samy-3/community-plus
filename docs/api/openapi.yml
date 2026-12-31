@@ -3105,6 +3105,8 @@ components:
           type: string
         configState:
           type: string
+        configVersion:
+          type: integer
         id:
           type: string
         instanceUid:
@@ -17528,6 +17530,23 @@ paths:
         sample metric values for the source job.
       operationId: GetCollectorSourceStatus
       parameters:
+      - description: How far back to look.
+        in: query
+        name: window
+        schema:
+          default: 15m
+          description: How far back to look.
+          enum:
+          - 15m
+          - 1h
+          - 6h
+          type: string
+      - description: Name of the cluster. All clusters when empty.
+        in: query
+        name: cluster
+        schema:
+          description: Name of the cluster. All clusters when empty.
+          type: string
       - in: path
         name: id
         required: true

@@ -137,8 +137,14 @@ func TestUISecrets_EncryptedNeverReturnedAndScopedPerCluster(t *testing.T) {
 	err = svc.DeleteSecret(ctx, orgA, secA.ID)
 	assert.True(t, errors.Ast(err, errors.TypeAlreadyExists))
 
-	// Cluster A receives only pay-token; disabled-job's other-token is excluded.
 	bundleA, err := svc.FetchClusterSecrets(ctx, "Bearer "+clusterA.Token)
+	require.NoError(t, err)
+	assert.Empty(t, bundleA.Secrets, "nothing is applied yet")
+	_, err = svc.ApplyClusterConfig(ctx, orgA, "admin", clusterA.ID)
+	require.NoError(t, err)
+
+	// Cluster A receives only pay-token; disabled-job's other-token is excluded.
+	bundleA, err = svc.FetchClusterSecrets(ctx, "Bearer "+clusterA.Token)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"pay-token": "top-secret-a"}, bundleA.Secrets)
 
@@ -218,6 +224,83 @@ func TestClusterView_ShowsUnappliedChanges(t *testing.T) {
 	saved, err := svc.GetCluster(ctx, orgA, created.ID)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"region": "eu"}, saved.Labels)
+}
+
+func TestSecrets_FollowTheDeployedConfig(t *testing.T) {
+	ctx := t.Context()
+	svc, _, orgA, _ := newTestFleet(t)
+	svc.SetSecretCipher(testCipher(t))
+	cluster, err := svc.CreateCluster(ctx, orgA, &collectorfleettypes.PostableCluster{Name: "prod"})
+	require.NoError(t, err)
+	secret := func(name, file, value string) *collectorfleettypes.GettableSecret {
+		sec, err := svc.CreateSecret(ctx, orgA, &collectorfleettypes.PostableSecret{Name: name, Kind: "ui", FileName: file, Value: value})
+		require.NoError(t, err)
+		return sec
+	}
+	fetch := func() map[string]string {
+		bundle, err := svc.FetchClusterSecrets(ctx, "Bearer "+cluster.Token)
+		require.NoError(t, err)
+		return bundle.Secrets
+	}
+	first := secret("first", "first.txt", "1")
+	secret("second", "second.txt", "2")
+	secret("unrelated", "first", "not for this cluster")
+
+	_, err = svc.CreateSecret(ctx, orgA, &collectorfleettypes.PostableSecret{Name: "other", Kind: "ui", FileName: "first.txt", Value: "x"})
+	assert.True(t, errors.Ast(err, errors.TypeAlreadyExists), "two secrets cannot share a file")
+
+	bearer := func(name string) collectorfleettypes.PrometheusSourceSpec {
+		return collectorfleettypes.PrometheusSourceSpec{Targets: []string{"a:9090"}, AuthKind: "bearer", SecretName: name}
+	}
+	ids := []string{cluster.ID.StringValue()}
+	src, err := svc.CreateSource(ctx, orgA, &collectorfleettypes.PostableSource{Kind: "prometheus", Name: "a", Spec: bearer("first"), ClusterIDs: ids})
+	require.NoError(t, err)
+	_, err = svc.ApplyClusterConfig(ctx, orgA, "admin", cluster.ID)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"first.txt": "1"}, fetch())
+
+	_, err = svc.UpdateSource(ctx, orgA, src.ID, &collectorfleettypes.UpdatableSource{Name: "a", Spec: bearer("second"), ClusterIDs: ids})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"first.txt": "1"}, fetch(), "the change is not applied yet")
+	assert.True(t, errors.Ast(svc.DeleteSecret(ctx, orgA, first.ID), errors.TypeAlreadyExists), "the cluster still runs with it")
+
+	_, err = svc.ApplyClusterConfig(ctx, orgA, "admin", cluster.ID)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"second.txt": "2"}, fetch())
+
+	_, err = svc.RestoreClusterVersion(ctx, orgA, "admin", cluster.ID, 1)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"first.txt": "1"}, fetch())
+
+	_, err = svc.RestoreClusterVersion(ctx, orgA, "admin", cluster.ID, 2)
+	require.NoError(t, err)
+	require.NoError(t, svc.DeleteSecret(ctx, orgA, first.ID))
+	_, err = svc.RestoreClusterVersion(ctx, orgA, "admin", cluster.ID, 1)
+	assert.ErrorContains(t, err, "first.txt")
+}
+
+func TestApply_AtTheSameTimeMakesDistinctVersions(t *testing.T) {
+	ctx := t.Context()
+	svc, _, orgA, _ := newTestFleet(t)
+	cluster, err := svc.CreateCluster(ctx, orgA, &collectorfleettypes.PostableCluster{Name: "prod"})
+	require.NoError(t, err)
+	_, err = svc.ApplyClusterConfig(ctx, orgA, "admin", cluster.ID)
+	require.NoError(t, err)
+
+	const callers = 8
+	results := make(chan error, callers)
+	for range callers {
+		go func() {
+			_, err := svc.RestoreClusterVersion(ctx, orgA, "admin", cluster.ID, 1)
+			results <- err
+		}()
+	}
+	for range callers {
+		assert.NoError(t, <-results)
+	}
+	versions, err := svc.ListClusterVersions(ctx, orgA, cluster.ID)
+	require.NoError(t, err)
+	assert.Len(t, versions, callers+1)
 }
 
 func makeTSResp(series []*qbtypes.TimeSeries) *qbtypes.QueryRangeResponse {
