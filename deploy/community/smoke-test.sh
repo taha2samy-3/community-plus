@@ -26,6 +26,18 @@ org=$(post "$url/api/v1/register" -d "$(jq -n --arg e "$email" --arg p "$passwor
 token=$(post "$url/api/v2/sessions/email_password" -d "$(jq -n --arg e "$email" --arg p "$password" --arg o "$org" \
   '{email:$e,password:$p,orgId:$o}')" | jq -r .data.accessToken)
 
+echo "--- collector secrets after a restart"
+api() { post -H "Authorization: Bearer $token" "$url/api/v1/collectors/$1" "${@:2}"; }
+cluster=$(api clusters -d '{"name":"smoke","dataEndpoint":"http://signoz.example.com:4318"}')
+api secrets -o /dev/null -d '{"name":"smoke","kind":"ui","fileName":"smoke","value":"smoke-secret"}'
+api sources -o /dev/null -d "$(jq '{kind:"prometheus",name:"smoke",enabled:true,clusterIds:[.data.id],
+  spec:{targets:["app:9090"],metricsPath:"/metrics",scheme:"http",scrapeInterval:"30s",authKind:"bearer",secretName:"smoke"}}' <<<"$cluster")"
+api "clusters/$(jq -r .data.id <<<"$cluster")/apply" -o /dev/null -X POST
+"${compose[@]}" up -d --wait --force-recreate secrets-key signoz
+secret=$(curl -fsS -H "Authorization: Bearer $(jq -r .data.token <<<"$cluster")" \
+  "$url/api/v1/collectors/opamp/secrets?format=tar" | tar -xOf -)
+[ "$secret" = smoke-secret ]
+
 echo "--- telemetry"
 now=$(date +%s)000000000
 resource='{"attributes":[{"key":"service.name","value":{"stringValue":"smoke"}}]}'

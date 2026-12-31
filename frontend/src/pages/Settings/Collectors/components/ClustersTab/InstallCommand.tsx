@@ -10,7 +10,7 @@ import {
 	getProjectName,
 	OtlpAccess,
 } from '../../installCommand';
-import { isLocalAddress, isValidPort } from '../../utils';
+import { isValidPort } from '../../utils';
 
 import styles from '../../Collectors.module.scss';
 
@@ -23,17 +23,18 @@ const PORT_ERROR = 'Enter a port from 1 to 65535.';
 interface InstallCommandProps {
 	issued: CollectorClusterWithToken;
 	signozUrl: string;
+	/** SigNoz runs on the same machine, where it listens on 4317 and 4318. */
+	isBesideSigNoz: boolean;
 }
 
 function InstallCommand({
 	issued,
 	signozUrl,
+	isBesideSigNoz,
 }: InstallCommandProps): JSX.Element {
 	const [otlpAccess, setOtlpAccess] = useState<OtlpAccess>('machine');
 	const [ports, setPorts] = useState<{ grpc?: string; http?: string }>({});
 
-	// SigNoz itself listens on 4317 and 4318.
-	const isBesideSigNoz = isLocalAddress(signozUrl);
 	const grpcPort = ports.grpc ?? (isBesideSigNoz ? '14317' : '4317');
 	const httpPort = ports.http ?? (isBesideSigNoz ? '14318' : '4318');
 

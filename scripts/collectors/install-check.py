@@ -122,11 +122,11 @@ def main():
         token = call("POST", f"{SERVER}/api/v2/sessions/email_password", {"email": EMAIL, "password": PASSWORD, "orgId": org})["accessToken"]
 
         api = f"{SERVER}/api/v1/collectors"
-        cluster = call("POST", f"{api}/clusters", {"name": "check", "dataEndpoint": f"http://{HOST}:4319", "labels": {"region": "eu"}})
+        cluster = call("POST", f"{api}/clusters", {"name": "check", "dataEndpoint": "http://host.docker.internal:4319", "labels": {"region": "eu"}})
         cluster_url = f"{api}/clusters/{cluster['id']}"
         call("POST", f"{cluster_url}/apply")
 
-        args = {"clusterId": cluster["id"], "signozUrl": SERVER, "token": cluster["token"], "otlpAccess": "machine", "grpcPort": 14317, "httpPort": 14318}
+        args = {"clusterId": cluster["id"], "signozUrl": "http://host.docker.internal:8080", "token": cluster["token"], "otlpAccess": "machine", "grpcPort": 14317, "httpPort": 14318}
         script = f"import({json.dumps(str(UI))}).then((m) => console.log(m.buildInstallCommand({json.dumps(args)})))"
         command = subprocess.run(["node", "--experimental-strip-types", "--no-warnings", "-e", script], check=True, capture_output=True, text=True).stdout
         project = work / f"signoz-collector-{cluster['id'][-8:]}"

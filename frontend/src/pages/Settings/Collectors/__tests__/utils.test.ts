@@ -6,6 +6,7 @@ import {
 	parseLabelsInput,
 	parseTargetsInput,
 	summarizeSource,
+	toContainerAddress,
 	toSourceFormValues,
 	toSourceSpec,
 } from '../utils';
@@ -20,6 +21,18 @@ describe('Collectors formatting helpers', () => {
 		expect(formatSampleCount(1240.4)).toBe('1,240');
 		expect(formatMetricValue(152)).toBe('152');
 		expect(formatMetricValue(0.123456)).toBe('0.1235');
+	});
+
+	it('reaches this machine from a container', () => {
+		expect(toContainerAddress('http://localhost:8080/base')).toBe(
+			'http://host.docker.internal:8080/base',
+		);
+		expect(toContainerAddress('http://127.0.0.1:8080')).toBe(
+			'http://host.docker.internal:8080',
+		);
+		expect(toContainerAddress('https://localhost.example.com')).toBe(
+			'https://localhost.example.com',
+		);
 	});
 
 	it('parses comma- and newline-separated targets', () => {

@@ -10,7 +10,7 @@ import type {
 } from 'api/collectors';
 import { getBaseUrl } from 'utils/basePath';
 
-import { isLocalAddress } from '../../utils';
+import { isLocalAddress, toContainerAddress } from '../../utils';
 import Text from '../Text';
 import InstallCommand from './InstallCommand';
 
@@ -70,14 +70,18 @@ function InstallDialog({
 					label="SigNoz address"
 					description={
 						isLocalAddress(signozUrl)
-							? 'Other machines cannot reach this address. Enter the one they use.'
+							? 'This works only for a collector on this same machine. For others, enter the address they use.'
 							: 'The address that the cluster uses to reach SigNoz.'
 					}
 					value={signozUrl}
 					onChange={(e): void => setSignozUrl(e.target.value)}
 					testId="install-signoz-url"
 				/>
-				<InstallCommand issued={issued} signozUrl={signozUrl} />
+				<InstallCommand
+					issued={issued}
+					signozUrl={toContainerAddress(signozUrl)}
+					isBesideSigNoz={isLocalAddress(signozUrl)}
+				/>
 				<div className={styles.actions} data-testid="install-state">
 					{isConnected ? <Check size={14} /> : <Loader size={14} />}
 					<Text color={isConnected ? 'main' : 'secondary'}>

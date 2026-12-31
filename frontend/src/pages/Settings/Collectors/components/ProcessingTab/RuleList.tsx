@@ -41,7 +41,11 @@ function RuleList<TType extends string>({
 							onChange={(next): void => {
 								const chosen = definitions.find(({ type }) => type === next);
 								if (chosen) {
-									drafts.change({ ...rule, type: chosen.type });
+									const names = new Set<string>(chosen.fields.map(({ name }) => name));
+									const values = Object.fromEntries(
+										Object.entries(rule.values).filter(([name]) => names.has(name)),
+									);
+									drafts.change({ ...rule, type: chosen.type, values });
 								}
 							}}
 							testId={`rule-type-${rule.id}`}

@@ -12,6 +12,7 @@ import {
 import { useCollectorMutation } from '../../hooks/useCollectors';
 import {
 	getDefaultDataEndpoint,
+	isLocalAddress,
 	getErrorMessage,
 	parseLabelsInput,
 	toLabelsInput,
@@ -103,7 +104,11 @@ function ClusterFormDialog({
 				/>
 				<InputField
 					label="Send data to"
-					description="OTLP over HTTP address of SigNoz, as seen from the cluster."
+					description={
+						isLocalAddress(dataEndpoint)
+							? 'In the collector container this is the container itself. Use host.docker.internal for this machine.'
+							: 'OTLP over HTTP address of SigNoz, as seen from the cluster.'
+					}
 					required
 					value={dataEndpoint}
 					placeholder="https://signoz.example.com:4318"

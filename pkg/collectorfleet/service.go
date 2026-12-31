@@ -311,7 +311,7 @@ func (s *service) buildClusterView(cluster collectorfleettypes.CollectorCluster,
 				LastSeenAt:  inst.LastSeenAt,
 				LastError:   inst.LastError,
 				ConfigHash:  inst.ConfigHash,
-				ConfigState: inst.ConfigState,
+				ConfigState: inst.SettingsState(),
 				ConfigError: inst.ConfigError,
 			})
 		}

@@ -173,12 +173,14 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 	switch {
 	case heartbeat.ConfigHash != "":
 		session.setKnownHash(heartbeat.ConfigHash)
-		if err := s.refreshConfigVersionState(ctx, session.cluster.ID); err != nil {
-			s.logger.Errorf(ctx, "failed to update the config state of cluster %s: %v", session.cluster.ID.StringValue(), err)
-		}
 	case session.isHTTP && msg.GetAgentDescription() == nil:
 		// Every poll is a new session. A message without a description leaves out what did not change.
 		session.setKnownHash(s.storedConfigHash(ctx, session.cluster.ID, uid))
+	}
+	if heartbeat.ConfigHash != "" || hasHealth {
+		if err := s.refreshConfigVersionState(ctx, session.cluster.ID); err != nil {
+			s.logger.Errorf(ctx, "failed to update the config state of cluster %s: %v", session.cluster.ID.StringValue(), err)
+		}
 	}
 
 	resp := &protobufs.ServerToAgent{

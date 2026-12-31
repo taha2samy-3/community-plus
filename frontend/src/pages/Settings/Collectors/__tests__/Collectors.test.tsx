@@ -68,6 +68,12 @@ describe('Collectors', () => {
 		expect(within(dialog).getByTestId('code-block-container')).toHaveTextContent(
 			'SIGNOZ_CLUSTER_TOKEN=sgz_col_once',
 		);
+		expect(within(dialog).getByTestId('code-block-container')).toHaveTextContent(
+			'SIGNOZ_URL=http://host.docker.internal',
+		);
+		expect(api.createCluster.mock.calls[0][0].dataEndpoint).toBe(
+			'http://host.docker.internal:4318',
+		);
 
 		const httpPort = within(dialog).getByTestId('install-http-port-field');
 		expect(httpPort).toHaveValue('14318');

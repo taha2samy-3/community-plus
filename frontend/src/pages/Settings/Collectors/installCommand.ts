@@ -68,7 +68,8 @@ services:
         SCRIPT
         USER 10001:10001
     restart: unless-stopped
-    env_file: .env${ports}
+    env_file: .env
+    extra_hosts: ["host.docker.internal:host-gateway"]${ports}
     entrypoint: [/bin/sh, -c]
     command:
       - |

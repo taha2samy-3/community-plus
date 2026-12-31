@@ -314,8 +314,12 @@ export function toTraceRule(
 	};
 }
 
+const LOCAL_ADDRESS =
+	/^(https?:\/\/)(?:localhost|127(?:\.\d+){3}|\[::1\])(?=[:/]|$)/i;
+const DOCKER_HOST = 'host.docker.internal';
+
 export function getDefaultDataEndpoint(): string {
-	const { protocol, hostname } = new URL(getBaseUrl());
+	const { protocol, hostname } = new URL(toContainerAddress(getBaseUrl()));
 	return `${protocol}//${hostname}:4318`;
 }
 
@@ -324,5 +328,10 @@ export function isValidPort(port: string): boolean {
 }
 
 export function isLocalAddress(address: string): boolean {
-	return /^https?:\/\/(localhost|127\.|\[::1\])/i.test(address.trim());
+	return LOCAL_ADDRESS.test(address.trim());
+}
+
+/** In a container, localhost is the container itself. */
+export function toContainerAddress(address: string): string {
+	return address.trim().replace(LOCAL_ADDRESS, `$1${DOCKER_HOST}`);
 }

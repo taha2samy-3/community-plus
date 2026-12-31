@@ -81,6 +81,8 @@ func TestRolloutState_FollowsTheConnectedCollectors(t *testing.T) {
 	}
 	applied := instance(StateConnected, VersionStateApplied, now)
 	silent := CollectorInstance{State: StateConnected, LastSeenAt: now}
+	crashing := instance(StateError, VersionStateApplied, now)
+	crashing.LastError = "exit code=1"
 	earlier := CollectorConfigVersion{Hash: "content"}
 	earlier.ID = valuer.GenerateUUID()
 	earlierFailure := CollectorInstance{State: StateConnected, ConfigHash: earlier.DeliveryHash(), ConfigState: VersionStateFailed, LastSeenAt: now}
@@ -93,6 +95,8 @@ func TestRolloutState_FollowsTheConnectedCollectors(t *testing.T) {
 		"all applied":                                    {[]CollectorInstance{applied}, VersionStateApplied},
 		"a new collector has not answered":               {[]CollectorInstance{applied, silent}, VersionStateSent},
 		"one failed":                                     {[]CollectorInstance{applied, instance(StateError, VersionStateFailed, now)}, VersionStateFailed},
+		"applied but crashing":                           {[]CollectorInstance{applied, crashing}, VersionStateFailed},
+		"applied but not healthy yet":                    {[]CollectorInstance{instance(StateError, VersionStateApplied, now)}, VersionStateSent},
 		"the failed one is gone":                         {[]CollectorInstance{applied, instance(StateDisconnected, VersionStateFailed, now)}, VersionStateApplied},
 		"the failed one is stale":                        {[]CollectorInstance{applied, instance(StateConnected, VersionStateFailed, now.Add(-time.Hour))}, VersionStateApplied},
 		"a failure of an earlier version does not count": {[]CollectorInstance{earlierFailure}, VersionStateSent},

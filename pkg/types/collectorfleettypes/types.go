@@ -118,6 +118,18 @@ func (v CollectorConfigVersion) DeliveryHash() string {
 	return hex.EncodeToString(sum[:])
 }
 
+// SettingsState is what the collector reported, except that it cannot run settings while it
+// crashes. A supervisor reports "applied" when it gets the settings of a crashing collector again.
+func (i CollectorInstance) SettingsState() string {
+	if i.ConfigState != VersionStateApplied || i.State != StateError {
+		return i.ConfigState
+	}
+	if i.LastError == "" {
+		return VersionStateSent
+	}
+	return VersionStateFailed
+}
+
 // RolloutState derives what became of a version from the connected collectors: failed if
 // one refused it, applied once all of them run it.
 func (v CollectorConfigVersion) RolloutState(instances []CollectorInstance, now time.Time, staleAfter time.Duration) string {
@@ -132,7 +144,7 @@ func (v CollectorConfigVersion) RolloutState(instances []CollectorInstance, now 
 			continue
 		}
 		answered++
-		switch inst.ConfigState {
+		switch inst.SettingsState() {
 		case VersionStateApplied:
 			applied++
 		case VersionStateFailed:
