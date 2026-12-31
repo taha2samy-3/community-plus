@@ -136,6 +136,21 @@ jobs:
           PGPASSWORD=signoz_test_password createdb -h 127.0.0.1 -U signoz signoz_fresh
           go run ./cmd/community metastore migrate sync up
 
+  collector-install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: go build -o "$RUNNER_TEMP/signoz" ./cmd/community
+      - name: install a collector with the command from the UI
+        run: python3 scripts/collectors/install-check.py "$RUNNER_TEMP/signoz"
+
   go-generated:
     runs-on: ubuntu-latest
     timeout-minutes: 30
