@@ -34,6 +34,31 @@ describe('TraceDetailsWrapper fullscreen', () => {
 		expect(wrapper).toHaveAttribute('data-fullscreen', 'false');
 	});
 
+	it('stays fullscreen when Escape closes a menu', () => {
+		render(
+			<TraceDetailsWrapper>
+				<div>trace content</div>
+			</TraceDetailsWrapper>,
+		);
+		act(() => {
+			useTraceStore.getState().setIsFullscreen(true);
+		});
+
+		const event = new KeyboardEvent('keydown', {
+			key: 'Escape',
+			cancelable: true,
+		});
+		event.preventDefault();
+		act(() => {
+			window.dispatchEvent(event);
+		});
+
+		expect(screen.getByTestId('trace-details-wrapper')).toHaveAttribute(
+			'data-fullscreen',
+			'true',
+		);
+	});
+
 	it('resets fullscreen on unmount', () => {
 		const { unmount } = render(
 			<TraceDetailsWrapper>

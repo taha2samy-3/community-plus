@@ -35,7 +35,8 @@ function ClickHouseQueryBuilder({
 			return undefined;
 		}
 		const handleKeyDown = (event: KeyboardEvent): void => {
-			if (event.key === 'Escape') {
+			// An open menu or dialog closes first, and marks the event as handled.
+			if (event.key === 'Escape' && !event.defaultPrevented) {
 				setIsFullscreen(false);
 			}
 		};

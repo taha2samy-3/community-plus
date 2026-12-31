@@ -50,11 +50,52 @@ All notable decisions, tradeoffs, and verification results for Phase 2 are recor
   - Add a `go-test-postgres` job in `.github/workflows/community-ci.yaml` backed by a `postgres:16` service container setting `TEST_POSTGRES_DSN` to exercise `pkg/sqlstore/postgressqlstore` and `pkg/sqlschema/postgressqlschema`.
 - **Why:** PR #10 added PostgreSQL support with zero CI runs; doubling the integration suite matrix exposes real regressions while staying safely inside GitHub Actions concurrency/timeout limits.
 
+## D-008 — Render real `<AppLink>` anchors in `NavItem` (`#11862`)
+
+- **Date:** 2026-12-27
+- **Decision:** Add optional `href` to `frontend/src/container/SideNav/NavItem/NavItem.tsx` and pass resolved route paths from both callers (`SideNav.tsx`, `Settings.tsx`). Render `<AppLink>` when `href` is present and not disabled; intercept only plain left-clicks so `Ctrl/Cmd/Shift+Click`, middle-click, and right-click "Open in new tab" use the browser natively without double-opening tabs. Call `preventDefault()` + `stopPropagation()` on the pin button.
+- **Why:** Reuses the repo's existing `AppLink` wrapper (`react-router` v7, automatic `basename` support) and fixes navigation ergonomics and keyboard accessibility with minimal diff.
+
+## D-009 — Self-host `Work Sans`, `Space Mono`, and `Fira Code` via `public/fonts.css` (`#13910`)
+
+- **Date:** 2026-12-27
+- **Decision:** Remove Google Fonts CDN `<link>`/`@import` calls from `frontend/index.html` and `frontend/src/styles.scss`, and load the three existing `.ttf` files in `frontend/public/fonts/` through a new `frontend/public/fonts.css` referenced with relative `href="fonts.css"` in `index.html`.
+- **Why:** Zero new packages needed (the fonts are already committed in `public/fonts/` and used by `frontend/.storybook/public/storybook-fonts.css`), and loading via `public/fonts.css` resolves cleanly relative to `<base href="[[.BaseHref]]" />` on any custom base path in Vite production builds.
+
+## D-010 — Guard `contentEditable` elements in `useKeyboardHotkeys.tsx`
+
+- **Date:** 2026-12-27
+- **Decision:** Check `isContentEditable` and `closest('[contenteditable]:not([contenteditable="false"])')` before firing global hotkeys, and remove the dead `'cm-editor'` tag entry from `IGNORE_INPUTS` (CodeMirror is already guarded via `closest('.cm-editor')`).
+- **Why:** Prevents global navigation shortcuts from firing while typing inside rich/contenteditable fields while leaving existing editor guards intact.
+
+## D-011 — Add "Copy full value" button to collapsed long log values
+
+- **Date:** 2026-12-27
+- **Decision:** Reuse `useCopyToClipboard` from `react-use` inside `LogTextValue.tsx` to show a `Copy full value` / `Copied` button beside `Show all ... characters` whenever a value is collapsible. Clear the reset timer on unmount.
+- **Why:** Lets users copy large logs/JSON/stack traces without expanding hundreds of KB into the DOM.
+
+## D-012 — Keep and embed before/after Chromium screenshots in CI PR comments
+
+- **Date:** 2026-12-27
+- **Decision:** Keep round-1 `baseline.1.<page>.png` and `current.1.<page>.png` as `before.<page>.png` and `after.<page>.png` in `scripts/bench/frontend.sh`, publish them to `bench-results` in `.github/workflows/community-bench.yaml`, and render a collapsible `Before / after screenshots` Markdown table inside `scripts/bench/report.py`.
+- **Why:** `pages.mjs` already captures PNGs for every page and `frontend.sh` was deleting them. Embedding them in the PR comment gives visual before/after review with zero local machine usage.
+
+## D-013 — Audit Logs cursor pagination and drawer/toolbar polish
+
+- **Date:** 2026-12-27
+- **Decision:** Move `useAuditLogsQuery.ts` to use `nextCursor` when returned (falling back cleanly to offset when absent so existing offset mocks stay valid), enable auto-refresh and share modal on `AuditLogs/index.tsx`, link `dashboard` and `role` `resource.id` values via `AppLink` and show HTTP method/route/status and client IP in `DetailsDrawer.tsx`, and make the empty state hint clearer.
+- **Why:** Matches `LogsExplorerViews` cursor behavior while making security triage faster.
+
+## D-014 — Fix Exceptions filter pagination bugs and mark `#5088` already done
+
+- **Date:** 2026-12-27
+- **Decision:** Reset `offset: 0` when searching filters in `AllError/index.tsx`, pass empty string instead of `String(undefined)`, and omit empty/undefined `compositeQuery` query params. Mark `#5088` (Logs column resize persistence) as already done upstream because `LogsExplorerList` passes `columnStorageKey={LOCALSTORAGE.LOGS_LIST_COLUMNS}` to `TanStackTable`.
+
 ## D-015 — PromQL lower step bound respecting `SkipStepAlignment`
 
 - **Date:** 2026-12-27
 - **Decision:** Clamp PromQL queries in `pkg/querier/querier.go` using `clampStep(qe, metricRecommended, traceLogMin, &warnings)` when `!promQuery.SkipStepAlignment`, while keeping `SkipStepAlignment: true` unclamped (only filling unset step). Keep `NoStep_StaysAtAMinute` intact for builder metrics.
-- **Why:** Prevents runaway 1s-step PromQL queries over long ranges while preserving PromQL conformance tests that set `skipStepAlignment: true`.
+- **Why:** Prevents runaway 1s-step PromQL queries over long ranges while keeping the PromQL conformance tests that set `skipStepAlignment: true`.
 
 ## D-016 — Fullscreen modes for Trace Details V3 and ClickHouse editor
 
@@ -64,11 +105,8 @@ All notable decisions, tradeoffs, and verification results for Phase 2 are recor
 ## D-017 — Timezone fallback chain supporting `?tz=UTC` and `window.__SIGNOZ_DEFAULT_TIMEZONE__`
 
 - **Date:** 2026-12-27
-- **Decision:** Extract `resolveInitialTimezone` in `frontend/src/providers/Timezone.tsx` with priority: `?tz=` URL parameter → `localStorage` → `window.__SIGNOZ_DEFAULT_TIMEZONE__` → browser timezone. Invalid values are skipped safely.
+- **Decision:** Extract `resolveInitialTimezone` in `frontend/src/providers/Timezone.tsx` with priority: `?tz=` URL parameter → `localStorage` → `window.__SIGNOZ_DEFAULT_TIMEZONE__` → browser timezone. Invalid values are skipped safely. Nothing sets `window.__SIGNOZ_DEFAULT_TIMEZONE__` yet; a server setting for it is still open.
 
 ## Verification log
 
-- PR #11 (`bf4a1f4ba`) squash-merged into `community-plus`.
-- PR #12 (`feat/phase2-ui-quick-wins`, `df8182192`) open with expanded unit tests.
-- PR #13 (`feat/phase2-screenshots-audit-exceptions`, `a25b6829e`) open with expanded unit tests (cleaned stray PR #12 files).
-- PR #14 (`feat/phase2-remaining-ux-and-step`): `TestMetricStepInterval` / `TestPromQLStepInterval` run locally; frontend tests & bench await GitHub Actions re-enable (repo-level HTTP 422 disable confirmed unrelated to other repos like `Rampart`).
+- Every pull request runs the unit tests, the integration suites and the benchmarks in GitHub Actions. The results are comments on the pull request.
