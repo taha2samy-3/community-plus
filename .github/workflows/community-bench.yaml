@@ -17,12 +17,22 @@ on:
         description: "Commit to compare with (full SHA; default: upstream base)"
         required: false
         type: string
+      pull_request:
+        description: "Pull request to measure (default: the chosen branch)"
+        required: false
+        type: string
+      compare_with:
+        description: "What a pull request is compared with"
+        required: false
+        type: choice
+        options: [target, upstream]
+        default: target
 
 permissions:
   contents: read
 
 concurrency:
-  group: community-bench-${{ github.ref }}
+  group: community-bench-${{ inputs.pull_request && format('request-{0}', inputs.pull_request) || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -43,12 +53,31 @@ jobs:
     outputs:
       baseline: ${{ steps.pick.outputs.baseline }}
       current: ${{ steps.pick.outputs.current }}
+      target: ${{ steps.pick.outputs.target }}
+      # The commit to check out. Empty is the default of the event.
+      checkout: ${{ steps.pick.outputs.checkout }}
+    permissions:
+      pull-requests: read
     steps:
       - id: pick
         env:
+          GH_TOKEN: ${{ github.token }}
+          PULL_REQUEST: ${{ inputs.pull_request }}
+          COMPARE_WITH: ${{ inputs.compare_with }}
+          CUSTOM: ${{ inputs.baseline }}
+          TARGET: ${{ github.base_ref }}
           BASELINE: ${{ inputs.baseline || github.event.pull_request.base.sha || env.UPSTREAM_BASE }}
           CURRENT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
+          if [ -n "$PULL_REQUEST" ]; then
+            [[ "$PULL_REQUEST" =~ ^[0-9]+$ ]] || { echo "::error::the pull request must be a number"; exit 1; }
+            read -r CURRENT TARGET < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$PULL_REQUEST" --jq '"\(.head.sha) \(.base.ref)"')
+            # Where the pull request left its target, so that only its own changes count.
+            [ -n "$CUSTOM" ] || [ "$COMPARE_WITH" = upstream ] ||
+              BASELINE=$(gh api "repos/$GITHUB_REPOSITORY/compare/$TARGET...$CURRENT" --jq .merge_base_commit.sha)
+            echo "checkout=$CURRENT" >> "$GITHUB_OUTPUT"
+          fi
+          echo "target=$TARGET" >> "$GITHUB_OUTPUT"
           [[ "$BASELINE" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::the baseline must be a full commit SHA"; exit 1; }
           echo "baseline=$BASELINE" >> "$GITHUB_OUTPUT"
           echo "current=$CURRENT" >> "$GITHUB_OUTPUT"
@@ -108,6 +137,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.commits.outputs.checkout }}
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}
@@ -154,6 +185,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.commits.outputs.checkout }}
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}
@@ -187,6 +220,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.commits.outputs.checkout }}
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}
@@ -234,7 +269,7 @@ jobs:
       pull-requests: write # the comment
     env:
       GH_TOKEN: ${{ github.token }}
-      PULL_REQUEST: ${{ github.event.pull_request.number }}
+      PULL_REQUEST: ${{ github.event.pull_request.number || inputs.pull_request }}
       # Pull requests from other repositories get a read-only token.
       CAN_WRITE: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
@@ -301,11 +336,14 @@ jobs:
           BASELINE: ${{ needs.commits.outputs.baseline }}
           CURRENT: ${{ needs.commits.outputs.current }}
           IMAGES: ${{ steps.pictures.outputs.url }}
-          TARGET: ${{ github.base_ref }}
+          TARGET: ${{ needs.commits.outputs.target }}
           CUSTOM: ${{ inputs.baseline }}
+          COMPARE_WITH: ${{ inputs.compare_with }}
         run: |
           if [ -n "$PULL_REQUEST" ]; then
             before="the target branch $TARGET" now="pull request #$PULL_REQUEST"
+            [ "$COMPARE_WITH" != upstream ] || before="the original SigNoz $UPSTREAM_VERSION"
+            [ -z "$CUSTOM" ] || before="the chosen commit"
           else
             before="the original SigNoz $UPSTREAM_VERSION" now="this fork, branch $GITHUB_REF_NAME"
             [ -z "$CUSTOM" ] || before="the chosen commit"
@@ -328,17 +366,22 @@ jobs:
             sleep $((attempt * 5))
           done
           echo "::warning::could not publish the page"
-      # One comment per pull request, updated by every run.
+      # One report per pull request. A push updates it in place. A requested run
+      # writes a new one at the end of the conversation and removes the old one.
       - name: comment
         if: env.PULL_REQUEST != '' && env.CAN_WRITE == 'true'
         run: |
-          id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PULL_REQUEST/comments" \
-            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- community-bench -->"))) | .id' | head -n 1)
-          if [ -n "$id" ]; then
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@"$RUNNER_TEMP/report.md" --jq .html_url
-          else
-            gh api "repos/$GITHUB_REPOSITORY/issues/$PULL_REQUEST/comments" -F body=@"$RUNNER_TEMP/report.md" --jq .html_url
+          comments="repos/$GITHUB_REPOSITORY/issues/$PULL_REQUEST/comments"
+          mapfile -t old < <(gh api --paginate "$comments" \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- community-bench -->"))) | .id')
+          if [ "${#old[@]}" -gt 0 ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/${old[0]}" -F body=@"$RUNNER_TEMP/report.md" --jq .html_url
+            exit 0
           fi
+          gh api "$comments" -F body=@"$RUNNER_TEMP/report.md" --jq .html_url
+          for id in "${old[@]}"; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/comments/$id"
+          done
       - name: check for errors
         env:
           BASELINE: ${{ needs.commits.outputs.baseline }}

@@ -17,6 +17,17 @@ Both versions run on the same machine, with the same data, and take turns:
 | Pull request | The target branch as it is today | The pull request | Comment on the pull request |
 | Push to `community-plus` | The original SigNoz release | Everything this fork changed so far | [Report page](https://github.com/taha2samy-3/community-plus/blob/bench-results/community-plus/README.md) |
 
+## Start it with a comment
+
+A maintainer can write one of these on an open pull request:
+
+| Comment | Compares the pull request with |
+|---|---|
+| `/bench` | The commit where it left its target branch |
+| `/bench upstream` | The original SigNoz release |
+
+The report arrives as a new comment at the end, and replaces the earlier one. Pull requests from other repositories are refused, because their code would run with access to the cache of the main branch.
+
 ## When the check fails
 
 The check fails only for errors that the change introduces:
