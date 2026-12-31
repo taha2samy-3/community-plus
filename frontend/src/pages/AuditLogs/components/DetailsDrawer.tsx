@@ -13,7 +13,7 @@ import ROUTES from '@/constants/routes';
 import { AppLink } from '@/lib/router/AppLink';
 import { useTimezone } from '@/providers/Timezone';
 
-import { AuditLog } from '../types';
+import { AuditLog, AuditLogAttributes } from '../types';
 import { AUDIT_FIELD } from '../constants';
 import {
 	getAuditFieldDisplay,
@@ -47,6 +47,17 @@ function getResourceHref(
 		return ROUTES.ROLE_DETAILS.replace(':roleId', encodeURIComponent(id));
 	}
 	return undefined;
+}
+
+function getHttpRequestText(attributes: AuditLogAttributes): string {
+	const status = attributes['http.response.status_code'];
+	return [
+		attributes['http.request.method'],
+		attributes['http.route'] || attributes['url.path'],
+		status ? `(${status})` : undefined,
+	]
+		.filter(Boolean)
+		.join(' ');
 }
 
 export const DetailsDrawer = ({
@@ -200,7 +211,7 @@ export const DetailsDrawer = ({
 					{activeLog.attributes['http.request.method'] && (
 						<DetailsField label="HTTP Request" testId="audit-log-detail-http-request">
 							<span className={cx(styles.mono, styles.muted)}>
-								{`${activeLog.attributes['http.request.method']} ${activeLog.attributes['http.route'] || activeLog.attributes['url.path'] || ''}${activeLog.attributes['http.response.status_code'] ? ` (${activeLog.attributes['http.response.status_code']})` : ''}`.trim()}
+								{getHttpRequestText(activeLog.attributes)}
 							</span>
 						</DetailsField>
 					)}

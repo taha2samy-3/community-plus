@@ -86,6 +86,12 @@ const countErrorsURL = `${BASE_URL}/api/v1/countErrors`;
 
 const postListErrorsSpy = jest.fn();
 
+// The icon button of a column filter has no accessible name.
+const getFilterTriggers = (): HTMLElement[] =>
+	screen
+		.getAllByRole('button')
+		.filter((button) => button.classList.contains('ant-table-filter-trigger'));
+
 describe('Exceptions - All Errors', () => {
 	beforeEach(() => {
 		(useSelector as jest.Mock).mockReturnValue({
@@ -204,8 +210,7 @@ describe('Exceptions - All Errors', () => {
 			);
 			await screen.findByText(/redis timeout/i);
 
-			const filterTriggers = screen.getAllByRole('button', { name: /search/i });
-			await user.click(filterTriggers[0]);
+			await user.click(getFilterTriggers()[0]);
 
 			const input = await screen.findByPlaceholderText('Search By Exception');
 			await user.type(input, 'TimeoutError{Enter}');
@@ -225,8 +230,7 @@ describe('Exceptions - All Errors', () => {
 			);
 			await screen.findByText(/redis timeout/i);
 
-			const filterTriggers = screen.getAllByRole('button', { name: /search/i });
-			await user.click(filterTriggers[0]);
+			await user.click(getFilterTriggers()[0]);
 
 			const searchButton = await screen.findByRole('button', { name: 'Search' });
 			await user.click(searchButton);
