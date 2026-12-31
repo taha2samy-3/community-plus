@@ -15,7 +15,7 @@ Both versions run on the same machine, with the same data, and take turns:
 | Run | Before | Now | Where to read it |
 |---|---|---|---|
 | Pull request | The target branch as it is today | The pull request | Comment on the pull request |
-| Push to `community-plus` | The original SigNoz release | Everything this fork changed so far | [Report page](https://github.com/taha2samy-3/signoz/blob/bench-results/community-plus/README.md) |
+| Push to `community-plus` | The original SigNoz release | Everything this fork changed so far | [Report page](https://github.com/taha2samy-3/community-plus/blob/bench-results/community-plus/README.md) |
 
 ## When the check fails
 

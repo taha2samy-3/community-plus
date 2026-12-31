@@ -1,6 +1,6 @@
 # Install and upgrade
 
-The image is `ghcr.io/taha2samy-3/community-plus`, for amd64 and arm64. Tags are the versions on the [releases page](https://github.com/taha2samy-3/signoz/releases), and `latest`.
+The image is `ghcr.io/taha2samy-3/community-plus`, for amd64 and arm64. Tags are the versions on the [releases page](https://github.com/taha2samy-3/community-plus/releases), and `latest`.
 
 ## New installation
 
@@ -8,7 +8,7 @@ You need Docker with Compose 2.23.1 or later, and about 4 GB of free memory.
 
 ```bash
 mkdir community-plus && cd community-plus
-curl -fsSLO https://github.com/taha2samy-3/signoz/releases/latest/download/compose.yaml
+curl -fsSLO https://github.com/taha2samy-3/community-plus/releases/latest/download/compose.yaml
 docker compose up -d
 ```
 

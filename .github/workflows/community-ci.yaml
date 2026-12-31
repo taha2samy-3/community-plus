@@ -25,8 +25,8 @@ env:
   GO_VERSION: "1.27"
   NODE_VERSION: "22"
   PNPM_VERSION: "10"
-  # Upstream commit this fork is based on (v0.158.0). Update when syncing.
-  UPSTREAM_BASE: 088487e9d201b2dfa9eedb8c5df2f77bb27cf8ed
+  # Commit of the `upstream` branch this fork is based on (v0.158.0). Update when syncing.
+  UPSTREAM_BASE: d1c9f27860bb6220d25c6d8ca710a2f1c4ce51d8
 
 jobs:
   license-guard:
