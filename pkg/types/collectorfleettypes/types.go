@@ -53,6 +53,10 @@ type CollectorInstance struct {
 	State       string      `bun:"state,type:text,notnull"`
 	LastSeenAt  time.Time   `bun:"last_seen_at,notnull"`
 	LastError   string      `bun:"last_error,type:text,notnull"`
+	// The last remote config that this collector reported, and what became of it.
+	ConfigHash  string `bun:"config_hash,type:text,notnull"`
+	ConfigState string `bun:"config_state,type:text,notnull"`
+	ConfigError string `bun:"config_error,type:text,notnull"`
 }
 
 type CollectorSource struct {
@@ -117,6 +121,9 @@ type GettableCollectorInstance struct {
 	State       string      `json:"state"`
 	LastSeenAt  time.Time   `json:"lastSeenAt"`
 	LastError   string      `json:"lastError"`
+	ConfigHash  string      `json:"configHash"`
+	ConfigState string      `json:"configState"`
+	ConfigError string      `json:"configError"`
 }
 
 type GettableCluster struct {

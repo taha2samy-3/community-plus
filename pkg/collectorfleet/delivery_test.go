@@ -401,3 +401,85 @@ func TestHandler_YAMLVisibilityByRole(t *testing.T) {
 	assert.Contains(t, call("/sources/"+src.ID.StringValue(), true), "scrape_configs")
 	assert.Contains(t, call("/clusters/"+cluster.ID.StringValue()+"/versions", true), "scrape_configs")
 }
+
+func reportConfig(t *testing.T, conn *websocket.Conn, uid []byte, hash []byte, status protobufs.RemoteConfigStatuses, message string) *protobufs.ServerToAgent {
+	t.Helper()
+	sendOpAMPFrame(t, conn, &protobufs.AgentToServer{
+		InstanceUid: uid,
+		RemoteConfigStatus: &protobufs.RemoteConfigStatus{
+			LastRemoteConfigHash: hash,
+			Status:               status,
+			ErrorMessage:         message,
+		},
+	})
+	return readOpAMPFrame(t, conn)
+}
+
+func TestOpAMP_ConfigIsSentOnceAndStateCoversEveryCollector(t *testing.T) {
+	ctx := t.Context()
+	svc, _, orgA, _ := newTestFleet(t)
+	cluster, err := svc.CreateCluster(ctx, orgA, &collectorfleettypes.PostableCluster{Name: "prod"})
+	require.NoError(t, err)
+
+	srv := httptest.NewUnstartedServer(svc.OpAMPHandler())
+	srv.Config.ConnContext = svc.OpAMPConnContext()
+	srv.Start()
+	t.Cleanup(srv.Close)
+
+	v1, err := svc.ApplyClusterConfig(ctx, orgA, "admin", cluster.ID)
+	require.NoError(t, err)
+	unchanged, err := svc.ApplyClusterConfig(ctx, orgA, "admin", cluster.ID)
+	require.NoError(t, err)
+	assert.Equal(t, v1.ID, unchanged.ID, "applying the same config again makes no new version")
+
+	connect := func() (*websocket.Conn, []byte, []byte) {
+		conn, resp, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), http.Header{"Authorization": {"Bearer " + cluster.Token}})
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = conn.Close() })
+		id := valuer.GenerateUUID()
+		uid, err := id.MarshalBinary()
+		require.NoError(t, err)
+		sendOpAMPFrame(t, conn, &protobufs.AgentToServer{InstanceUid: uid})
+		first := readOpAMPFrame(t, conn)
+		require.NotNil(t, first.GetRemoteConfig())
+		return conn, uid, first.GetRemoteConfig().GetConfigHash()
+	}
+	stateOf := func() string {
+		versions, err := svc.ListClusterVersions(ctx, orgA, cluster.ID)
+		require.NoError(t, err)
+		return versions[0].State
+	}
+
+	connA, uidA, hash := connect()
+	connB, uidB, _ := connect()
+
+	// Heartbeats leave out the unchanged config status.
+	sendOpAMPFrame(t, connA, &protobufs.AgentToServer{InstanceUid: uidA})
+	assert.Nil(t, readOpAMPFrame(t, connA).GetRemoteConfig())
+
+	applied := protobufs.RemoteConfigStatuses_RemoteConfigStatuses_APPLIED
+	failed := protobufs.RemoteConfigStatuses_RemoteConfigStatuses_FAILED
+	reportConfig(t, connA, uidA, hash, applied, "")
+	assert.Equal(t, collectorfleettypes.VersionStateSent, stateOf(), "the second collector has not answered")
+
+	assert.Nil(t, reportConfig(t, connB, uidB, hash, failed, "unknown receiver").GetRemoteConfig())
+	sendOpAMPFrame(t, connB, &protobufs.AgentToServer{InstanceUid: uidB})
+	assert.Nil(t, readOpAMPFrame(t, connB).GetRemoteConfig(), "a refused config is not sent again")
+
+	reportConfig(t, connA, uidA, hash, applied, "")
+	assert.Equal(t, collectorfleettypes.VersionStateFailed, stateOf(), "one failure is not hidden by another collector")
+
+	view, err := svc.GetCluster(ctx, orgA, cluster.ID)
+	require.NoError(t, err)
+	var messages []string
+	for _, c := range view.Collectors {
+		messages = append(messages, c.ConfigError)
+	}
+	assert.ElementsMatch(t, []string{"", "unknown receiver"}, messages)
+
+	reportConfig(t, connB, uidB, hash, applied, "")
+	assert.Equal(t, collectorfleettypes.VersionStateApplied, stateOf())
+}

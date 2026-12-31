@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync"
 
+	"github.com/SigNoz/signoz/pkg/errors"
 	"github.com/SigNoz/signoz/pkg/types/collectorfleettypes"
 	"github.com/SigNoz/signoz/pkg/valuer"
 	opampCommon "github.com/open-telemetry/opamp-go/client/types"
@@ -26,6 +28,23 @@ const opampProtobufContentType = "application/x-protobuf"
 type opampSession struct {
 	cluster *collectorfleettypes.CollectorCluster
 	isHTTP  bool
+
+	mu sync.Mutex
+	// knownHash is the config last sent to or reported by the collector on this connection.
+	// Collectors leave unchanged fields out, so most messages do not repeat it.
+	knownHash string
+}
+
+func (s *opampSession) setKnownHash(hash string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.knownHash = hash
+}
+
+func (s *opampSession) getKnownHash() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.knownHash
 }
 
 type noopOpAMPLogger struct{}
@@ -118,7 +137,7 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 	}
 
 	if !session.isHTTP {
-		s.trackConnection(session.cluster.ID.StringValue(), conn, uid, msg.GetInstanceUid())
+		s.trackConnection(session, conn, uid, msg.GetInstanceUid())
 	}
 
 	version, hasVersion := extractAgentVersion(msg.GetAgentDescription())
@@ -130,8 +149,7 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 		lastError = msg.GetHealth().GetLastError()
 	}
 
-	now := s.now()
-	_ = s.store.UpsertInstance(ctx, InstanceHeartbeat{
+	heartbeat := InstanceHeartbeat{
 		ClusterID:   session.cluster.ID,
 		InstanceUID: uid,
 		Version:     version,
@@ -139,15 +157,28 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 		State:       state,
 		LastError:   lastError,
 		HasHealth:   hasHealth,
-		SeenAt:      now,
-	})
-
-	lastHashHex := ""
+		SeenAt:      s.now(),
+	}
 	if rcStatus := msg.GetRemoteConfigStatus(); rcStatus != nil && len(rcStatus.GetLastRemoteConfigHash()) > 0 {
-		lastHashHex = hex.EncodeToString(rcStatus.GetLastRemoteConfigHash())
-		if verState, ok := mapRemoteConfigStatus(rcStatus.GetStatus()); ok {
-			_ = s.store.UpdateConfigVersionStateByHash(ctx, session.cluster.ID, lastHashHex, verState, now)
+		if configState, ok := mapRemoteConfigStatus(rcStatus.GetStatus()); ok {
+			heartbeat.ConfigHash = hex.EncodeToString(rcStatus.GetLastRemoteConfigHash())
+			heartbeat.ConfigState = configState
+			heartbeat.ConfigError = rcStatus.GetErrorMessage()
 		}
+	}
+	if err := s.store.UpsertInstance(ctx, heartbeat); err != nil {
+		s.logger.Errorf(ctx, "failed to store the state of collector %s: %v", uid, err)
+	}
+
+	switch {
+	case heartbeat.ConfigHash != "":
+		session.setKnownHash(heartbeat.ConfigHash)
+		if err := s.refreshConfigVersionState(ctx, session.cluster.ID, heartbeat.ConfigHash); err != nil {
+			s.logger.Errorf(ctx, "failed to update the config state of cluster %s: %v", session.cluster.ID.StringValue(), err)
+		}
+	case session.isHTTP && msg.GetAgentDescription() == nil:
+		// Every poll is a new session. A message without a description leaves out what did not change.
+		session.setKnownHash(s.storedConfigHash(ctx, session.cluster.ID, uid))
 	}
 
 	resp := &protobufs.ServerToAgent{
@@ -155,16 +186,86 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 		Capabilities: uint64(opampCapabilities),
 	}
 
-	if latest, err := s.store.GetLatestConfigVersion(ctx, session.cluster.ID); err == nil && latest != nil && latest.Hash != lastHashHex {
-		if rc, err := buildAgentRemoteConfig(latest); err == nil {
-			resp.RemoteConfig = rc
-			if latest.State == collectorfleettypes.VersionStatePending {
-				_ = s.store.UpdateConfigVersionStateByID(ctx, latest.ID, collectorfleettypes.VersionStateSent, now)
-			}
+	latest, err := s.store.GetLatestConfigVersion(ctx, session.cluster.ID)
+	if err != nil {
+		if !errors.Ast(err, errors.TypeNotFound) {
+			s.logger.Errorf(ctx, "failed to read the config of cluster %s: %v", session.cluster.ID.StringValue(), err)
+		}
+		return resp
+	}
+	if latest.Hash == session.getKnownHash() {
+		return resp
+	}
+	rc, err := buildAgentRemoteConfig(latest)
+	if err != nil {
+		s.logger.Errorf(ctx, "failed to build the config of cluster %s: %v", session.cluster.ID.StringValue(), err)
+		return resp
+	}
+	resp.RemoteConfig = rc
+	session.setKnownHash(latest.Hash)
+	if latest.State == collectorfleettypes.VersionStatePending {
+		if err := s.store.UpdateConfigVersionStateByID(ctx, latest.ID, collectorfleettypes.VersionStateSent, s.now()); err != nil {
+			s.logger.Errorf(ctx, "failed to update the config state of cluster %s: %v", session.cluster.ID.StringValue(), err)
 		}
 	}
-
 	return resp
+}
+
+func (s *service) storedConfigHash(ctx context.Context, clusterID valuer.UUID, instanceUID string) string {
+	instances, err := s.store.ListInstancesByCluster(ctx, clusterID)
+	if err != nil {
+		return ""
+	}
+	for _, inst := range instances {
+		if inst.InstanceUID == instanceUID {
+			return inst.ConfigHash
+		}
+	}
+	return ""
+}
+
+// refreshConfigVersionState derives the state of a version from its connected collectors:
+// failed if one refused it, applied once all of them run it.
+func (s *service) refreshConfigVersionState(ctx context.Context, clusterID valuer.UUID, hash string) error {
+	ver, err := s.store.GetLatestConfigVersionByHash(ctx, clusterID, hash)
+	if err != nil {
+		if errors.Ast(err, errors.TypeNotFound) {
+			return nil
+		}
+		return err
+	}
+	instances, err := s.store.ListInstancesByCluster(ctx, clusterID)
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	connected, applied, failed := 0, 0, 0
+	for _, inst := range instances {
+		if collectorfleettypes.EffectiveInstanceState(inst.State, inst.LastSeenAt, now, s.staleAfter) == collectorfleettypes.StateDisconnected {
+			continue
+		}
+		connected++
+		if inst.ConfigHash != hash {
+			continue
+		}
+		switch inst.ConfigState {
+		case collectorfleettypes.VersionStateApplied:
+			applied++
+		case collectorfleettypes.VersionStateFailed:
+			failed++
+		}
+	}
+	state := collectorfleettypes.VersionStateSent
+	switch {
+	case failed > 0:
+		state = collectorfleettypes.VersionStateFailed
+	case connected > 0 && applied == connected:
+		state = collectorfleettypes.VersionStateApplied
+	}
+	if state == ver.State {
+		return nil
+	}
+	return s.store.UpdateConfigVersionStateByID(ctx, ver.ID, state, now)
 }
 
 func mapRemoteConfigStatus(status protobufs.RemoteConfigStatuses) (string, bool) {

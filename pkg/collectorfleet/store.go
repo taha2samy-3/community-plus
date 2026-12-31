@@ -43,7 +43,7 @@ type Store interface {
 	GetLatestConfigVersion(ctx context.Context, clusterID valuer.UUID) (*collectorfleettypes.CollectorConfigVersion, error)
 	GetConfigVersion(ctx context.Context, clusterID valuer.UUID, version int) (*collectorfleettypes.CollectorConfigVersion, error)
 	ListConfigVersions(ctx context.Context, clusterID valuer.UUID) ([]collectorfleettypes.CollectorConfigVersion, error)
-	UpdateConfigVersionStateByHash(ctx context.Context, clusterID valuer.UUID, hash, state string, updatedAt time.Time) error
+	GetLatestConfigVersionByHash(ctx context.Context, clusterID valuer.UUID, hash string) (*collectorfleettypes.CollectorConfigVersion, error)
 	UpdateConfigVersionStateByID(ctx context.Context, id valuer.UUID, state string, updatedAt time.Time) error
 }
 
@@ -55,6 +55,10 @@ type InstanceHeartbeat struct {
 	State       string
 	LastError   string
 	HasHealth   bool
+	// ConfigHash is empty when the collector did not report about its config.
+	ConfigHash  string
+	ConfigState string
+	ConfigError string
 	SeenAt      time.Time
 }
 
@@ -217,6 +221,9 @@ func (s *sqlStore) UpsertInstance(ctx context.Context, update InstanceHeartbeat)
 				State:         state,
 				LastSeenAt:    update.SeenAt,
 				LastError:     update.LastError,
+				ConfigHash:    update.ConfigHash,
+				ConfigState:   update.ConfigState,
+				ConfigError:   update.ConfigError,
 			}
 			_, insertErr := db.NewInsert().Model(inst).Exec(txCtx)
 			return insertErr
@@ -235,11 +242,16 @@ func (s *sqlStore) UpsertInstance(ctx context.Context, update InstanceHeartbeat)
 				existing.State = collectorfleettypes.StateConnected
 			}
 		}
+		if update.ConfigHash != "" {
+			existing.ConfigHash = update.ConfigHash
+			existing.ConfigState = update.ConfigState
+			existing.ConfigError = update.ConfigError
+		}
 		existing.LastSeenAt = update.SeenAt
 		existing.UpdatedAt = update.SeenAt
 		_, err = db.NewUpdate().
 			Model(existing).
-			Column("version", "state", "last_seen_at", "last_error", "updated_at").
+			Column("version", "state", "last_seen_at", "last_error", "config_hash", "config_state", "config_error", "updated_at").
 			Where("id = ?", existing.ID).
 			Exec(txCtx)
 		return err
@@ -514,22 +526,21 @@ func (s *sqlStore) ListConfigVersions(ctx context.Context, clusterID valuer.UUID
 	return versions, nil
 }
 
-// UpdateConfigVersionStateByHash updates only the newest version row matching hash so
-// restoring an older config does not overwrite the earlier row's historical state.
-func (s *sqlStore) UpdateConfigVersionStateByHash(ctx context.Context, clusterID valuer.UUID, hash, state string, updatedAt time.Time) error {
+// GetLatestConfigVersionByHash returns the newest version with this content: restoring an
+// older version makes a new row with the same hash.
+func (s *sqlStore) GetLatestConfigVersionByHash(ctx context.Context, clusterID valuer.UUID, hash string) (*collectorfleettypes.CollectorConfigVersion, error) {
 	ver := new(collectorfleettypes.CollectorConfigVersion)
 	err := s.sqlstore.BunDB().NewSelect().
 		Model(ver).
-		Column("id").
 		Where("cluster_id = ?", clusterID).
 		Where("hash = ?", hash).
 		OrderExpr("version DESC").
 		Limit(1).
 		Scan(ctx)
 	if err != nil {
-		return s.sqlstore.WrapNotFoundErrf(err, errors.CodeNotFound, "config version with hash %q not found", hash)
+		return nil, s.sqlstore.WrapNotFoundErrf(err, errors.CodeNotFound, "config version with hash %q not found", hash)
 	}
-	return s.UpdateConfigVersionStateByID(ctx, ver.ID, state, updatedAt)
+	return ver, nil
 }
 
 func (s *sqlStore) UpdateConfigVersionStateByID(ctx context.Context, id valuer.UUID, state string, updatedAt time.Time) error {

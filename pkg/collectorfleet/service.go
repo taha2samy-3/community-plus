@@ -58,6 +58,7 @@ type liveOpAMPConn struct {
 	conn           opampTypes.Connection
 	instanceUID    string
 	rawInstanceUID []byte
+	session        *opampSession
 	sendMu         sync.Mutex
 }
 
@@ -84,7 +85,13 @@ func sliceToExpr(values []string) any {
 }
 
 func NewService(store Store, logger opampCommon.Logger) Service {
-	cipher, _ := NewSecretCipherFromEnv()
+	if logger == nil {
+		logger = noopOpAMPLogger{}
+	}
+	cipher, err := NewSecretCipherFromEnv()
+	if err != nil {
+		logger.Errorf(context.Background(), "collector secrets are unavailable: %v", err)
+	}
 	return &service{
 		store:       store,
 		cipher:      cipher,
@@ -280,6 +287,9 @@ func (s *service) buildClusterView(cluster collectorfleettypes.CollectorCluster,
 				State:       eff,
 				LastSeenAt:  inst.LastSeenAt,
 				LastError:   inst.LastError,
+				ConfigHash:  inst.ConfigHash,
+				ConfigState: inst.ConfigState,
+				ConfigError: inst.ConfigError,
 			})
 		}
 	}
@@ -318,6 +328,14 @@ func (s *service) ApplyClusterConfig(ctx context.Context, orgID valuer.UUID, use
 	yamlStr, hashHex, err := collectorfleettypes.BuildClusterCollectorYAML(*cluster, configSources, secretFiles)
 	if err != nil {
 		return nil, err
+	}
+	latest, err := s.store.GetLatestConfigVersion(ctx, clusterID)
+	if err != nil && !errors.Ast(err, errors.TypeNotFound) {
+		return nil, err
+	}
+	if err == nil && latest.Hash == hashHex && latest.State != collectorfleettypes.VersionStateFailed {
+		unchanged := toGettableConfigVersion(*latest)
+		return &unchanged, nil
 	}
 	return s.saveAndPushConfigVersion(ctx, clusterID, yamlStr, hashHex, userID)
 }
@@ -359,7 +377,9 @@ func (s *service) saveAndPushConfigVersion(ctx context.Context, clusterID valuer
 	}
 	if s.pushConfigToCluster(ctx, clusterID, ver) {
 		sentAt := s.now()
-		_ = s.store.UpdateConfigVersionStateByID(ctx, ver.ID, collectorfleettypes.VersionStateSent, sentAt)
+		if err := s.store.UpdateConfigVersionStateByID(ctx, ver.ID, collectorfleettypes.VersionStateSent, sentAt); err != nil {
+			return nil, err
+		}
 		ver.State = collectorfleettypes.VersionStateSent
 		ver.UpdatedAt = sentAt
 	}
@@ -389,9 +409,12 @@ func (s *service) pushConfigToCluster(ctx context.Context, clusterID valuer.UUID
 			RemoteConfig: rc,
 		})
 		entry.sendMu.Unlock()
-		if err == nil {
-			sent = true
+		if err != nil {
+			s.logger.Errorf(ctx, "failed to send the config to collector %s: %v", entry.instanceUID, err)
+			continue
 		}
+		entry.session.setKnownHash(ver.Hash)
+		sent = true
 	}
 	return sent
 }
@@ -410,7 +433,8 @@ func toGettableConfigVersion(v collectorfleettypes.CollectorConfigVersion) colle
 	}
 }
 
-func (s *service) trackConnection(clusterID string, conn opampTypes.Connection, instanceUID string, rawInstanceUID []byte) {
+func (s *service) trackConnection(session *opampSession, conn opampTypes.Connection, instanceUID string, rawInstanceUID []byte) {
+	clusterID := session.cluster.ID.StringValue()
 	rawCopy := make([]byte, len(rawInstanceUID))
 	copy(rawCopy, rawInstanceUID)
 	s.mu.Lock()
@@ -427,6 +451,7 @@ func (s *service) trackConnection(clusterID string, conn opampTypes.Connection, 
 		conn:           conn,
 		instanceUID:    instanceUID,
 		rawInstanceUID: rawCopy,
+		session:        session,
 	}
 }
 
