@@ -15,8 +15,8 @@ This is an unofficial fork of [SigNoz](https://github.com/SigNoz/signoz). It is 
 
 | Branch | Purpose |
 |---|---|
-| `community-plus` | The fork. All work goes here. Based on upstream `v0.157.2`. |
-| `main` | Copy of upstream `main`. Never commit to it. |
+| `community-plus` | The fork. All work goes here. Based on upstream `v0.158.0`. |
+| `upstream` | One commit per SigNoz release, without enterprise code. Never edited by hand. |
 | `bench-results` | Pictures for the performance reports. Written by CI. |
 
 ## Licensing rules
@@ -43,14 +43,21 @@ The Python integration tests in `tests/integration` build their image from `cmd/
 
 ## Updating to a new upstream release
 
+The history of SigNoz is not in this repository, because it contains enterprise-licensed code. The `upstream` branch has one commit per SigNoz release instead, without that code and without the upstream workflows.
+
 ```bash
-git fetch --no-tags upstream refs/tags/vX.Y.Z:refs/tags/vX.Y.Z
+git fetch --no-tags https://github.com/SigNoz/signoz refs/tags/vX.Y.Z:refs/tags/vX.Y.Z
+git checkout upstream
+git rm -rq .
+git checkout vX.Y.Z -- .
+git rm -rqf ee cmd/enterprise .github/workflows
+git commit -m "chore: import SigNoz vX.Y.Z"
+git push origin upstream
 git checkout -b sync-vX.Y.Z community-plus
-git merge vX.Y.Z
-git rm -rq --ignore-unmatch ee cmd/enterprise   # deleted here, changed upstream
+git merge upstream
 ```
 
-Also delete any upstream workflow that comes back under `.github/workflows`, set `UPSTREAM_BASE` in both `community-*.yaml` workflows to the commit of the new tag, and open a pull request into `community-plus`.
+Then set `UPSTREAM_BASE` and `UPSTREAM_VERSION` in the `community-*.yaml` workflows to the new commit of `upstream`, and open a pull request into `community-plus`.
 
 Database migrations of this fork are numbered from `9001`. The number identifies a migration: with a number that upstream also uses, one of the two would never run.
 
@@ -58,7 +65,7 @@ Do not push upstream `v*` tags to this repository.
 
 ## Publishing a release
 
-Versions are named after the upstream version they are based on: `v0.157.2-plus.1`, `v0.157.2-plus.2`, and so on.
+Versions are named after the upstream version they are based on: `v0.158.0-plus.1`, `v0.158.0-plus.2`, and so on.
 
 1. Add `docs/community/releases/<version>.md` with the release notes, and merge it.
 2. Wait until `community-ci` has passed on `community-plus`.
