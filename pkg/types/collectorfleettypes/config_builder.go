@@ -3,7 +3,9 @@ package collectorfleettypes
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"maps"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -141,8 +143,8 @@ func buildScrapeJobMap(name string, spec PrometheusSourceSpec, secretFilePath st
 }
 
 // BuildClusterCollectorYAML merges all enabled sources for a cluster into one complete,
-// valid OpenTelemetry Collector configuration with memory_limiter, k8s.cluster.name resource
-// labeling, batching, exporter, and service.pipelines.
+// valid OpenTelemetry Collector configuration. Applications in the cluster can also send
+// metrics, logs and traces to it over OTLP. All data gets the name and labels of the cluster.
 func BuildClusterCollectorYAML(cluster CollectorCluster, sources []ClusterConfigSource, secretFiles map[string]string) (string, string, error) {
 	sorted := make([]ClusterConfigSource, len(sources))
 	copy(sorted, sources)
@@ -150,8 +152,15 @@ func BuildClusterCollectorYAML(cluster CollectorCluster, sources []ClusterConfig
 		return sorted[i].Name < sorted[j].Name
 	})
 
-	receivers := map[string]any{}
-	metricReceivers := make([]string, 0, 1)
+	receivers := map[string]any{
+		"otlp": map[string]any{
+			"protocols": map[string]any{
+				"grpc": map[string]any{"endpoint": "0.0.0.0:4317"},
+				"http": map[string]any{"endpoint": "0.0.0.0:4318"},
+			},
+		},
+	}
+	metricReceivers := []string{"otlp"}
 	if len(sorted) > 0 {
 		jobs := make([]any, 0, len(sorted))
 		for _, src := range sorted {
@@ -180,13 +189,7 @@ func BuildClusterCollectorYAML(cluster CollectorCluster, sources []ClusterConfig
 			"spike_limit_percentage": 20,
 		},
 		"resource/cluster": map[string]any{
-			"attributes": []any{
-				map[string]any{
-					"key":    "k8s.cluster.name",
-					"value":  EscapeCollectorDollar(cluster.Name),
-					"action": "upsert",
-				},
-			},
+			"attributes": clusterAttributes(cluster),
 		},
 		"batch": map[string]any{},
 	}
@@ -202,17 +205,17 @@ func BuildClusterCollectorYAML(cluster CollectorCluster, sources []ClusterConfig
 		exporters["nop"] = map[string]any{}
 	}
 
-	pipelines := map[string]any{}
-	if len(metricReceivers) == 0 {
-		receivers["nop"] = map[string]any{}
-		metricReceivers = append(metricReceivers, "nop")
-		exporterName = "nop"
-		exporters = map[string]any{"nop": map[string]any{}}
+	pipeline := func(receivers []string) map[string]any {
+		return map[string]any{
+			"receivers":  receivers,
+			"processors": []string{"memory_limiter", "resource/cluster", "batch"},
+			"exporters":  []string{exporterName},
+		}
 	}
-	pipelines["metrics"] = map[string]any{
-		"receivers":  metricReceivers,
-		"processors": []string{"memory_limiter", "resource/cluster", "batch"},
-		"exporters":  []string{exporterName},
+	pipelines := map[string]any{
+		"metrics": pipeline(metricReceivers),
+		"logs":    pipeline([]string{"otlp"}),
+		"traces":  pipeline([]string{"otlp"}),
 	}
 
 	doc := map[string]any{
@@ -230,6 +233,17 @@ func BuildClusterCollectorYAML(cluster CollectorCluster, sources []ClusterConfig
 	}
 	sum := sha256.Sum256(encoded)
 	return string(encoded), hex.EncodeToString(sum[:]), nil
+}
+
+func clusterAttributes(cluster CollectorCluster) []any {
+	attribute := func(key, value string) any {
+		return map[string]any{"key": key, "value": EscapeCollectorDollar(value), "action": "upsert"}
+	}
+	attributes := []any{attribute(clusterNameAttribute, cluster.Name)}
+	for _, key := range slices.Sorted(maps.Keys(cluster.Labels)) {
+		attributes = append(attributes, attribute(key, cluster.Labels[key]))
+	}
+	return attributes
 }
 
 func escapeSlice(in []string) []string {

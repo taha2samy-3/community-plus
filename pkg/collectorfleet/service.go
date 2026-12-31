@@ -119,6 +119,10 @@ func (s *service) CreateCluster(ctx context.Context, orgID valuer.UUID, req *col
 	if err != nil {
 		return nil, err
 	}
+	labels, err := collectorfleettypes.ValidateClusterLabels(req.Labels)
+	if err != nil {
+		return nil, err
+	}
 	token, err := collectorfleettypes.GenerateClusterToken()
 	if err != nil {
 		return nil, err
@@ -131,6 +135,7 @@ func (s *service) CreateCluster(ctx context.Context, orgID valuer.UUID, req *col
 		Name:          name,
 		TokenHash:     collectorfleettypes.HashClusterToken(token),
 		DataEndpoint:  endpoint,
+		Labels:        labels,
 	}
 	if err := s.store.CreateCluster(ctx, cluster); err != nil {
 		return nil, err
@@ -193,12 +198,17 @@ func (s *service) UpdateCluster(ctx context.Context, orgID, id valuer.UUID, req 
 	if err != nil {
 		return nil, err
 	}
+	labels, err := collectorfleettypes.ValidateClusterLabels(req.Labels)
+	if err != nil {
+		return nil, err
+	}
 	cluster, err := s.store.GetCluster(ctx, orgID, id)
 	if err != nil {
 		return nil, err
 	}
 	cluster.Name = name
 	cluster.DataEndpoint = endpoint
+	cluster.Labels = labels
 	cluster.UpdatedAt = s.now()
 	if err := s.store.UpdateCluster(ctx, cluster); err != nil {
 		return nil, err
@@ -267,6 +277,7 @@ func (s *service) buildClusterView(cluster collectorfleettypes.CollectorCluster,
 		OrgID:          cluster.OrgID,
 		Name:           cluster.Name,
 		DataEndpoint:   cluster.DataEndpoint,
+		Labels:         cluster.Labels,
 		CollectorCount: len(instances),
 		State:          collectorfleettypes.StateDisconnected,
 		CreatedAt:      cluster.CreatedAt,
@@ -324,7 +335,7 @@ func (s *service) addConfigStatus(ctx context.Context, cluster collectorfleettyp
 		if !errors.Ast(err, errors.TypeNotFound) {
 			return err
 		}
-		view.UnappliedChanges = len(sources) > 0
+		view.UnappliedChanges = true
 		return nil
 	}
 	view.ConfigVersion = latest.Version

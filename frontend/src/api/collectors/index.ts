@@ -29,6 +29,7 @@ export interface CollectorCluster {
 	orgId: string;
 	name: string;
 	dataEndpoint: string;
+	labels: Record<string, string>;
 	collectorCount: number;
 	connectedCount: number;
 	state: CollectorState;
@@ -142,6 +143,7 @@ export interface CollectorSecret {
 export interface CreateClusterInput {
 	name: string;
 	dataEndpoint: string;
+	labels: Record<string, string>;
 }
 
 export interface CreateSourceInput {

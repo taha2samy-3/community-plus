@@ -13,6 +13,7 @@ export const cluster: CollectorCluster = {
 	orgId: 'org1',
 	name: 'prod-eu',
 	dataEndpoint: 'https://ingest.example.com:4318',
+	labels: { region: 'eu' },
 	collectorCount: 2,
 	connectedCount: 2,
 	state: 'connected',

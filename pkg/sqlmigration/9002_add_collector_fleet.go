@@ -42,6 +42,7 @@ func (migration *addCollectorFleet) Up(ctx context.Context, db *bun.DB) error {
 			{Name: "name", DataType: sqlschema.DataTypeText, Nullable: false},
 			{Name: "token_hash", DataType: sqlschema.DataTypeText, Nullable: false},
 			{Name: "data_endpoint", DataType: sqlschema.DataTypeText, Nullable: false},
+			{Name: "labels", DataType: sqlschema.DataTypeText, Nullable: false},
 			{Name: "created_at", DataType: sqlschema.DataTypeTimestamp, Nullable: false},
 			{Name: "updated_at", DataType: sqlschema.DataTypeTimestamp, Nullable: false},
 		},

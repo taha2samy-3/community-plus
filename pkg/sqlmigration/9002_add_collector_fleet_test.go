@@ -48,13 +48,13 @@ func TestAddCollectorFleet(t *testing.T) {
 		query string
 		pass  bool
 	}{
-		{"Cluster", `INSERT INTO collector_cluster (id, org_id, name, token_hash, data_endpoint, created_at, updated_at) VALUES ('c1', 'org-1', 'prod', 'hash-1', 'https://ingest:4318', '2027-01-01', '2027-01-01')`, true},
-		{"DuplicateClusterNameInOrg", `INSERT INTO collector_cluster (id, org_id, name, token_hash, data_endpoint, created_at, updated_at) VALUES ('c2', 'org-1', 'prod', 'hash-2', '', '2027-01-01', '2027-01-01')`, false},
-		{"DuplicateClusterTokenHash", `INSERT INTO collector_cluster (id, org_id, name, token_hash, data_endpoint, created_at, updated_at) VALUES ('c3', 'org-1', 'staging', 'hash-1', '', '2027-01-01', '2027-01-01')`, false},
-		{"ClusterUnknownOrg", `INSERT INTO collector_cluster (id, org_id, name, token_hash, data_endpoint, created_at, updated_at) VALUES ('c4', 'org-x', 'dev', 'hash-4', '', '2027-01-01', '2027-01-01')`, false},
-		{"Instance", `INSERT INTO collector_instance (id, cluster_id, instance_uid, version, state, last_seen_at, last_error, created_at, updated_at) VALUES ('i1', 'c1', 'uid-1', '0.120.0', 'connected', '2027-01-01', '', '2027-01-01', '2027-01-01')`, true},
-		{"DuplicateInstanceInCluster", `INSERT INTO collector_instance (id, cluster_id, instance_uid, version, state, last_seen_at, last_error, created_at, updated_at) VALUES ('i2', 'c1', 'uid-1', '0.120.0', 'connected', '2027-01-01', '', '2027-01-01', '2027-01-01')`, false},
-		{"InstanceUnknownCluster", `INSERT INTO collector_instance (id, cluster_id, instance_uid, version, state, last_seen_at, last_error, created_at, updated_at) VALUES ('i3', 'c-x', 'uid-2', '0.120.0', 'connected', '2027-01-01', '', '2027-01-01', '2027-01-01')`, false},
+		{"Cluster", `INSERT INTO collector_cluster (id, org_id, name, token_hash, data_endpoint, labels, created_at, updated_at) VALUES ('c1', 'org-1', 'prod', 'hash-1', 'https://ingest:4318', '{}', '2027-01-01', '2027-01-01')`, true},
+		{"DuplicateClusterNameInOrg", `INSERT INTO collector_cluster (id, org_id, name, token_hash, data_endpoint, labels, created_at, updated_at) VALUES ('c2', 'org-1', 'prod', 'hash-2', '', '{}', '2027-01-01', '2027-01-01')`, false},
+		{"DuplicateClusterTokenHash", `INSERT INTO collector_cluster (id, org_id, name, token_hash, data_endpoint, labels, created_at, updated_at) VALUES ('c3', 'org-1', 'staging', 'hash-1', '', '{}', '2027-01-01', '2027-01-01')`, false},
+		{"ClusterUnknownOrg", `INSERT INTO collector_cluster (id, org_id, name, token_hash, data_endpoint, labels, created_at, updated_at) VALUES ('c4', 'org-x', 'dev', 'hash-4', '', '{}', '2027-01-01', '2027-01-01')`, false},
+		{"Instance", `INSERT INTO collector_instance (id, cluster_id, instance_uid, version, state, last_seen_at, last_error, config_hash, config_state, config_error, created_at, updated_at) VALUES ('i1', 'c1', 'uid-1', '0.120.0', 'connected', '2027-01-01', '', '', '', '', '2027-01-01', '2027-01-01')`, true},
+		{"DuplicateInstanceInCluster", `INSERT INTO collector_instance (id, cluster_id, instance_uid, version, state, last_seen_at, last_error, config_hash, config_state, config_error, created_at, updated_at) VALUES ('i2', 'c1', 'uid-1', '0.120.0', 'connected', '2027-01-01', '', '', '', '', '2027-01-01', '2027-01-01')`, false},
+		{"InstanceUnknownCluster", `INSERT INTO collector_instance (id, cluster_id, instance_uid, version, state, last_seen_at, last_error, config_hash, config_state, config_error, created_at, updated_at) VALUES ('i3', 'c-x', 'uid-2', '0.120.0', 'connected', '2027-01-01', '', '', '', '', '2027-01-01', '2027-01-01')`, false},
 		{"Source", `INSERT INTO collector_source (id, org_id, kind, name, spec, enabled, created_at, updated_at) VALUES ('s1', 'org-1', 'prometheus', 'payments', '{}', TRUE, '2027-01-01', '2027-01-01')`, true},
 		{"SourceClusterLink", `INSERT INTO collector_source_cluster (source_id, cluster_id) VALUES ('s1', 'c1')`, true},
 		{"DuplicateSourceClusterLink", `INSERT INTO collector_source_cluster (source_id, cluster_id) VALUES ('s1', 'c1')`, false},

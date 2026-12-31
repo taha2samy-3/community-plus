@@ -3030,6 +3030,11 @@ components:
           type: string
         id:
           type: string
+        labels:
+          additionalProperties:
+            type: string
+          nullable: true
+          type: object
         lastSeenAt:
           format: date-time
           nullable: true
@@ -3067,6 +3072,11 @@ components:
           type: string
         id:
           type: string
+        labels:
+          additionalProperties:
+            type: string
+          nullable: true
+          type: object
         lastSeenAt:
           format: date-time
           nullable: true
@@ -3282,6 +3292,10 @@ components:
       properties:
         dataEndpoint:
           type: string
+        labels:
+          additionalProperties:
+            type: string
+          type: object
         name:
           type: string
       type: object
@@ -3556,6 +3570,10 @@ components:
       properties:
         dataEndpoint:
           type: string
+        labels:
+          additionalProperties:
+            type: string
+          type: object
         name:
           type: string
       type: object

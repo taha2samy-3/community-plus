@@ -48,7 +48,7 @@ function CollectorsPage(): JSX.Element {
 			},
 			{
 				key: 'sources',
-				label: 'Prometheus sources',
+				label: 'Sources',
 				children: (
 					<SourcesTab
 						sources={sources}

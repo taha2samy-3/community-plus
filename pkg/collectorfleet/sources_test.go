@@ -196,7 +196,7 @@ func TestClusterView_ShowsUnappliedChanges(t *testing.T) {
 		require.NoError(t, err)
 		return clusters[0].UnappliedChanges
 	}
-	assert.False(t, unapplied(), "an empty cluster has nothing to apply")
+	assert.True(t, unapplied(), "a new cluster has no settings yet")
 
 	_, err = svc.CreateSource(ctx, orgA, &collectorfleettypes.PostableSource{
 		Kind:       "prometheus",
@@ -211,9 +211,13 @@ func TestClusterView_ShowsUnappliedChanges(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, unapplied())
 
-	_, err = svc.UpdateCluster(ctx, orgA, created.ID, &collectorfleettypes.UpdatableCluster{Name: "prod", DataEndpoint: "https://ingest:4318"})
+	_, err = svc.UpdateCluster(ctx, orgA, created.ID, &collectorfleettypes.UpdatableCluster{Name: "prod", Labels: map[string]string{"region": "eu"}})
 	require.NoError(t, err)
 	assert.True(t, unapplied())
+
+	saved, err := svc.GetCluster(ctx, orgA, created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"region": "eu"}, saved.Labels)
 }
 
 func makeTSResp(series []*qbtypes.TimeSeries) *qbtypes.QueryRangeResponse {

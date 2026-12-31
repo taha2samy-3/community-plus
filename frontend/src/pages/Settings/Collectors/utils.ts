@@ -107,6 +107,12 @@ export function parseLabelsInput(raw: string): Record<string, string> {
 	return labels;
 }
 
+export function toLabelsInput(labels?: Record<string, string>): string {
+	return Object.entries(labels ?? {})
+		.map(([key, value]) => `${key}=${value}`)
+		.join('\n');
+}
+
 export function formatLabels(labels?: Record<string, unknown>): string {
 	const entries = Object.entries(labels ?? {});
 	if (entries.length === 0) {
@@ -130,6 +136,9 @@ export function summarizeSource(
 	}
 	if (!status) {
 		return { ...empty, label: 'Checking', color: 'secondary' };
+	}
+	if (status.error) {
+		return { ...empty, label: 'Check failed', color: 'warning' };
 	}
 	if (status.targetsTotal === 0) {
 		if (status.sampleMetrics.length > 0) {
@@ -227,9 +236,7 @@ export function toSourceFormValues(
 		metricsPath: spec?.metricsPath ?? '/metrics',
 		scheme: spec?.scheme ?? 'http',
 		scrapeInterval: spec?.scrapeInterval ?? '30s',
-		labels: Object.entries(spec?.labels ?? {})
-			.map(([key, value]) => `${key}=${value}`)
-			.join('\n'),
+		labels: toLabelsInput(spec?.labels),
 		authKind: spec?.authKind ?? 'none',
 		secretName: spec?.secretName ?? '',
 		username: spec?.username ?? '',

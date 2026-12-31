@@ -74,20 +74,48 @@ func TestBuildClusterCollectorYAML_MergeAndDollarEscaping(t *testing.T) {
 	svc := doc["service"].(map[string]any)
 	metricsPipeline := svc["pipelines"].(map[string]any)["metrics"].(map[string]any)
 	assert.Equal(t, []any{"memory_limiter", "resource/cluster", "batch"}, metricsPipeline["processors"])
-	assert.Equal(t, []any{"prometheus"}, metricsPipeline["receivers"])
+	assert.Equal(t, []any{"otlp", "prometheus"}, metricsPipeline["receivers"])
 	assert.Equal(t, []any{"otlphttp"}, metricsPipeline["exporters"])
 }
 
-func TestBuildClusterCollectorYAML_ZeroSourcesUsesNopPipeline(t *testing.T) {
-	raw, hash, err := BuildClusterCollectorYAML(CollectorCluster{Name: "empty-cluster"}, nil, nil)
+func TestBuildClusterCollectorYAML_LabelsEverySignal(t *testing.T) {
+	raw, _, err := BuildClusterCollectorYAML(CollectorCluster{
+		Name:         "prod",
+		DataEndpoint: "https://ingest:4318",
+		Labels:       map[string]string{"region": "eu", "deployment.environment": "a$b"},
+	}, nil, nil)
 	require.NoError(t, err)
-	assert.Len(t, hash, 64)
 
 	var doc map[string]any
 	require.NoError(t, yaml.Unmarshal([]byte(raw), &doc))
-	metricsPipeline := doc["service"].(map[string]any)["pipelines"].(map[string]any)["metrics"].(map[string]any)
-	assert.Equal(t, []any{"nop"}, metricsPipeline["receivers"])
-	assert.Equal(t, []any{"nop"}, metricsPipeline["exporters"])
+	assert.Equal(t, []any{
+		map[string]any{"action": "upsert", "key": "k8s.cluster.name", "value": "prod"},
+		map[string]any{"action": "upsert", "key": "deployment.environment", "value": "a$$b"},
+		map[string]any{"action": "upsert", "key": "region", "value": "eu"},
+	}, doc["processors"].(map[string]any)["resource/cluster"].(map[string]any)["attributes"])
+
+	pipelines := doc["service"].(map[string]any)["pipelines"].(map[string]any)
+	for _, signal := range []string{"metrics", "logs", "traces"} {
+		pipeline := pipelines[signal].(map[string]any)
+		assert.Equal(t, []any{"otlp"}, pipeline["receivers"], signal)
+		assert.Contains(t, pipeline["processors"], "resource/cluster", signal)
+		assert.Equal(t, []any{"otlphttp"}, pipeline["exporters"], signal)
+	}
+}
+
+func TestValidateClusterLabels(t *testing.T) {
+	labels, err := ValidateClusterLabels(nil)
+	require.NoError(t, err)
+	assert.NotNil(t, labels)
+
+	labels, err = ValidateClusterLabels(map[string]string{" team ": " infra "})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"team": "infra"}, labels)
+
+	for _, bad := range []map[string]string{{"1x": "a"}, {"a b": "a"}, {"team": ""}, {"team": "${env:HOME}"}, {"k8s.cluster.name": "other"}} {
+		_, err := ValidateClusterLabels(bad)
+		assert.Error(t, err, bad)
+	}
 }
 
 func TestSourceSecretRefs_IncludesMTLSCerts(t *testing.T) {

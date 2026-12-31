@@ -18,4 +18,9 @@ describe('buildInstallCommand', () => {
 		expect(command).toContain('name: signoz-collector-prod-eu\n');
 		expect(command.split('sgz_col_tok')).toHaveLength(2);
 	});
+
+	it('fetches the secrets before every start of the collector', () => {
+		expect(command).toContain('executable: /usr/local/bin/collector\n');
+		expect(command).toMatch(/secrets\?format=tar[^]*exec otelcol-contrib/);
+	});
 });

@@ -119,7 +119,7 @@ func (s *sqlStore) ListClusters(ctx context.Context, orgID valuer.UUID) ([]colle
 func (s *sqlStore) UpdateCluster(ctx context.Context, cluster *collectorfleettypes.CollectorCluster) error {
 	res, err := s.sqlstore.BunDB().NewUpdate().
 		Model(cluster).
-		Column("name", "data_endpoint", "updated_at").
+		Column("name", "data_endpoint", "labels", "updated_at").
 		Where("org_id = ?", cluster.OrgID).
 		Where("id = ?", cluster.ID).
 		Exec(ctx)

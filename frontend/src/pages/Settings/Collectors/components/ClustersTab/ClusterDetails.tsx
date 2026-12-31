@@ -1,7 +1,7 @@
 import { Skeleton } from '@signozhq/ui/skeleton';
 
 import { useCluster, useClusterVersions } from '../../hooks/useCollectors';
-import { getErrorMessage } from '../../utils';
+import { formatLabels, getErrorMessage } from '../../utils';
 import ErrorCallout from '../ErrorCallout';
 import Text from '../Text';
 import CollectorsTable from './CollectorsTable';
@@ -35,6 +35,14 @@ function ClusterDetails({
 	}
 	return (
 		<div className={styles.details} data-testid="cluster-details">
+			<div className={styles.section}>
+				<Text strong color="main">
+					Labels on all metrics, logs and traces
+				</Text>
+				<span className={styles.code} data-testid="cluster-details-labels">
+					{formatLabels({ 'k8s.cluster.name': cluster.name, ...cluster.labels })}
+				</span>
+			</div>
 			<div className={styles.section}>
 				<Text strong color="main">
 					Collectors

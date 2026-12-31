@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -29,7 +30,12 @@ const (
 	VersionStateFailed  = "failed"
 
 	DefaultStaleAfter = 90 * time.Second
+
+	clusterNameAttribute = "k8s.cluster.name"
+	maxClusterLabels     = 32
 )
+
+var clusterLabelKeyPattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_./-]{0,127}$`)
 
 type CollectorCluster struct {
 	bun.BaseModel `bun:"table:collector_cluster"`
@@ -40,6 +46,8 @@ type CollectorCluster struct {
 	Name         string      `bun:"name,type:text,notnull"`
 	TokenHash    string      `bun:"token_hash,type:text,notnull"`
 	DataEndpoint string      `bun:"data_endpoint,type:text,notnull"`
+	// Added as resource attributes to the metrics, logs and traces of the cluster.
+	Labels map[string]string `bun:"labels,type:text,notnull"`
 }
 
 type CollectorInstance struct {
@@ -104,13 +112,15 @@ type CollectorConfigVersion struct {
 }
 
 type PostableCluster struct {
-	Name         string `json:"name"`
-	DataEndpoint string `json:"dataEndpoint"`
+	Name         string            `json:"name"`
+	DataEndpoint string            `json:"dataEndpoint"`
+	Labels       map[string]string `json:"labels,omitempty"`
 }
 
 type UpdatableCluster struct {
-	Name         string `json:"name"`
-	DataEndpoint string `json:"dataEndpoint"`
+	Name         string            `json:"name"`
+	DataEndpoint string            `json:"dataEndpoint"`
+	Labels       map[string]string `json:"labels,omitempty"`
 }
 
 type GettableCollectorInstance struct {
@@ -131,6 +141,7 @@ type GettableCluster struct {
 	OrgID          valuer.UUID                 `json:"orgId"`
 	Name           string                      `json:"name"`
 	DataEndpoint   string                      `json:"dataEndpoint"`
+	Labels         map[string]string           `json:"labels"`
 	CollectorCount int                         `json:"collectorCount"`
 	ConnectedCount int                         `json:"connectedCount"`
 	State          string                      `json:"state"`
@@ -202,6 +213,31 @@ func ValidateClusterInput(name, dataEndpoint string) (string, string, error) {
 		}
 	}
 	return name, dataEndpoint, nil
+}
+
+// ValidateClusterLabels returns the labels without surrounding spaces, and never nil.
+func ValidateClusterLabels(labels map[string]string) (map[string]string, error) {
+	if len(labels) > maxClusterLabels {
+		return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "a cluster can have at most %d labels", maxClusterLabels)
+	}
+	out := make(map[string]string, len(labels))
+	for key, value := range labels {
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		if !clusterLabelKeyPattern.MatchString(key) {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "label name %q must match %s", key, clusterLabelKeyPattern.String())
+		}
+		if key == clusterNameAttribute {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "label %q is set from the cluster name", key)
+		}
+		if value == "" || len(value) > 256 {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "the value of label %q must have 1 to 256 characters", key)
+		}
+		if containsExpansion(value) {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "variable expansion syntax (${...}) is not allowed")
+		}
+		out[key] = value
+	}
+	return out, nil
 }
 
 func EffectiveInstanceState(state string, lastSeenAt, now time.Time, staleAfter time.Duration) string {

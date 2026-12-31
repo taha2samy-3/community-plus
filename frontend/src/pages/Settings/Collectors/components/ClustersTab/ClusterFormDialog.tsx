@@ -10,7 +10,12 @@ import {
 } from 'api/collectors';
 
 import { useCollectorMutation } from '../../hooks/useCollectors';
-import { getDefaultDataEndpoint, getErrorMessage } from '../../utils';
+import {
+	getDefaultDataEndpoint,
+	getErrorMessage,
+	parseLabelsInput,
+	toLabelsInput,
+} from '../../utils';
 import ErrorCallout from '../ErrorCallout';
 import FormFooter from '../FormFooter';
 
@@ -31,6 +36,8 @@ function ClusterFormDialog({
 	const [dataEndpoint, setDataEndpoint] = useState(
 		cluster ? cluster.dataEndpoint : getDefaultDataEndpoint,
 	);
+	const [labels, setLabels] = useState(toLabelsInput(cluster?.labels));
+	const [labelsError, setLabelsError] = useState<string | null>(null);
 	const create = useCollectorMutation(createCluster);
 	const update = useCollectorMutation((input: CreateClusterInput) =>
 		updateCluster(cluster?.id ?? '', input),
@@ -45,7 +52,14 @@ function ClusterFormDialog({
 	}
 
 	const save = (): void => {
-		const input = { name, dataEndpoint };
+		let input: CreateClusterInput;
+		try {
+			input = { name, dataEndpoint, labels: parseLabelsInput(labels) };
+		} catch (err) {
+			setLabelsError(getErrorMessage(err, 'Check the labels.'));
+			return;
+		}
+		setLabelsError(null);
 		if (cluster) {
 			update.mutate(input, { onSuccess: onClose });
 		} else {
@@ -73,7 +87,8 @@ function ClusterFormDialog({
 			<div className={styles.form}>
 				<ErrorCallout
 					message={
-						error ? getErrorMessage(error, 'The cluster could not be saved.') : null
+						labelsError ??
+						(error ? getErrorMessage(error, 'The cluster could not be saved.') : null)
 					}
 					testId="cluster-form-error"
 				/>
@@ -94,6 +109,16 @@ function ClusterFormDialog({
 					placeholder="https://signoz.example.com:4318"
 					onChange={(e): void => setDataEndpoint(e.target.value)}
 					testId="cluster-endpoint"
+				/>
+				<InputField.TextArea
+					enterKeyHint="enter"
+					label="Labels"
+					description="Added to all metrics, logs and traces of this cluster. One name=value on each line."
+					rows={3}
+					value={labels}
+					placeholder={'deployment.environment=production\nregion=eu'}
+					onChange={(e): void => setLabels(e.target.value)}
+					testId="cluster-labels"
 				/>
 			</div>
 		</Dialog>

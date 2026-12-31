@@ -55,10 +55,16 @@ describe('Collectors', () => {
 		await user.click(await screen.findByTestId('add-cluster'));
 		await user.click(screen.getByTestId('cluster-name-field'));
 		await user.paste('staging');
+		await user.click(screen.getByTestId('cluster-labels-field'));
+		await user.paste('region=eu\nteam=infra');
 		await user.click(screen.getByTestId('collectors-form-submit'));
 
 		const dialog = await screen.findByTestId('install-dialog');
 		await waitFor(() => expect(api.listClusters).toHaveBeenCalledTimes(2));
+		expect(api.createCluster.mock.calls[0][0]).toMatchObject({
+			name: 'staging',
+			labels: { region: 'eu', team: 'infra' },
+		});
 		expect(within(dialog).getByTestId('code-block-container')).toHaveTextContent(
 			'SIGNOZ_CLUSTER_TOKEN=sgz_col_once',
 		);

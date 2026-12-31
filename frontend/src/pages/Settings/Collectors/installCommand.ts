@@ -9,7 +9,8 @@ interface InstallCommandArgs {
 /**
  * A Docker Compose project with the OpenTelemetry supervisor. The supervisor gets
  * the settings from SigNoz, runs the collector with them, and keeps the last good
- * ones on disk. `$$` is an escaped dollar for Compose.
+ * ones on disk. Secrets are fetched before every start, because new settings may
+ * need them. `$$` is an escaped dollar for Compose.
  */
 export function buildInstallCommand({
 	clusterName,
@@ -29,6 +30,8 @@ cat > .env <<'EOF'
 SIGNOZ_URL=${url}
 SIGNOZ_OPAMP_URL=${url.replace(/^http/, 'ws')}/api/v1/collectors/opamp
 SIGNOZ_CLUSTER_TOKEN=${token}
+OTLP_GRPC_PORT=4317
+OTLP_HTTP_PORT=4318
 EOF
 chmod 600 .env
 cat > compose.yaml <<'EOF'
@@ -42,20 +45,22 @@ services:
         COPY --from=otel/opentelemetry-collector-contrib:${SUPERVISOR_VERSION} /otelcol-contrib /usr/local/bin/otelcol-contrib
         USER root
         RUN mkdir -p /var/lib/otelcol/supervisor && chown -R 10001:10001 /var/lib/otelcol
+        COPY --chmod=755 <<'SCRIPT' /usr/local/bin/collector
+        #!/bin/sh
+        wget -qO- --header "Authorization: Bearer $$SIGNOZ_CLUSTER_TOKEN" \\
+          "$$SIGNOZ_URL/api/v1/collectors/opamp/secrets?format=tar" | tar -xf - -C /etc/signoz-secrets
+        [ "$$1" = refresh-secrets ] || exec otelcol-contrib "$$@"
+        SCRIPT
         USER 10001:10001
     restart: unless-stopped
     env_file: .env
+    ports:
+      - \${OTLP_GRPC_PORT}:4317
+      - \${OTLP_HTTP_PORT}:4318
     entrypoint: [/bin/sh, -c]
     command:
       - |
-        fetch_secrets() {
-          wget -qO /tmp/secrets.tar --header "Authorization: Bearer $$SIGNOZ_CLUSTER_TOKEN" \\
-            "$$SIGNOZ_URL/api/v1/collectors/opamp/secrets?format=tar" &&
-            tar -xf /tmp/secrets.tar -C /etc/signoz-secrets
-          rm -f /tmp/secrets.tar
-        }
-        fetch_secrets
-        while sleep 30; do fetch_secrets; done &
+        while sleep 30; do collector refresh-secrets; done &
         exec opampsupervisor --config /etc/supervisor.yaml
     tmpfs:
       - /etc/signoz-secrets:uid=10001,gid=10001,mode=0700
@@ -79,8 +84,9 @@ configs:
         reports_effective_config: true
         reports_health: true
       agent:
-        executable: /usr/local/bin/otelcol-contrib
+        executable: /usr/local/bin/collector
         automatic_config_rollback: true
+        collector_crash_log_snippet_kib: 1
       storage:
         directory: /var/lib/otelcol/supervisor
 EOF
