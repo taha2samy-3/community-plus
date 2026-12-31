@@ -103,9 +103,9 @@ describe('DetailsDrawer', () => {
 			'href',
 			'/dashboard/dash-001-abcdef-123456',
 		);
-		expect(
-			screen.getByTestId('audit-log-detail-http-request'),
-		).toHaveTextContent('DELETE /api/v2/dashboards/{id} (204)');
+		expect(screen.getByTestId('audit-log-detail-http-request')).toHaveTextContent(
+			'DELETE /api/v2/dashboards/{id} (204)',
+		);
 		expect(screen.getByTestId('audit-log-detail-client-ip')).toHaveTextContent(
 			'10.0.0.5',
 		);

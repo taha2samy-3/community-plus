@@ -192,9 +192,9 @@ describe('Exceptions - All Errors', () => {
 				const qp = new URLSearchParams(window.location.search);
 				expect(qp.get('offset')).toBe('200');
 			});
-			expect(new URLSearchParams(window.location.search).has('compositeQuery')).toBe(
-				false,
-			);
+			expect(
+				new URLSearchParams(window.location.search).has('compositeQuery'),
+			).toBe(false);
 		});
 
 		it('resets offset to 0 when searching a filter and avoids undefined query values', async () => {

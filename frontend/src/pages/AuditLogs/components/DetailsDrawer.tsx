@@ -198,10 +198,7 @@ export const DetailsDrawer = ({
 						})()}
 					</DetailsField>
 					{activeLog.attributes['http.request.method'] && (
-						<DetailsField
-							label="Http Request"
-							testId="audit-log-detail-http-request"
-						>
+						<DetailsField label="HTTP Request" testId="audit-log-detail-http-request">
 							<span className={cx(styles.mono, styles.muted)}>
 								{`${activeLog.attributes['http.request.method']} ${activeLog.attributes['http.route'] || activeLog.attributes['url.path'] || ''}${activeLog.attributes['http.response.status_code'] ? ` (${activeLog.attributes['http.response.status_code']})` : ''}`.trim()}
 							</span>

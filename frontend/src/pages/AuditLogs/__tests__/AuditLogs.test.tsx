@@ -150,8 +150,8 @@ describe('AuditLogs query warning', () => {
 		expect(mockDateTimeSelectionProps).toHaveBeenCalledWith(
 			expect.objectContaining({ showAutoRefresh: true }),
 		);
-		expect(
-			mockDateTimeSelectionProps.mock.calls[0][0].hideShareModal,
-		).not.toBe(true);
+		expect(mockDateTimeSelectionProps.mock.calls[0][0].hideShareModal).not.toBe(
+			true,
+		);
 	});
 });
