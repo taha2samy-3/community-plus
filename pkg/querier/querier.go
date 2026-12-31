@@ -606,14 +606,9 @@ func (q *querier) QueryRawStream(ctx context.Context, orgID valuer.UUID, req *qb
 	ticker := time.NewTicker(q.liveDataRefresh)
 	defer ticker.Stop()
 
-	// we are creating a custom ticker wrapper to trigger it instantly
-	tick := make(chan time.Time, 1)
-	tick <- time.Now() // initial tick
-	go func() {
-		for t := range ticker.C {
-			tick <- t
-		}
-	}()
+	// A ticker first fires after its interval, so the first query has its own channel.
+	first := make(chan struct{}, 1)
+	first <- struct{}{}
 
 	for {
 		select {
@@ -621,38 +616,39 @@ func (q *querier) QueryRawStream(ctx context.Context, orgID valuer.UUID, req *qb
 			done := true
 			client.Done <- &done
 			return
-		case <-tick:
-			// timestamp end is not specified here
-			timeRange := adjustTimeRangeForShift(spec, qbtypes.TimeRange{From: tsStart}, req.RequestType)
-			liveTailStmtBuilder := q.logStmtBuilder
-			if spec.Source == telemetrytypes.SourceAudit {
-				liveTailStmtBuilder = q.auditStmtBuilder
-			}
-			bq := newBuilderQuery(q.logger, q.telemetryStore, orgID, liveTailStmtBuilder, query.Type, spec, timeRange, req.RequestType, map[string]qbtypes.VariableItem{
-				"id": {
-					Value: updatedLogID,
-				},
-			}, q.builderConfig)
-			queries[spec.Name] = bq
+		case <-first:
+		case <-ticker.C:
+		}
 
-			qbResp, qbErr := q.run(ctx, orgID, queries, req, nil, event, nil)
-			if qbErr != nil {
-				client.Error <- qbErr
-				return
-			}
+		// timestamp end is not specified here
+		timeRange := adjustTimeRangeForShift(spec, qbtypes.TimeRange{From: tsStart}, req.RequestType)
+		liveTailStmtBuilder := q.logStmtBuilder
+		if spec.Source == telemetrytypes.SourceAudit {
+			liveTailStmtBuilder = q.auditStmtBuilder
+		}
+		bq := newBuilderQuery(q.logger, q.telemetryStore, orgID, liveTailStmtBuilder, query.Type, spec, timeRange, req.RequestType, map[string]qbtypes.VariableItem{
+			"id": {
+				Value: updatedLogID,
+			},
+		}, q.builderConfig)
+		queries[spec.Name] = bq
 
-			if qbResp == nil || len(qbResp.Data.Results) == 0 || qbResp.Data.Results[0] == nil {
-				continue
-			}
-			data := qbResp.Data.Results[0].(*qbtypes.RawData)
-			for i := len(data.Rows) - 1; i >= 0; i-- {
-				client.Logs <- data.Rows[i]
-				if i == 0 {
-					tsStart = uint64(data.Rows[i].Timestamp.UnixNano())
-					updatedLogID = data.Rows[i].Data["id"].(string)
-				}
-			}
+		qbResp, qbErr := q.run(ctx, orgID, queries, req, nil, event, nil)
+		if qbErr != nil {
+			client.Error <- qbErr
+			return
+		}
 
+		if qbResp == nil || len(qbResp.Data.Results) == 0 || qbResp.Data.Results[0] == nil {
+			continue
+		}
+		data := qbResp.Data.Results[0].(*qbtypes.RawData)
+		for i := len(data.Rows) - 1; i >= 0; i-- {
+			client.Logs <- data.Rows[i]
+			if i == 0 {
+				tsStart = uint64(data.Rows[i].Timestamp.UnixNano())
+				updatedLogID = data.Rows[i].Data["id"].(string)
+			}
 		}
 	}
 }
