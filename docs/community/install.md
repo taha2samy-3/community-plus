@@ -1,6 +1,6 @@
 # Install and upgrade
 
-The image is `ghcr.io/taha2samy-3/community-plus`, for amd64 and arm64. Tags are the versions on the [releases page](https://github.com/taha2samy-3/signoz/releases), and `latest`.
+The image is `ghcr.io/taha2samy-3/community-plus`, for amd64 and arm64. Tags are the versions on the [releases page](https://github.com/taha2samy-3/community-plus/releases), and `latest`.
 
 ## New installation
 
@@ -8,7 +8,7 @@ You need Docker with Compose 2.23.1 or later, and about 4 GB of free memory.
 
 ```bash
 mkdir community-plus && cd community-plus
-curl -fsSLO https://github.com/taha2samy-3/signoz/releases/latest/download/compose.yaml
+curl -fsSLO https://github.com/taha2samy-3/community-plus/releases/latest/download/compose.yaml
 docker compose up -d
 ```
 
@@ -27,7 +27,7 @@ Before you open the server to a network, put a reverse proxy with HTTPS in front
 
 ## Switch from SigNoz
 
-An existing installation of SigNoz `v0.157.2` or older only needs another image for its server. The data stays where it is.
+An existing installation of SigNoz `v0.158.0` or older only needs another image for its server. The data stays where it is.
 
 1. Back up the database of the server: `/var/lib/signoz/signoz.db`, or the PostgreSQL database.
 2. In your Compose file or Helm values, replace `signoz/signoz:<version>` or `signoz/signoz-community:<version>` with `ghcr.io/taha2samy-3/community-plus:<version>`.
