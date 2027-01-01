@@ -1,6 +1,8 @@
 import { Checkbox } from '@signozhq/ui/checkbox';
 import { InputField } from '@signozhq/ui/input';
+import { SelectField } from '@signozhq/ui/select';
 
+import { ANY_OPTION } from '../../constants';
 import type { RuleFieldDefinition } from '../../types';
 
 interface RuleFieldProps {
@@ -26,6 +28,22 @@ function RuleField({
 			>
 				{field.label}
 			</Checkbox>
+		);
+	}
+	if (field.kind === 'select') {
+		return (
+			<SelectField
+				label={field.label}
+				placeholder={field.placeholder ?? 'Choose'}
+				items={(field.options ?? []).map((option) => ({
+					type: 'item' as const,
+					...option,
+				}))}
+				nullable
+				value={value || null}
+				onChange={(next): void => onChange(next === ANY_OPTION ? '' : (next ?? ''))}
+				testId={testId}
+			/>
 		);
 	}
 	return (

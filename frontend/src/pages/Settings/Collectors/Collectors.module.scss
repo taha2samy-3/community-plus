@@ -239,3 +239,26 @@
 		grid-auto-flow: row;
 	}
 }
+
+.templates {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+	gap: var(--spacing-6);
+}
+
+.template {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--spacing-6);
+	padding: var(--spacing-6);
+	border: 1px solid var(--l1-border);
+	border-radius: var(--radius-2);
+	background: var(--l2-background);
+}
+
+.effect {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-4);
+}

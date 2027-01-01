@@ -2,6 +2,8 @@ import type {
 	CollectorCluster,
 	CollectorSource,
 	ConfigVersionState,
+	LogProcessingRule,
+	LogRuleType,
 	MetricProcessingRule,
 	MetricRuleType,
 	PipelineState,
@@ -330,9 +332,15 @@ export function summarizeRules<TType extends string>(
 		const definition = definitions.find(({ type }) => type === rule.type);
 		const parts = (definition?.fields ?? [])
 			.filter(({ name }) => values[name] && values[name] !== 'false')
-			.map(({ name, label, kind }) => {
+			.map(({ name, label, kind, options }) => {
 				if (kind === 'boolean') {
 					return label;
+				}
+				if (kind === 'select') {
+					return (
+						options?.find(({ value }) => value === values[name])?.label ??
+						values[name]
+					);
 				}
 				return kind === 'number' ? `${label} ${values[name]}` : values[name];
 			});
@@ -361,6 +369,25 @@ export function toTraceRule(
 		samplePercent: Number(draft.values.samplePercent ?? 0),
 		keepErrors: draft.values.keepErrors === 'true',
 	};
+}
+
+export function toLogRule(draft: RuleDraft<LogRuleType>): LogProcessingRule {
+	const { service, bodyMatch, belowSeverity, data, pattern, key } = draft.values;
+	const rule = { type: draft.type, service, bodyMatch, belowSeverity };
+	switch (draft.type) {
+		case 'sample_log':
+			return { ...rule, samplePercent: Number(draft.values.samplePercent ?? 0) };
+		case 'hide_data':
+			return {
+				type: draft.type,
+				data,
+				pattern: data === 'custom' ? pattern : undefined,
+			};
+		case 'redact_attribute':
+			return { ...rule, key };
+		default:
+			return rule;
+	}
 }
 
 const LOCAL_ADDRESS =

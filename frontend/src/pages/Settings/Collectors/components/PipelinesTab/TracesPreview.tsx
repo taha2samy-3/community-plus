@@ -53,6 +53,7 @@ function TracesPreview({ rules }: TracesPreviewProps): JSX.Element {
 			{result && (
 				<PreviewResult
 					summary={`${result.beforeCount} spans become ${result.afterCount} (${result.reductionPercent}% fewer)`}
+					reductionPercent={result.reductionPercent}
 					notes={result.notes}
 					rows={result.diffs.map(({ before, after, dropped, reason, changes }) => ({
 						before: `${before.serviceName} ${before.name} (${Math.round(before.durationMs)} ms, ${before.statusCode}) ${formatLabels(before.attributes)}`,

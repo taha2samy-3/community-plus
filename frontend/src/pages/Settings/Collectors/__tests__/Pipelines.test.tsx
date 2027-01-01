@@ -225,6 +225,62 @@ describe('SignalPipelines', () => {
 		);
 	});
 
+	it('starts from a template and shows what it does to all logs', async () => {
+		api.listPipelines.mockResolvedValue([]);
+		api.createPipeline.mockResolvedValue({ ...pipeline, signal: 'logs' });
+		const log = {
+			timestamp: '2027-01-01T00:00:00Z',
+			serviceName: 'pay',
+			severity: 'INFO',
+			severityNumber: 9,
+			body: 'paid by a@b.com',
+		};
+		api.previewLogsRules.mockResolvedValue({
+			sampleSource: 'live',
+			beforeCount: 2,
+			afterCount: 1,
+			droppedCount: 1,
+			reductionPercent: 50,
+			effect: { total: 12000, dropped: 9000, reductionPercent: 75 },
+			diffs: [
+				{
+					before: log,
+					after: { ...log, body: 'paid by ****' },
+					dropped: false,
+					changes: ['hid email in the text'],
+				},
+				{ before: log, dropped: true, reason: 'not in the sample of 10%' },
+			],
+		});
+		render(<SignalPipelines signal="logs" />, undefined, {
+			role: USER_ROLES.ADMIN,
+		});
+
+		await user.click(await screen.findByTestId('add-pipeline'));
+		await user.click(
+			screen.getByTestId('template-Keep errors and 10% of the rest'),
+		);
+		await user.click(screen.getByTestId('rule-add'));
+		await user.click(screen.getByTestId('preview-run'));
+
+		expect(await screen.findByTestId('preview-summary')).toHaveTextContent(
+			'12,000 logs of the last 15m become 3,000 (75% fewer). Of the newest 2 logs, 1 are dropped and 1 changed.',
+		);
+		expect(screen.getByText('paid by ****')).toBeInTheDocument();
+
+		await user.click(screen.getAllByLabelText('Remove rule')[1]);
+		await user.click(screen.getByTestId('collectors-form-submit'));
+		await waitFor(() =>
+			expect(api.createPipeline.mock.calls[0][0]).toMatchObject({
+				signal: 'logs',
+				name: 'Keep errors and 10% of the rest',
+				logRules: [
+					{ type: 'sample_log', samplePercent: 10, belowSeverity: 'ERROR' },
+				],
+			}),
+		);
+	});
+
 	it('lets a viewer look and try, but not change', async () => {
 		render(<SignalPipelines signal="metrics" />, undefined, {
 			role: USER_ROLES.VIEWER,

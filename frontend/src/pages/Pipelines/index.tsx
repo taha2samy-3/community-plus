@@ -10,6 +10,7 @@ import ChangeHistory from 'container/PipelinePage/Layouts/ChangeHistory';
 import PipelinePage from 'container/PipelinePage/Layouts/Pipeline';
 import { useNotifications } from 'hooks/useNotifications';
 import ErrorBoundaryFallback from 'pages/ErrorBoundaryFallback/ErrorBoundaryFallback';
+import SignalPipelines from 'pages/Settings/Collectors/components/PipelinesTab/SignalPipelines';
 import { SuccessResponse } from 'types/api';
 import { Pipeline } from 'types/api/pipeline/def';
 
@@ -57,6 +58,11 @@ function Pipelines(): JSX.Element {
 						pipelineData={pipelineData?.payload as Pipeline}
 					/>
 				),
+			},
+			{
+				key: 'collector-rules',
+				label: `Drop & Hide`,
+				children: <SignalPipelines signal="logs" />,
 			},
 			{
 				key: 'change-history',

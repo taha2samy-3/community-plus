@@ -4,7 +4,7 @@ import { Switch } from '@signozhq/ui/switch';
 import { toast } from '@signozhq/ui/toast';
 import { CollectorPipeline, switchPipeline } from 'api/collectors';
 
-import { METRIC_RULES, TRACE_RULES } from '../../constants';
+import { LOG_RULES, METRIC_RULES, TRACE_RULES } from '../../constants';
 import { useCollectorMutation } from '../../hooks/useCollectors';
 import { getErrorMessage, summarizeRules } from '../../utils';
 import Text from '../Text';
@@ -37,10 +37,11 @@ function PipelineRow({
 	const { mutate: setEnabled, isLoading } = useCollectorMutation(
 		(next: boolean) => switchPipeline(pipeline.id, next),
 	);
-	const rules =
-		pipeline.signal === 'metrics'
-			? summarizeRules(pipeline.metricRules ?? [], METRIC_RULES)
-			: summarizeRules(pipeline.traceRules ?? [], TRACE_RULES);
+	const rules = [
+		...summarizeRules(pipeline.metricRules ?? [], METRIC_RULES),
+		...summarizeRules(pipeline.traceRules ?? [], TRACE_RULES),
+		...summarizeRules(pipeline.logRules ?? [], LOG_RULES),
+	];
 
 	return (
 		<tr data-testid={`pipeline-${name}`}>

@@ -53,6 +53,7 @@ function MetricsPreview({ rules }: MetricsPreviewProps): JSX.Element {
 			{result && (
 				<PreviewResult
 					summary={`${result.uniqueSeriesBefore} series become ${result.uniqueSeriesAfter} (${result.reductionPercent}% fewer), ${result.droppedCount} of ${result.beforeCount} samples dropped`}
+					reductionPercent={result.reductionPercent}
 					notes={result.notes}
 					rows={result.diffs.map(({ before, after, dropped, changes }) => ({
 						before: `${before.name} ${formatLabels(before.labels)}`,

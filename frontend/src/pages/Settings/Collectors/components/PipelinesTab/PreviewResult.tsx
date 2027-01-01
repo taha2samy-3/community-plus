@@ -2,6 +2,7 @@ import CodeBlock from 'components/CodeBlock/CodeBlock';
 
 import StatusBadge from '../StatusBadge';
 import Text from '../Text';
+import PreviewEffect from './PreviewEffect';
 
 import styles from '../../Collectors.module.scss';
 
@@ -14,6 +15,7 @@ interface PreviewRow {
 
 interface PreviewResultProps {
 	summary: string;
+	reductionPercent: number;
 	notes?: string[];
 	rows: PreviewRow[];
 	yaml?: string;
@@ -21,15 +23,14 @@ interface PreviewResultProps {
 
 function PreviewResult({
 	summary,
+	reductionPercent,
 	notes,
 	rows,
 	yaml,
 }: PreviewResultProps): JSX.Element {
 	return (
 		<div className={styles.section} data-testid="preview-result">
-			<Text strong color="main" testId="preview-summary">
-				{summary}
-			</Text>
+			<PreviewEffect summary={summary} reductionPercent={reductionPercent} />
 			{notes?.map((note) => (
 				<Text key={note}>{note}</Text>
 			))}

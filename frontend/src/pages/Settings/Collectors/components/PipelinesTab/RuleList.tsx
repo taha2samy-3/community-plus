@@ -51,20 +51,25 @@ function RuleList<TType extends string>({
 							testId={`rule-type-${rule.id}`}
 						/>
 						<div className={styles.ruleFields}>
-							{definition?.fields.map((field) => (
-								<RuleField
-									key={field.name}
-									field={field}
-									value={rule.values[field.name] ?? ''}
-									onChange={(value): void =>
-										drafts.change({
-											...rule,
-											values: { ...rule.values, [field.name]: value },
-										})
-									}
-									testId={`rule-${field.name}-${rule.id}`}
-								/>
-							))}
+							{definition?.fields
+								.filter(
+									({ onlyWhen }) =>
+										!onlyWhen || rule.values[onlyWhen.name] === onlyWhen.value,
+								)
+								.map((field) => (
+									<RuleField
+										key={field.name}
+										field={field}
+										value={rule.values[field.name] ?? ''}
+										onChange={(value): void =>
+											drafts.change({
+												...rule,
+												values: { ...rule.values, [field.name]: value },
+											})
+										}
+										testId={`rule-${field.name}-${rule.id}`}
+									/>
+								))}
 						</div>
 						<Button
 							variant="ghost"
