@@ -7,7 +7,7 @@ import {
 } from 'api/generated/services/rules';
 import type { PipelineSignal, VersionChange } from 'api/collectors';
 
-import { changedFields, fieldInQuery, textsOf } from '../review/diff';
+import { affectedFieldInCondition, changedFields } from '../review/diff';
 
 const MAX_RULES = 50;
 const STALE_MS = 300_000;
@@ -57,11 +57,16 @@ export function useAffectedAlerts(
 	);
 
 	const alerts = rules.flatMap(({ id, alert, alertType }, index) => {
-		const query = textsOf(details[index]?.data?.data.condition).join('\n');
 		const touched = fields.find(
 			({ signal }) => ALERT_TYPES[signal] === alertType,
 		);
-		const field = touched && fieldInQuery(query, touched.fields);
+		const field =
+			touched &&
+			affectedFieldInCondition(
+				touched.signal,
+				changes,
+				details[index]?.data?.data.condition,
+			);
 		return field ? [{ id, name: alert, field }] : [];
 	});
 
