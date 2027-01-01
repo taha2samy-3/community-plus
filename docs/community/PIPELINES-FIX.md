@@ -1,4 +1,4 @@
-# Pipelines: what is wrong, and the plan to fix it
+# Pipelines and collectors: what is wrong, and the plan to fix it
 
 The collector pipelines of `v0.158.0-plus.3` run, but their model is wrong: every rule carries its own conditions, and the actions are too weak for real work. This is the list of faults and the order in which they are fixed.
 
@@ -41,6 +41,19 @@ The collector pipelines of `v0.158.0-plus.3` run, but their model is wrong: ever
 
 Faults 3, 6, 14, 15, 17 and 19 were confirmed by running the rules. The others follow from the code.
 
+### Collectors
+
+| # | Fault | What happens | How it should work |
+|---|---|---|---|
+| 23 | The only install is Docker Compose | A Kubernetes cluster, a Linux server or an existing collector cannot be added from the page | One page for every platform, with one command |
+| 24 | The only sources are OTLP and Prometheus | No pod logs, log files, node metrics, cluster events or databases | Choose sources from a list |
+| 25 | Every collector of a cluster gets the same settings | Two collectors read the same Prometheus endpoint, so **its data arrives twice** | Each source runs where it belongs: every node, gateway, or one collector |
+| 26 | Without a data address, collectors drop everything | Only a red label tells | The address is checked before the install command is shown |
+| 27 | Nothing is kept on disk | Data is lost while SigNoz is unreachable | A queue on disk, and its size on the page |
+| 28 | A collector is only an ID, a version and a state | Nobody can tell which server it is, or whether it is overloaded | Host, system, address, CPU, memory, and what it sends |
+| 29 | New settings go to all collectors at once | A bad change reaches the whole cluster | Rounds: 1, then 5, then the rest |
+| 30 | A source that fails is not shown, except for Prometheus | A missing permission looks like "no logs" | A state for each source, with what to do |
+
 ## New model
 
 A pipeline is a **filter** and an ordered list of **steps**. Data that the filter does not choose passes through unchanged.
@@ -60,19 +73,53 @@ A pipeline is a **filter** and an ordered list of **steps**. Data that the filte
 - **Only when** is an extra condition on a step. It is closed until somebody opens it.
 - What a collector cannot run is refused when it is saved, with the reason.
 
-## New form
+## New look
 
-The idea comes from the processor editor of [Bindplane](https://docs.bindplane.com/feature-guides/data-management/live-preview), which shows data, steps and result side by side.
+The ideas come from [Bindplane](https://docs.bindplane.com/feature-guides/data-management/live-preview): data, steps and result together, and a guided way to add collectors. The fonts, icons and colors are those of SigNoz, in dark and light. The pictures are drafts with sample data.
 
-| Your data now | Steps | After these steps |
+### Overview
+
+![Overview](images/pipelines/overview.png)
+
+The width of each stream is its real volume, from the source through the pipeline to what is stored or dropped.
+
+### Pipeline
+
+![A step with suggestions](images/pipelines/step-suggestions.png)
+
+- **The filter** is one line in the language of the Explorer, with the same suggestions. Each pipeline has one, so steps do not repeat it.
+- **A step** is one line that reads like a sentence. It opens in place, and the other steps stay visible. One step takes many rows, for example ten fields in one Set.
+- **The blue column** is the data that is left. It gets narrower at each step that drops something.
+- **Before and after** share a row, so a change is always next to what it was. Each changed field names the step that did it.
+- A click on a field in the data offers to mask, rename, copy, remove or filter it.
+
+![Trace sampling](images/pipelines/trace-sampling.png)
+
+![Metric labels](images/pipelines/metric-labels.png)
+
+### Apply
+
+![Apply](images/pipelines/apply.png)
+
+Every save is a draft. Before it is applied, the page shows the changed steps, what is expected, and alerts that would stop working. If a collector refuses the new version, it keeps the old one and the rounds stop. Going back creates a new version with the old settings.
+
+### Collectors
+
+![Collectors](images/pipelines/collectors.png)
+
+![Add collectors](images/pipelines/add-collectors.png)
+
+![One collector](images/pipelines/one-collector.png)
+
+| Role | Runs | Work |
 |---|---|---|
-| Recent records. What gets dropped is faded, with the number of the step that drops it | The condition of the pipeline, then the steps | The result, which changes while you edit. Added and removed parts are marked |
-| How many there are | How many records each step changed or dropped | How many stay |
+| Node | Once on every node or server | Logs, log files, node metrics |
+| Gateway | 2 copies or more | App data, Prometheus, databases, and the pipelines |
+| Cluster | Exactly once | Cluster events |
 
-- **Conditions** are built from four parts: where the field is, its name, an operator and a value. Add more with "and", or a group with "or". Names and values are suggested.
-- **Steps** are one line that reads like a sentence. Drag them to change the order, turn one off, or open it to edit.
-- **Suggestions** come from your data, for example health checks that make up a large share, or a metric that no dashboard or alert uses. Each shows how much it saves.
-- **Metrics** count series instead of records. **Traces** count whole traces.
+To add collectors, choose the platform, choose what to collect, and run one command. The same page then shows which collectors connected and which data arrived.
+
+To check before building: how whole traces reach the same gateway copy, how gateway copies share Prometheus endpoints, and whether the unmodified collector image has every part that the sources need. What the image does not have is left out of the list.
 
 ## Suggestions while typing
 
@@ -99,13 +146,16 @@ Every field that takes a name or a value suggests it. This is part of every step
 
 Each step is pushed to `community-plus` directly. The same commit first passes `community-ci` on a branch.
 
-1. **Model and condition.** A condition on the pipeline and on steps, translated to the collector and to stored data. Fixes 1, 2, 3, 9, 16 and 20.
+1. **Model and filter.** A filter on the pipeline and a condition on steps, translated to the collector and to stored data. Fixes 1, 2, 3, 9, 16 and 20.
 2. **Steps for logs.** Map, Set with a type, Parse with a prefix, fields with a place, Mask with a condition. Fixes 4 to 8 and 10.
 3. **Traces.** Sampling per condition, one sampling step, and counting before it. Fixes 14, 15, 17 and 18.
 4. **Metrics.** Combine series, rename, and use in dashboards and alerts. Fixes 19, 21 and 22.
-5. **Form.** The three columns, and suggestions in every field, for all signals. Fixes 11, 12 and 13.
-6. **MCP tools, templates, export file and guides** use the new model.
-7. **Benchmark and release** `v0.158.0-plus.4`.
+5. **Pipeline pages.** Overview, editor and suggestions in every field. Fixes 11, 12 and 13.
+6. **Release** `v0.158.0-plus.4`, with the MCP tools, templates, export file, guides and a benchmark.
+7. **Collector details and safe changes.** Host, CPU, memory, volumes, a state for each source, the disk queue, drafts and rounds. Fixes 26 to 30.
+8. **Roles and Kubernetes.** Node, gateway and cluster collectors, pod logs, node metrics, events, and the install page. Fixes 23 and 25.
+9. **More platforms and sources.** Linux, Windows, an existing collector, log files and databases. Fixes 24.
+10. **Release** `v0.158.0-plus.5`, with the MCP tools, guides and a benchmark.
 
 Steps 1 to 5 are released together, so nobody gets half of the new model.
 
@@ -122,3 +172,7 @@ Steps 1 to 5 are released together, so nobody gets half of the new model.
 - Every field in the table of suggestions has a test, also for fields that an earlier step creates.
 - Two pipelines with "Keep only" for different services keep both.
 - The migration is tested with every type of rule.
+- The Kubernetes install runs in a real test cluster in CI: all roles connect, and pod logs, metrics, events and traces arrive.
+- Two gateways read one Prometheus endpoint, and its data arrives once.
+- SigNoz is stopped and started again, and no log is missing.
+- A version that one collector refuses does not reach the next round.
