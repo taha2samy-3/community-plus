@@ -1,5 +1,6 @@
-import { ReactNode, useEffect } from 'react';
+import { ReactNode, useEffect, useRef } from 'react';
 import cx from 'classnames';
+import { useInertOutside } from 'hooks/useInertOutside';
 
 import TraceStoreSync from '../stores/TraceStoreSync';
 import { useTraceStore } from '../stores/traceStore';
@@ -15,6 +16,8 @@ function TraceDetailsWrapper({
 }: TraceDetailsWrapperProps): JSX.Element {
 	const isFullscreen = useTraceStore((s) => s.isFullscreen);
 	const setIsFullscreen = useTraceStore((s) => s.setIsFullscreen);
+	const rootRef = useRef<HTMLDivElement>(null);
+	useInertOutside(rootRef, isFullscreen);
 
 	useEffect(() => {
 		if (!isFullscreen) {
@@ -35,6 +38,7 @@ function TraceDetailsWrapper({
 	return (
 		<TraceStoreSync>
 			<div
+				ref={rootRef}
 				className={cx(styles.root, isFullscreen && styles.fullscreen)}
 				data-testid="trace-details-wrapper"
 				data-fullscreen={isFullscreen ? 'true' : 'false'}

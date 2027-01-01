@@ -24,7 +24,7 @@ import styles from './MetricsApplication.module.scss';
 
 function MetricsApplication(): JSX.Element {
 	const { servicename } = useAppParams<'servicename'>();
-	const displayName = decodeURIComponent(servicename ?? '');
+	const displayName = servicename ?? '';
 
 	const activeKey = useMetricsApplicationTabKey();
 

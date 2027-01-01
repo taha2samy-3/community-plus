@@ -18,10 +18,10 @@ jest.mock('periscope/components/JsonView', () => ({
 	JsonView: (): null => null,
 }));
 
-const mockCopyToClipboard = jest.fn();
-jest.mock('react-use', () => ({
-	...jest.requireActual('react-use'),
-	useCopyToClipboard: (): [unknown, jest.Mock] => [null, mockCopyToClipboard],
+const mockCopyToClipboard = jest.fn((_text: string): boolean => true);
+jest.mock('copy-to-clipboard', () => ({
+	__esModule: true,
+	default: (text: string): boolean => mockCopyToClipboard(text),
 }));
 
 const log: ILog = {
@@ -182,6 +182,19 @@ describe('Overview long values', () => {
 		await user.click(copyButton);
 
 		expect(mockCopyToClipboard).toHaveBeenCalledWith(body);
+		expect(copyButton).toHaveTextContent('Copied');
+	});
+
+	it('does not say copied when the browser refuses', async () => {
+		mockCopyToClipboard.mockReturnValueOnce(false);
+		const user = userEvent.setup(NO_DELAY_USER_EVENT);
+		render(<Overview logData={{ ...log, body: LINE.repeat(40) }} />);
+
+		const copyButton = screen.getByTestId('log-text-value-body-copy');
+		await user.click(copyButton);
+		expect(copyButton).toHaveTextContent('Copy full value');
+
+		await user.click(copyButton);
 		expect(copyButton).toHaveTextContent('Copied');
 	});
 

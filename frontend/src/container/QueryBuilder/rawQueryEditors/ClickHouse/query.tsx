@@ -1,4 +1,4 @@
-import { ChangeEvent, useCallback, useEffect, useState } from 'react';
+import { ChangeEvent, useCallback, useEffect, useRef, useState } from 'react';
 import MEditor, { Monaco } from '@monaco-editor/react';
 import { Color } from '@signozhq/design-tokens';
 import { Maximize2, X } from '@signozhq/icons';
@@ -7,6 +7,7 @@ import { Input } from 'antd';
 import { LEGEND } from 'constants/global';
 import { useQueryBuilder } from 'hooks/queryBuilder/useQueryBuilder';
 import { useIsDarkMode } from 'hooks/useDarkMode';
+import { useInertOutside } from 'hooks/useInertOutside';
 import { IClickHouseQuery } from 'types/api/queryBuilder/queryBuilderData';
 import { EQueryType } from 'types/common/dashboard';
 import { getFormatedLegend } from 'utils/getFormatedLegend';
@@ -27,6 +28,8 @@ function ClickHouseQueryBuilder({
 	deletable,
 }: IClickHouseQueryBuilderProps): JSX.Element | null {
 	const [isFullscreen, setIsFullscreen] = useState(false);
+	const containerRef = useRef<HTMLDivElement>(null);
+	useInertOutside(containerRef, isFullscreen);
 	const { handleSetQueryItemData, removeQueryTypeItemByIndex } =
 		useQueryBuilder();
 
@@ -115,6 +118,7 @@ function ClickHouseQueryBuilder({
 			deletable={deletable}
 		>
 			<div
+				ref={containerRef}
 				className={isFullscreen ? 'ch-editor-fullscreen' : undefined}
 				data-testid="clickhouse-editor-container"
 				data-fullscreen={isFullscreen ? 'true' : 'false'}

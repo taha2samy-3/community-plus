@@ -69,7 +69,7 @@ Reach for a plain `rest.post(url, async (req, res, ctx) => …)` only when the e
 
 ## Mutations
 
-A control drives the response, so a write the page makes against state a control owns does not stick: the refetch answers with the control's value and the button appears to do nothing. Two honest options: leave it declarative and say so in the PR, or move the state into `effect` so the handler can read what the page wrote. Never fake the write by mutating a builder's module state without saying where the state lives.
+A control drives the response, so a write the page makes against state a control owns does not stick: the refetch answers with the control's value and the button appears to do nothing. When one dialog turns a setting on and the page then shows it (two-factor codes on the Account page), a `let` inside `handlers`, started from the control and changed by the successful write, is enough. Otherwise, two honest options: leave it declarative and say so in the PR, or move the state into `effect` so the handler can read what the page wrote. Never fake the write by mutating a builder's module state without saying where the state lives.
 
 ## Wiring it up
 

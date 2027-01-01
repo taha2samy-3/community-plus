@@ -25,14 +25,33 @@ function getValueAtPath(source: unknown, key: string): unknown {
 	}, source);
 }
 
-// Resolve one field for a log list format. A JSON body is checked first (use_json_body
+const BUCKETS_BY_CONTEXT: Record<string, RegExp | undefined> = {
+	attribute: /^attributes/,
+	resource: /^resources?(_|$)/,
+};
+
+// Resolve one field for a log list format. A column of an attribute or a resource reads
+// only that, because others can have the same name. For the rest, a JSON body is checked first (use_json_body
 // only), splitting the key on `.`; then FlatLogData (attributes/resources/scope/top-level);
 // then the dotted path from the log root, for nested objects such as `scope.name`.
 export function getLogFieldValue(
 	log: ILog,
 	fieldName: string,
 	isBodyJsonEnabled: boolean,
+	fieldContext?: string,
 ): unknown {
+	const bucketName = BUCKETS_BY_CONTEXT[fieldContext ?? ''];
+	if (bucketName) {
+		return Object.entries(log)
+			.filter(([key]) => bucketName.test(key))
+			.map(
+				([, bucket]) =>
+					(bucket as Record<string, unknown> | null)?.[fieldName] ??
+					getValueAtPath(bucket, fieldName),
+			)
+			.find((value) => value !== undefined);
+	}
+
 	if (isBodyJsonEnabled && log.body && typeof log.body === 'object') {
 		const bodyValue = getValueAtPath(log.body, fieldName);
 		if (bodyValue !== undefined) {

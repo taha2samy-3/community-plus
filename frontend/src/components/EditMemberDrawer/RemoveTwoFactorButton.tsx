@@ -23,13 +23,11 @@ function RemoveTwoFactorButton({
 	const { mutateAsync: removeTwoFactor } = useDeleteUserFactorTOTP({
 		mutation: {
 			onSuccess: () => {
+				setIsConfirmOpen(false);
 				toast.success('Two-factor authentication removed');
 			},
 			onError: (error) => {
 				showErrorModal(toAPIError(error));
-			},
-			onSettled: () => {
-				setIsConfirmOpen(false);
 			},
 		},
 	});
