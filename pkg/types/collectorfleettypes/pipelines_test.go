@@ -60,7 +60,7 @@ func TestBuildClusterConfigs_RunsThePipelinesOfTheCluster(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal([]byte(raw), &doc))
 	assert.Equal(t, []string{"memory_limiter", "resource/cluster", "filter/00000000000a_1", "filter/00000000000b_1", "transform/00000000000b_3", "batch"}, doc.Service.Pipelines["metrics"].Processors)
 	assert.Equal(t, []string{"memory_limiter", "resource/cluster", "filter/00000000000e_1", "transform/00000000000e_2", "tail_sampling/00000000000e_3", "batch"}, doc.Service.Pipelines["traces"].Processors)
-	assert.Equal(t, []string{"memory_limiter", "resource/cluster", "redaction/00000000000f_1", "batch"}, doc.Service.Pipelines["logs"].Processors)
+	assert.Equal(t, []string{"memory_limiter", "resource/cluster", "transform/00000000000f_1_hide", "redaction/00000000000f_1", "transform/00000000000f_1_show", "batch"}, doc.Service.Pipelines["logs"].Processors)
 }
 
 func TestCollectorPipeline_StatusIn(t *testing.T) {

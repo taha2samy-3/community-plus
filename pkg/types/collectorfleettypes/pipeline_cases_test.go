@@ -118,6 +118,19 @@ func oldRulesCase(signal, rules string, records []Record) pipelineCase {
 	return pipelineCase{name: signal + " old rules", signal: signal, spec: spec, records: records}
 }
 
+// clusterCase has records with an attribute that is named like the cluster of their resource.
+func clusterCase(name, filter string) pipelineCase {
+	record := func(body string) Record {
+		out := caseLog("web", 9, body, map[string]any{clusterNameAttribute: "a@example.com"})
+		out.Resource[clusterNameAttribute] = "ops@example.com"
+		return out
+	}
+	return pipelineCase{
+		name: name, signal: PipelineSignalLogs, records: []Record{record("for b@example.com"), record("")},
+		spec: PipelineSpec{Filter: filter, Steps: []PipelineStep{{Type: StepMask, Data: []string{LogDataEmail}}}},
+	}
+}
+
 var pipelineCases = append(conditionCases(),
 	oldRulesCase(PipelineSignalLogs, `[{"type":"drop_log","bodyMatch":"health"},{"type":"keep_log","service":"pay"},{"type":"parse_json"},{"type":"rename_attribute","key":"status","target":"code"},{"type":"redact_attribute","key":"k"},{"type":"hide_data","data":"email"},{"type":"drop_log","attribute":"card","attributeMin":5}]`, caseLogs),
 	oldRulesCase(PipelineSignalTraces, `[{"type":"drop_span","nameMatch":"^bulk"},{"type":"set_attribute","key":"a","value":"b"},{"type":"tail_sample","keepErrors":true,"minDurationMs":499.5}]`, caseSpans),
@@ -160,6 +173,8 @@ var pipelineCases = append(conditionCases(),
 	logCase("remove by pattern", "service.name = 'pay'", PipelineStep{Type: StepRemove, IncludeResource: true, Pattern: "e"}, PipelineStep{Type: StepSet, Fields: []StepField{fixed("after", "1")}}),
 	logCase("mask", "", PipelineStep{Type: StepMask, Data: []string{LogDataEmail, LogDataCard, LogDataIPv4, LogDataSecret}}),
 	logCase("mask with a hash", "", PipelineStep{Type: StepMask, Data: []string{LogDataEmail, LogDataSecret}, MaskWith: MaskWithHash}),
+	clusterCase("mask the cluster of a record only", ""),
+	clusterCase("mask the cluster of some records only", "body EXISTS"),
 	logCase("mask some", "env EXISTS", PipelineStep{Type: StepMask, Data: []string{LogDataEmail, LogDataSecret}, Patterns: []string{`\d+`}, SkipFields: []string{"count"}}),
 	logCase("mask a service", "service.name = 'pay'", PipelineStep{Type: StepMask, Patterns: []string{`pay|web|x$`}}, PipelineStep{Type: StepSet, Fields: []StepField{fixed("after", "1")}}),
 	logCase("sample by rules", "service.name = 'web'", PipelineStep{Type: StepSample, Percent: new(0.0), Rules: []SampleRule{{Where: "severity_number >= 13", Percent: 100}, {Where: "body CONTAINS 'health'", Percent: 0}, {Where: "body CONTAINS 'status'", Percent: 100}}}),

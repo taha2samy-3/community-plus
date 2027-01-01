@@ -114,7 +114,7 @@ func (s *compiledStep) hide(key, text string) string {
 		return maskText
 	}
 	if key != "" {
-		if key == clusterNameAttribute || slices.Contains(s.SkipFields, key) {
+		if slices.Contains(s.SkipFields, key) {
 			return text
 		}
 		if s.keyRe != nil && s.keyRe.MatchString(key) {
@@ -139,7 +139,9 @@ func (s *compiledStep) mask(r *Record) {
 
 func (s *compiledStep) maskResource(r *Record) {
 	for key, value := range r.Resource {
-		r.Resource[key] = s.hide(key, value)
+		if key != clusterNameAttribute {
+			r.Resource[key] = s.hide(key, value)
+		}
 	}
 }
 

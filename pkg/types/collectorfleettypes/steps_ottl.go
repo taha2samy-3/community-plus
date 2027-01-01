@@ -26,6 +26,7 @@ const stepErrorMode = "ignore"
 
 const (
 	maskStash      = "signoz.unmasked"
+	maskCluster    = "signoz.unmasked.cluster"
 	combineStash   = "signoz.labels"
 	ownStash       = "signoz.own."
 	tailSampleWait = "30s"
@@ -524,7 +525,7 @@ func (p *compiledPipeline) maskProcessors(step *compiledStep, target ottlTarget,
 	for _, re := range step.maskRe {
 		values = append(values, EscapeCollectorDollar(re.String()))
 	}
-	ignored := append([]string{maskStash, clusterNameAttribute, p.marker()}, step.SkipFields...)
+	ignored := append([]string{maskStash, maskCluster, p.marker()}, step.SkipFields...)
 	config := map[string]any{
 		"allow_all_keys": true, "redact_all_types": true, "summary": "silent", "blocked_values": values, "ignored_keys": ignored,
 	}
@@ -535,9 +536,19 @@ func (p *compiledPipeline) maskProcessors(step *compiledStep, target ottlTarget,
 		config["hash_function"] = "sha3"
 	}
 	redaction := NamedProcessor{Name: "redaction/" + name, Config: config}
+	// The name of the cluster stays, but a record can have an attribute with the same name.
+	saveCluster := fmt.Sprintf(`set(resource.attributes[%q], resource.attributes[%q]) where resource.attributes[%[2]q] != nil`, maskCluster, clusterNameAttribute)
+	restoreCluster := []string{
+		fmt.Sprintf(`set(resource.attributes[%q], resource.attributes[%q]) where resource.attributes[%[2]q] != nil`, clusterNameAttribute, maskCluster),
+		fmt.Sprintf(`delete_key(resource.attributes, %q)`, maskCluster),
+	}
 	where := p.condition(step, target.prefix)
 	if where == "" {
-		return []NamedProcessor{redaction}
+		return slices.Concat(
+			target.transform(name+"_hide", statementGroup{"resource", []string{saveCluster}}),
+			[]NamedProcessor{redaction},
+			target.transform(name+"_show", statementGroup{"resource", restoreCluster}),
+		)
 	}
 	attributes, cache := target.prefix+"attributes", target.prefix+"cache"
 	hide := []string{
@@ -572,14 +583,15 @@ func (p *compiledPipeline) maskProcessors(step *compiledStep, target ottlTarget,
 			`set(resource.cache["all"], resource.attributes) where resource.cache["skip"] == true`,
 			fmt.Sprintf(`delete_matching_keys(resource.attributes, %q) where resource.cache["skip"] == true`, ".*"),
 			fmt.Sprintf(`set(resource.attributes[%q], resource.cache["all"]) where resource.cache["skip"] == true`, maskStash),
+			saveCluster,
 		}},
 	)
 	after := target.transform(name+"_show",
-		statementGroup{"resource", []string{
+		statementGroup{"resource", append([]string{
 			fmt.Sprintf(`set(resource.cache["all"], resource.attributes[%q])`, maskStash),
 			`merge_maps(resource.attributes, resource.cache["all"], "upsert") where IsMap(resource.cache["all"])`,
 			fmt.Sprintf(`delete_key(resource.attributes, %q)`, maskStash),
-		}},
+		}, restoreCluster...)},
 		statementGroup{target.context, show},
 	)
 	// The condition of a record can read its resource, so the record goes first.
