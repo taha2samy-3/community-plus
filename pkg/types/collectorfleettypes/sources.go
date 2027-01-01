@@ -57,6 +57,9 @@ type SourceSpec struct {
 	Labels         map[string]string `json:"labels,omitempty"`
 	// TLS encrypts the connection to a database.
 	TLS bool `json:"tls,omitempty"`
+	// Databases limits PostgreSQL scraping to matching databases (supports * wildcards). All when empty.
+	Databases        []string `json:"databases,omitempty"`
+	ExcludeDatabases []string `json:"excludeDatabases,omitempty"`
 	// Paths of log files, with * for any name and ** for any folders.
 	Paths        []string `json:"paths,omitempty"`
 	ExcludePaths []string `json:"excludePaths,omitempty"`

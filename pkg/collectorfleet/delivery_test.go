@@ -292,8 +292,10 @@ func TestOpAMP_RemoteConfigApplyAckFailAndRestore(t *testing.T) {
 }
 
 func TestGetSourceStatus_SeparatesClustersAndParsesPromQLSelector(t *testing.T) {
-	// Verify Prometheus v3 PromQL parser accepts the dotted UTF-8 matcher we build.
-	_, err := parser.NewParser(parser.Options{}).ParseExpr(`up{job="payments","k8s.cluster.name"="prod"}`)
+	// Verify Prometheus v3 PromQL parser accepts the dotted UTF-8 matchers we build.
+	_, err := parser.NewParser(parser.Options{}).ParseExpr(`up{"service.instance.id"="payments:9090","k8s.cluster.name"="prod"}`)
+	require.NoError(t, err)
+	_, err = parser.NewParser(parser.Options{}).ParseExpr(`up{"service.instance.id"=~"10\\.0\\.0\\.1:9090|10\\.0\\.0\\.2:9090","k8s.cluster.name"="prod"}`)
 	require.NoError(t, err)
 
 	ctx := t.Context()
@@ -301,7 +303,7 @@ func TestGetSourceStatus_SeparatesClustersAndParsesPromQLSelector(t *testing.T) 
 	src, err := svc.CreateSource(ctx, orgA, &collectorfleettypes.PostableSource{
 		Kind: "prometheus",
 		Name: "payments",
-		Spec: collectorfleettypes.SourceSpec{Targets: []string{"payments:9090"}},
+		Spec: collectorfleettypes.SourceSpec{Targets: []string{"10.0.0.1:9090", "10.0.0.2:9090"}},
 	})
 	require.NoError(t, err)
 
@@ -315,7 +317,7 @@ func TestGetSourceStatus_SeparatesClustersAndParsesPromQLSelector(t *testing.T) 
 				if strings.Contains(expr, `"k8s.cluster.name"="prod"`) {
 					return makeTSResp([]*qbtypes.TimeSeries{{
 						Labels: []*qbtypes.Label{
-							promLabel("instance", "payments:9090"),
+							promLabel("service.instance.id", "10.0.0.1:9090"),
 							promLabel("k8s.cluster.name", "prod"),
 						},
 						Values: []*qbtypes.TimeSeriesValue{{Timestamp: nowMs, Value: 1}},
@@ -324,14 +326,14 @@ func TestGetSourceStatus_SeparatesClustersAndParsesPromQLSelector(t *testing.T) 
 				return makeTSResp([]*qbtypes.TimeSeries{
 					{
 						Labels: []*qbtypes.Label{
-							promLabel("instance", "payments:9090"),
+							promLabel("service.instance.id", "10.0.0.1:9090"),
 							promLabel("k8s.cluster.name", "prod"),
 						},
 						Values: []*qbtypes.TimeSeriesValue{{Timestamp: nowMs, Value: 1}},
 					},
 					{
 						Labels: []*qbtypes.Label{
-							promLabel("instance", "payments:9090"),
+							promLabel("service.instance.id", "10.0.0.2:9090"),
 							promLabel("k8s.cluster.name", "staging"),
 						},
 						Values: []*qbtypes.TimeSeriesValue{{Timestamp: nowMs, Value: 0}},
@@ -347,8 +349,10 @@ func TestGetSourceStatus_SeparatesClustersAndParsesPromQLSelector(t *testing.T) 
 	assert.Equal(t, 2, all.TargetsTotal)
 	assert.Equal(t, 1, all.TargetsUp)
 	assert.Equal(t, "prod", all.Targets[0].Cluster)
+	assert.Equal(t, "10.0.0.1:9090", all.Targets[0].Instance)
 	assert.Equal(t, collectorfleettypes.TargetStateUp, all.Targets[0].State)
 	assert.Equal(t, "staging", all.Targets[1].Cluster)
+	assert.Equal(t, "10.0.0.2:9090", all.Targets[1].Instance)
 	assert.Equal(t, collectorfleettypes.TargetStateDown, all.Targets[1].State)
 
 	onlyProd, err := svc.GetSourceStatus(ctx, orgA, src.ID, "15m", "prod")
@@ -356,7 +360,7 @@ func TestGetSourceStatus_SeparatesClustersAndParsesPromQLSelector(t *testing.T) 
 	assert.Equal(t, 1, onlyProd.TargetsTotal)
 	assert.Equal(t, 1, onlyProd.TargetsUp)
 	assert.Equal(t, "prod", onlyProd.Targets[0].Cluster)
-	assert.Contains(t, seenExprs, `up{job="payments","k8s.cluster.name"="prod"}`)
+	assert.Contains(t, seenExprs, `up{"service.instance.id"=~"10\\.0\\.0\\.1:9090|10\\.0\\.0\\.2:9090","k8s.cluster.name"="prod"}`)
 }
 
 func TestHandler_YAMLVisibilityByRole(t *testing.T) {

@@ -161,7 +161,7 @@ func hasMoved(from, to []VersionPipeline, pipeline VersionPipeline) bool {
 	return !slices.Equal(ahead(from, to), ahead(to, from))
 }
 
-var targetNumberPattern = regexp.MustCompile(`_[0-9]+$`)
+var targetNumberPattern = regexp.MustCompile(`/[0-9]+$`)
 
 type versionContent struct {
 	// sources holds the receivers of each source, by the role and the name of the receiver.

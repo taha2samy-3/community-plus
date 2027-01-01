@@ -41,6 +41,8 @@ export interface SourceFormValues {
 	certFile: string;
 	keyFile: string;
 	tls: boolean;
+	databases: string;
+	excludeDatabases: string;
 	paths: string;
 	excludePaths: string;
 	lineStart: string;

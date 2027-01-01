@@ -114,13 +114,21 @@ describe('Source form', () => {
 			paths: '/var/log/*.log',
 		};
 		expect(
-			toSourceSpec({ ...values, kind: 'postgresql', tls: true }),
+			toSourceSpec({
+				...values,
+				kind: 'postgresql',
+				tls: true,
+				databases: 'orders, analytics_*',
+				excludeDatabases: '_dodb',
+			}),
 		).toStrictEqual({
 			scrapeInterval: '30s',
 			targets: ['db:5432'],
 			tls: true,
 			username: 'signoz',
 			secretName: 'db-password',
+			databases: ['orders', 'analytics_*'],
+			excludeDatabases: ['_dodb'],
 		});
 		expect(toSourceSpec({ ...values, kind: 'log_files' })).toMatchObject({
 			paths: ['/var/log/*.log'],

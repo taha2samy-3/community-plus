@@ -336,30 +336,31 @@ func TestGetSourceStatus_LiveMetricsAndDownAndEmpty(t *testing.T) {
 	mockQ := &queriertest.MockQuerier{
 		QueryRangeFunc: func(_ context.Context, _ valuer.UUID, req *qbtypes.QueryRangeRequest) (*qbtypes.QueryRangeResponse, error) {
 			expr := req.CompositeQuery.Queries[0].Spec.(qbtypes.PromQuery).Query
+			assert.Contains(t, expr, `"service.instance.id"="payments:9090"`)
 			switch {
 			case strings.HasPrefix(expr, "up{"):
 				return makeTSResp([]*qbtypes.TimeSeries{{
-					Labels: []*qbtypes.Label{promLabel("instance", "payments:9090"), promLabel("job", "payments")},
+					Labels: []*qbtypes.Label{promLabel("service.instance.id", "payments:9090"), promLabel("service.name", "renamed-by-pipeline")},
 					Values: []*qbtypes.TimeSeriesValue{{Timestamp: nowMs, Value: 1}},
 				}}), nil
 			case strings.HasPrefix(expr, "scrape_duration_seconds{"):
 				return makeTSResp([]*qbtypes.TimeSeries{{
-					Labels: []*qbtypes.Label{promLabel("instance", "payments:9090")},
+					Labels: []*qbtypes.Label{promLabel("service.instance.id", "payments:9090")},
 					Values: []*qbtypes.TimeSeriesValue{{Timestamp: nowMs, Value: 0.042}},
 				}}), nil
 			case strings.HasPrefix(expr, "scrape_samples_scraped{"):
 				return makeTSResp([]*qbtypes.TimeSeries{{
-					Labels: []*qbtypes.Label{promLabel("instance", "payments:9090")},
+					Labels: []*qbtypes.Label{promLabel("service.instance.id", "payments:9090")},
 					Values: []*qbtypes.TimeSeriesValue{{Timestamp: nowMs, Value: 420}},
 				}}), nil
 			default:
 				return makeTSResp([]*qbtypes.TimeSeries{
 					{
-						Labels: []*qbtypes.Label{promLabel("__name__", "up"), promLabel("instance", "payments:9090")},
+						Labels: []*qbtypes.Label{promLabel("__name__", "up"), promLabel("service.instance.id", "payments:9090")},
 						Values: []*qbtypes.TimeSeriesValue{{Timestamp: nowMs, Value: 1}},
 					},
 					{
-						Labels: []*qbtypes.Label{promLabel("__name__", "http_requests_total"), promLabel("instance", "payments:9090"), promLabel("method", "GET")},
+						Labels: []*qbtypes.Label{promLabel("__name__", "http_requests_total"), promLabel("service.instance.id", "payments:9090"), promLabel("method", "GET")},
 						Values: []*qbtypes.TimeSeriesValue{{Timestamp: nowMs, Value: 152}},
 					},
 				}), nil
@@ -391,7 +392,7 @@ func TestGetSourceStatus_LiveMetricsAndDownAndEmpty(t *testing.T) {
 			expr := req.CompositeQuery.Queries[0].Spec.(qbtypes.PromQuery).Query
 			if strings.HasPrefix(expr, "up{") {
 				return makeTSResp([]*qbtypes.TimeSeries{{
-					Labels: []*qbtypes.Label{promLabel("instance", "payments:9090")},
+					Labels: []*qbtypes.Label{promLabel("service.instance.id", "payments:9090")},
 					Values: []*qbtypes.TimeSeriesValue{{Timestamp: nowMs, Value: 0}},
 				}}), nil
 			}

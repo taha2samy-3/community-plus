@@ -44,6 +44,12 @@ func TestCompareVersions(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []VersionChange{{Kind: ChangeKindSource, Action: ChangeAdded, Name: "pods"}}, first)
 
+	// Multi-target database sources collapse receiver/name/2 under source "pg".
+	multiPG := ClusterConfigSource{Name: "pg", Kind: "postgresql", Spec: SourceSpec{Targets: []string{"a:5432", "b:5432"}, Username: "u", SecretName: "db", ScrapeInterval: "60s"}}
+	multiDiff, err := CompareVersions(CollectorConfigVersion{}, build(cluster, []ClusterConfigSource{multiPG}))
+	require.NoError(t, err)
+	assert.Equal(t, []VersionChange{{Kind: ChangeKindSource, Action: ChangeAdded, Name: "pg"}}, multiDiff)
+
 	same := build(cluster, nil)
 	changes, err = CompareVersions(same, same)
 	require.NoError(t, err)

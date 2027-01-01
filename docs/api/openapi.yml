@@ -3934,6 +3934,14 @@ components:
           type: array
         clientId:
           type: string
+        databases:
+          items:
+            type: string
+          type: array
+        excludeDatabases:
+          items:
+            type: string
+          type: array
         excludeNamespaces:
           items:
             type: string
