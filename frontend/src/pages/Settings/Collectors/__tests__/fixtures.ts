@@ -6,6 +6,7 @@ import type {
 	CollectorSecret,
 	CollectorSource,
 	CollectorTelemetry,
+	MovablePipeline,
 	PreviewResponse,
 	SourceStatusResponse,
 } from 'api/collectors';
@@ -188,3 +189,31 @@ export const preview: PreviewResponse = {
 		},
 	],
 };
+
+/** What the log pipelines page has, as far as moving them needs it. */
+export const oldPipelines = { pipelines: [{ name: 'checkout' }] };
+
+export const movable: MovablePipeline[] = [
+	{
+		name: 'checkout',
+		enabled: true,
+		filter: "service.name = 'checkout'",
+		steps: [{ type: 'parse', format: 'json' }],
+		problems: [],
+		notes: [],
+	},
+	{
+		name: 'sums',
+		enabled: false,
+		steps: [{ type: 'parse', format: 'json' }],
+		problems: ['Processor 2, add: collectors cannot work out EXPR(a + b)'],
+		notes: [],
+	},
+	{
+		name: 'odd filter',
+		enabled: true,
+		steps: [],
+		problems: ['The filter: collectors cannot check "has"'],
+		notes: [],
+	},
+];

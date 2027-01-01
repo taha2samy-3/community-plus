@@ -187,7 +187,62 @@ var secretLogs = []Record{
 	caseLog("pay", 9, `cookie: session=abc; theme=dark next https://a.com:80/x@y`, nil),
 }
 
-var pipelineCases = append(slices.Concat(conditionCases(), bodyCases()),
+// writtenTimes has the same field in many layouts, and text that is not a time.
+func writtenTimes(values ...any) []Record {
+	var out []Record
+	for _, value := range values {
+		out = append(out, caseLog("pay", 9, valueText(value), map[string]any{"ts": value}))
+	}
+	return out
+}
+
+func timeCase(format, zone string, values ...any) pipelineCase {
+	return pipelineCase{
+		name: "logs time " + format + " " + zone, signal: PipelineSignalLogs, records: writtenTimes(append(values, "soon", "")...),
+		spec: stepsOf("", PipelineStep{Type: StepTime, From: "ts", Format: format, Timezone: zone}),
+	}
+}
+
+var isoTimes = []any{
+	"2026-01-02T03:04:05Z", "2026-01-02T03:04:05.123456789Z", "2026-01-02T03:04:05.678+0200", "2026-01-02T03:04:05-07:00", "2026-01-02T03:04:05+00:00",
+	"2026-01-02T03:04:05.5", "2026-01-02 03:04:05,678", "2026-01-02 03:04:05+02", "2026-01-02T03:04Z",
+}
+
+func timeCases() []pipelineCase {
+	return []pipelineCase{
+		timeCase("iso8601", "", isoTimes...),
+		timeCase("auto", "Africa/Cairo", append(isoTimes, "1767322800", "1767322800.5", 1767322800123.0, "1767322800123456", "1767322800123456789", "12345")...),
+		timeCase("unix_us", "", "1767322800123456", "1.5"),
+		timeCase("unix_ns", "", "1767322800123456789"),
+		timeCase("%Y-%m-%d %H:%M:%S,%f", "", "2026-01-02 03:04:05,678", "2026-01-02 03:04:05,678901", "2026-01-02 03:04:05", "2026-01-02T03:04:05"),
+		timeCase("%Y-%m-%dT%H:%M:%S.%f%z", "", "2026-01-02T03:04:05.678Z", "2026-01-02T03:04:05.678+0000", "2026-01-02T03:04:05.678-07:00"),
+		timeCase("%Y-%m-%dT%H:%M:%S.%LZ", "America/New_York", "2026-07-02T03:04:05.678Z"),
+		timeCase("%d/%b/%Y:%H:%M:%S %z", "", "02/Jan/2026:03:04:05 +0200"),
+		timeCase("%a %b %e %I:%M:%S %p %Y", "Asia/Tokyo", "Fri Jan  2 03:04:05 PM 2026", "Fri Jan 2 11:04:05 AM 2026"),
+		timeCase("%A, %B %g %Y %R", "", "Friday, January 2 2026 03:04"),
+		timeCase("%D %T", "", "01/02/2026 03:04:05", "1/2/26 3:4:5"),
+		timeCase("[%F %X] 100%%", "", "[2026-01-02 03:04:05] 100%"),
+		timeCase("%Y-%m-%d %H:%M:%S %Z", "", "2026-01-02 03:04:05 EST", "2026-01-02 03:04:05 UTC"),
+	}
+}
+
+func traceCases() []pipelineCase {
+	trace, span := "5B8EFFF798038103D269B633813FC60C", "eee19b7ec3c1b174"
+	records := []Record{
+		caseLog("pay", 9, `{"traceId":"`+trace+`","ctx":{"spanId":"`+span+`"}}`, map[string]any{"trace_id": trace, "span_id": span, "flags": "01"}),
+		caseLog("pay", 9, "broken IDs", map[string]any{"trace_id": trace[1:], "span_id": "zzz19b7ec3c1b174", "flags": "sampled"}),
+		caseLog("pay", 9, "no IDs", map[string]any{"trace_id": strings.Repeat("0", 32), "flags": 1.0}),
+		{Timestamp: caseTime, Body: "has one", TraceID: strings.ToLower(trace), Attributes: map[string]any{"trace_id": "x"}, Resource: map[string]string{"service.name": "pay"}},
+	}
+	spec := func(steps ...PipelineStep) PipelineSpec { return stepsOf("", steps...) }
+	return []pipelineCase{
+		{name: "logs trace", signal: PipelineSignalLogs, records: records, spec: spec(PipelineStep{Type: StepTrace, TraceIDFrom: "attribute.trace_id", SpanIDFrom: "attribute.span_id", TraceFlagsFrom: "flags"})},
+		{name: "logs trace from the body", signal: PipelineSignalLogs, records: records, spec: spec(PipelineStep{Type: StepTrace, TraceIDFrom: "body.traceId", SpanIDFrom: "body.ctx.spanId"}, PipelineStep{Type: StepSet, Where: "trace_id EXISTS", Fields: []StepField{field("trace_id", "linked")}})},
+		{name: "logs trace for some", signal: PipelineSignalLogs, records: records, spec: spec(PipelineStep{Type: StepTrace, Where: "flags = '01'", SpanIDFrom: "attribute.span_id"})},
+	}
+}
+
+var pipelineCases = append(slices.Concat(conditionCases(), bodyCases(), timeCases(), traceCases()),
 	pipelineCase{name: "logs mask forms of secrets", signal: PipelineSignalLogs, spec: stepsOf("", PipelineStep{Type: StepMask, Data: []string{LogDataSecret}}), records: secretLogs},
 	oldRulesCase(PipelineSignalLogs, `[{"type":"drop_log","attribute":"trace_id","attributeMatch":"x"},{"type":"drop_log","attribute":"search","attributeMin":5}]`, []Record{
 		caseLog("a", 9, "1", map[string]any{"trace_id": "x"}), caseLog("a", 9, "2", map[string]any{"search": 7.0}), {Timestamp: caseTime, Body: "x", TraceID: "5b8efff798038103d269b633813fc60c"},
@@ -209,6 +264,8 @@ var pipelineCases = append(slices.Concat(conditionCases(), bodyCases()),
 	logCase("parse key value", "", PipelineStep{Type: StepParse, Format: ParseFormatKeyValue}),
 	logCase("parse key value of a field", "", PipelineStep{Type: StepSet, Fields: []StepField{fixed("line", `a=1 b="two words" c='x'`)}}, PipelineStep{Type: StepParse, Format: ParseFormatKeyValue, From: "line", Prefix: "kv"}),
 	logCase("parse regex", "", PipelineStep{Type: StepParse, Format: ParseFormatRegex, Pattern: `^(?P<verb>[A-Z]+) (?P<path>\S+) status=(?P<status>\d+)$`}, PipelineStep{Type: StepDrop, Where: "status = 200"}),
+	logCase("parse grok", "", PipelineStep{Type: StepParse, Format: ParseFormatGrok, Pattern: `^%{WORD:http.verb} %{URIPATH:path} status=%{INT:status:int}$`}, PipelineStep{Type: StepDrop, Where: "status = 200"}),
+	logCase("parse grok with a prefix", "", PipelineStep{Type: StepParse, Format: ParseFormatGrok, Prefix: "net", Pattern: `from %{IP:ip}`}),
 	logCase("severity", "", PipelineStep{Type: StepParse, Format: ParseFormatJSON}, PipelineStep{Type: StepSeverity, From: "level", Values: []StepValue{{From: []string{"warn", "WARNING"}, To: "WARN"}, {From: []string{"e"}, To: "ERROR"}}}),
 	logCase("severity for all others", "", PipelineStep{Type: StepSeverity, From: "env", Values: []StepValue{{From: []string{"dev"}, To: "TRACE"}}, Else: new("FATAL")}),
 	logCase("time iso", "", PipelineStep{Type: StepTime, From: "ts", Format: "iso8601"}),

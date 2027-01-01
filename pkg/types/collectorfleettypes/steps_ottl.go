@@ -190,7 +190,7 @@ func (p *compiledPipeline) edits(step *compiledStep, target ottlTarget, name str
 	}
 	var moved []string
 	switch step.Type {
-	case StepParse, StepSeverity, StepTime:
+	case StepParse, StepSeverity, StepTime, StepTrace:
 		record.run(step)
 	default:
 		var own, shared []compiledField
@@ -463,10 +463,14 @@ func (e *ottlEdit) run(step *compiledStep) {
 		e.parse(step)
 		return
 	}
+	if step.Type == StepTrace {
+		e.link(step)
+		return
+	}
 	e.read(step.from, "in")
 	in, out := e.cache("in"), e.cache("severity")
 	if step.Type == StepTime {
-		for _, layout := range timeLayouts[step.Format] {
+		for _, layout := range step.layouts {
 			e.add(strings.ReplaceAll(strings.ReplaceAll(layout.statement, "{log}", e.prefix), "{in}", in), fmt.Sprintf("IsMatch(%s, %q)", in, layout.pattern))
 		}
 		return
@@ -487,6 +491,9 @@ func (e *ottlEdit) parse(step *compiledStep) {
 		text, pattern = fmt.Sprintf("ParseJSON(%s)", in), jsonObjectPattern
 	case ParseFormatKeyValue:
 		text, pattern = fmt.Sprintf("ParseKeyValue(%s)", in), keyValuePattern
+	case ParseFormatGrok:
+		// Text that does not match gives no fields, and no error.
+		text, pattern = fmt.Sprintf("ExtractGrokPatterns(%s, %q, true)", in, step.Pattern), "."
 	default:
 		text, pattern = fmt.Sprintf("ExtractPatterns(%s, %q)", in, step.Pattern), step.Pattern
 	}

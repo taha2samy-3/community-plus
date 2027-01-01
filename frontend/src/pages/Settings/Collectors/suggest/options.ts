@@ -1,7 +1,7 @@
 import type { CompletionResult } from '@codemirror/autocomplete';
 
 import { BARE_VALUE } from './constants';
-import type { KnownField, SuggestionOption } from './types';
+import type { KnownField, Suggest, SuggestionOption } from './types';
 
 const MAX_DETAIL = 40;
 
@@ -43,6 +43,10 @@ export function toResult(
 	const ranked = rank(options, typed);
 	// The list is ranked already, so the editor must not filter it again.
 	return ranked.length > 0 ? { from, to, options: ranked, filter: false } : null;
+}
+
+export function suggestFrom(options: SuggestionOption[]): Suggest {
+	return (text) => Promise.resolve(toResult(options, text, 0, text.length));
 }
 
 function shorten(text: string): string {

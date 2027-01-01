@@ -11,6 +11,7 @@ import (
 	"github.com/SigNoz/signoz/pkg/types/authtypes"
 	"github.com/SigNoz/signoz/pkg/types/collectorfleettypes"
 	"github.com/SigNoz/signoz/pkg/types/coretypes"
+	"github.com/SigNoz/signoz/pkg/types/pipelinetypes"
 	"github.com/SigNoz/signoz/pkg/valuer"
 	"github.com/gorilla/mux"
 )
@@ -414,6 +415,25 @@ func (provider *provider) addCollectorFleetRoutes(router *mux.Router) error {
 			SecuritySchemes:    []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
 		},
 	)).Methods(http.MethodPut).GetError(); err != nil {
+		return err
+	}
+
+	if err := router.Handle("/api/v1/collectors/pipelines/convert", handler.New(
+		provider.authzMiddleware.ViewAccess(provider.collectorFleetHandler.ConvertLogPipelines),
+		handler.OpenAPIDef{
+			ID:                  "ConvertLogPipelines",
+			Tags:                []string{"collectors"},
+			Summary:             "Convert log pipelines to collector pipelines",
+			Description:         "Takes pipelines as the log pipelines API returns them, and returns equal steps for collectors, with what has no equal. It saves nothing.",
+			Request:             new(pipelinetypes.PostablePipelines),
+			RequestContentType:  "application/json",
+			Response:            new([]collectorfleettypes.MovablePipeline),
+			ResponseContentType: "application/json",
+			SuccessStatusCode:   http.StatusOK,
+			ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusForbidden},
+			SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+		},
+	)).Methods(http.MethodPost).GetError(); err != nil {
 		return err
 	}
 

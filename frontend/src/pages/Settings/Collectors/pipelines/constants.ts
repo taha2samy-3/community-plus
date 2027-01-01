@@ -37,7 +37,17 @@ const STEP: Record<StepType, StepDefinition> = {
 		type: 'time',
 		label: 'Set time',
 		help: 'Use the time that is written in a field',
-		create: () => ({ type: 'time', from: '', format: 'iso8601' }),
+		create: () => ({ type: 'time', from: '', format: 'auto' }),
+	},
+	trace: {
+		type: 'trace',
+		label: 'Link to trace',
+		help: 'Write trace_id and span_id, so that a log opens its trace',
+		create: () => ({
+			type: 'trace',
+			traceIdFrom: 'attribute.trace_id',
+			spanIdFrom: 'attribute.span_id',
+		}),
 	},
 	set: {
 		type: 'set',
@@ -127,6 +137,7 @@ export const STEPS: Record<PipelineSignal, StepDefinition[]> = {
 		STEP.parse,
 		STEP.severity,
 		STEP.time,
+		STEP.trace,
 		STEP.set,
 		STEP.map,
 		STEP.rename,
@@ -171,13 +182,24 @@ export const PARSE_FORMATS = [
 	{ value: 'json', label: 'JSON' },
 	{ value: 'key_value', label: 'key=value' },
 	{ value: 'regex', label: 'Regex' },
+	{ value: 'grok', label: 'Grok' },
 ];
 
 export const TIME_FORMATS = [
+	{ value: 'auto', label: 'Detect it: ISO 8601 or Unix' },
 	{ value: 'iso8601', label: 'ISO 8601, 2027-01-31T10:00:00Z' },
 	{ value: 'unix', label: 'Unix seconds' },
 	{ value: 'unix_ms', label: 'Unix milliseconds' },
+	{ value: 'unix_us', label: 'Unix microseconds' },
 	{ value: 'unix_ns', label: 'Unix nanoseconds' },
+];
+
+export const TIME_LAYOUTS = [
+	{ label: '%Y-%m-%d %H:%M:%S', detail: '2027-01-31 10:00:00' },
+	{ label: '%Y-%m-%d %H:%M:%S,%f', detail: '2027-01-31 10:00:00,123, Python' },
+	{ label: '%d/%b/%Y:%H:%M:%S %z', detail: '31/Jan/2027:10:00:00 +0200, nginx' },
+	{ label: '%b %d %H:%M:%S', detail: 'Jan 31 10:00:00, syslog' },
+	{ label: '%m/%d/%Y %I:%M:%S %p', detail: '01/31/2027 10:00:00 AM' },
 ];
 
 export const COMBINE_ITEMS = [
@@ -200,6 +222,11 @@ export const TEMPLATES: Record<PipelineSignal, PipelineTemplate[]> = {
 			name: 'Read JSON logs',
 			description: 'Parse the text, then set the severity from its level.',
 			steps: [STEP.parse.create(), STEP.severity.create()],
+		},
+		{
+			name: 'Link JSON logs to traces',
+			description: 'Parse the text, then use its trace_id and span_id.',
+			steps: [STEP.parse.create(), STEP.trace.create()],
 		},
 		{
 			name: 'Hide personal data',

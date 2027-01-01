@@ -30,6 +30,8 @@ export function fieldsOfRecord(
 			['severity_text', record.severityText],
 			['body', record.body],
 			['trace_id', record.traceId],
+			['span_id', record.spanId],
+			['trace_flags', record.traceFlags],
 		],
 		traces: [
 			['name', record.name],

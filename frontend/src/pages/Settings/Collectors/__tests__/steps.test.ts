@@ -74,6 +74,25 @@ describe('Pipeline steps', () => {
 		expect(missingIn({ type: 'keep' }, "env = 'dev'")).toBe('Enter what to keep');
 	});
 
+	it('needs the trace or the span ID to link a log', () => {
+		expect(missingIn({ type: 'trace', traceIdFrom: '' }, '')).toBe(
+			'Choose the field with the trace ID',
+		);
+		expect(missingIn({ type: 'trace', spanIdFrom: 'span' }, '')).toBeNull();
+		expect(
+			summarizeStep({ type: 'trace', traceIdFrom: 'tid', spanIdFrom: 'sid' }),
+		).toBe('tid, sid');
+	});
+
+	it('needs a layout that is chosen but empty, and a grok pattern', () => {
+		expect(missingIn({ type: 'time', from: 'ts', format: '' }, '')).toBe(
+			'Enter how it is written',
+		);
+		expect(missingIn({ type: 'parse', format: 'grok' }, '')).toBe(
+			'Enter the pattern',
+		);
+	});
+
 	it('leaves out empty rows, and reads a map into its own field', () => {
 		expect(
 			cleanStep({

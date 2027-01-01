@@ -236,6 +236,7 @@ func otlpRequest(t *testing.T, tc pipelineCase) []byte {
 				log.SetSeverityText(record.SeverityText)
 				log.SetSeverityNumber(plog.SeverityNumber(record.SeverityNumber))
 				log.SetTraceID(traceID(record.TraceID))
+				log.SetSpanID(spanID(record.SpanID))
 				setAny(log.Attributes(), record.Attributes)
 			}
 		}
@@ -302,6 +303,10 @@ func otlpRecords(t *testing.T, signal string, body []byte) []Record {
 					if !log.TraceID().IsEmpty() {
 						record.TraceID = log.TraceID().String()
 					}
+					if !log.SpanID().IsEmpty() {
+						record.SpanID = log.SpanID().String()
+					}
+					record.TraceFlags = int(log.Flags())
 					out = append(out, record)
 				}
 			}

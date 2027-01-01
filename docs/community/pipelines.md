@@ -29,9 +29,10 @@ When an attribute and a resource field have the same name, write `attribute.<nam
 
 | Step | Logs | Traces | Metrics | What it does |
 |---|---|---|---|---|
-| Parse | yes | | | Reads fields out of JSON, `key=value` text or a regex. A prefix keeps them apart from other fields |
+| Parse | yes | | | Reads fields out of JSON, `key=value` text, a regex or a Grok pattern. A prefix keeps them apart from other fields |
 | Set severity | yes | | | Turns words such as `err` into a severity |
-| Set time | yes | | | Uses the time that is written in a field |
+| Set time | yes | | | Uses the time that is written in a field, in [any layout](#time-layouts) |
+| Link to trace | yes | | | Reads the trace ID, span ID and flags from fields, so that the log opens from its trace |
 | Set fields | yes | yes | labels | Writes a fixed value or the value of another field. Choose what happens when the field already has one |
 | Map values | yes | yes | labels | Replaces values, such as `500` by `failed`, in the same field or another |
 | Rename | yes | yes | labels and metrics | Gives a field another name |
@@ -41,6 +42,18 @@ When an attribute and a resource field have the same name, write `attribute.<nam
 | Sample | yes | whole traces | | Keeps a percentage. Rules give their own percentage to what they match, and the first match decides |
 
 **Only when** limits a step to data that matches a condition.
+
+### Time layouts
+
+**Detect it** reads ISO 8601 and Unix times. For other times, write the layout:
+
+| Time | Layout |
+|---|---|
+| `2027-01-31 10:00:00,123` | `%Y-%m-%d %H:%M:%S,%f` |
+| `31/Jan/2027:10:00:00 +0200` | `%d/%b/%Y:%H:%M:%S %z` |
+| `Jan 31 10:00:00` | `%b %d %H:%M:%S` |
+
+Choose a time zone for times that do not name one. It is UTC otherwise. A time that does not fit the layout leaves the log as it was.
 
 ### Traces
 
@@ -55,6 +68,18 @@ Requests can be counted before sampling. They are stored as the metrics `traces.
 Series can become equal when a label is removed. Choose how to join them: add up, average, highest or lowest. Without it, several series have the same labels, and charts can be wrong.
 
 ![Removing labels](images/pipelines/metric-labels.png)
+
+## Move from SigNoz
+
+**SigNoz pipelines** run on the server after data is sent. To run them in your collectors instead:
+
+1. Open **Pipelines** beside the logs Explorer and choose **Move from SigNoz**.
+2. Choose the clusters and the pipelines. The table says what is different or cannot move.
+3. Copy them, and check each one on your own logs.
+4. [Apply](add-collectors.md#apply-changes) them to your clusters.
+5. Turn off the old ones.
+
+The old pipelines are not changed. They act on the logs of every cluster, so keep them on until each cluster that needs them sends its logs through a collector.
 
 ## From an older version
 

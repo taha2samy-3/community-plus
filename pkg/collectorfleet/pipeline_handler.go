@@ -10,6 +10,7 @@ import (
 	"github.com/SigNoz/signoz/pkg/http/render"
 	"github.com/SigNoz/signoz/pkg/types/authtypes"
 	"github.com/SigNoz/signoz/pkg/types/collectorfleettypes"
+	"github.com/SigNoz/signoz/pkg/types/pipelinetypes"
 )
 
 func (h *handler) ListPipelines(rw http.ResponseWriter, r *http.Request) {
@@ -143,4 +144,13 @@ func (h *handler) ReorderPipelines(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	render.Success(rw, http.StatusNoContent, nil)
+}
+
+func (h *handler) ConvertLogPipelines(rw http.ResponseWriter, r *http.Request) {
+	req := new(pipelinetypes.PostablePipelines)
+	if err := binding.JSON.BindBody(r.Body, req); err != nil {
+		render.Error(rw, err)
+		return
+	}
+	render.Success(rw, http.StatusOK, collectorfleettypes.ConvertLogPipelines(*req))
 }

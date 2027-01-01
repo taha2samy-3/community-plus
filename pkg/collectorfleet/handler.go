@@ -60,6 +60,7 @@ type Handler interface {
 	SwitchPipeline(http.ResponseWriter, *http.Request)
 	DeletePipeline(http.ResponseWriter, *http.Request)
 	ReorderPipelines(http.ResponseWriter, *http.Request)
+	ConvertLogPipelines(http.ResponseWriter, *http.Request)
 
 	ExportSettings(http.ResponseWriter, *http.Request)
 	ImportSettings(http.ResponseWriter, *http.Request)

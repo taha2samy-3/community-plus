@@ -8,12 +8,18 @@ import type { StepFormProps } from './types';
 
 import styles from '../PipelineEditor.module.scss';
 
+const PATTERNS: Partial<Record<string, { label: string; example: string }>> = {
+	regex: { label: 'Regex', example: 'status=(?P<status>\\d+)' },
+	grok: { label: 'Grok pattern', example: '%{IP:client} %{WORD:method}' },
+};
+
 function ParseForm({
 	step,
 	change,
 	suggestions,
 	testId,
 }: StepFormProps): JSX.Element {
+	const pattern = PATTERNS[step.format ?? ''];
 	return (
 		<>
 			<div className={styles.rowTwo}>
@@ -34,13 +40,13 @@ function ParseForm({
 					placeholder="body"
 					testId={`${testId}-from`}
 				/>
-				{step.format === 'regex' && (
+				{pattern && (
 					<>
-						<span className={styles.rowLabel}>Regex</span>
+						<span className={styles.rowLabel}>{pattern.label}</span>
 						<Input
-							aria-label="Regex"
+							aria-label={pattern.label}
 							value={step.pattern ?? ''}
-							placeholder="status=(?P<status>\d+)"
+							placeholder={pattern.example}
 							onChange={(e): void => change({ pattern: e.target.value })}
 							testId={`${testId}-pattern`}
 						/>

@@ -7,12 +7,23 @@ import {
 	waitFor,
 } from 'tests/test-utils';
 import * as collectorsApi from 'api/collectors';
+import getLogPipelines from 'api/pipeline/get';
+import type { Pipeline } from 'types/api/pipeline/def';
 import { USER_ROLES } from 'types/roles';
 
 import SignalPipelines from '../components/PipelinesTab/SignalPipelines';
-import { cluster, pipeline, preview, telemetry, version } from './fixtures';
+import {
+	cluster,
+	movable,
+	oldPipelines,
+	pipeline,
+	preview,
+	telemetry,
+	version,
+} from './fixtures';
 
 jest.mock('api/collectors');
+jest.mock('api/pipeline/get');
 
 const api = jest.mocked(collectorsApi);
 
@@ -249,6 +260,90 @@ describe('SignalPipelines', () => {
 		await user.click(screen.getByTestId('pipelines-apply-all'));
 		await waitFor(() =>
 			expect(api.applyClusterConfig.mock.calls).toStrictEqual([['c2'], ['c3']]),
+		);
+	});
+
+	it('copies the log pipelines of SigNoz to the chosen clusters', async () => {
+		jest.mocked(getLogPipelines).mockResolvedValue({
+			statusCode: 200,
+			error: null,
+			message: 'success',
+			payload: oldPipelines as Pipeline,
+		});
+		api.convertLogPipelines.mockResolvedValue(movable);
+		open();
+
+		await user.click(await screen.findByTestId('move-pipelines'));
+		expect(await screen.findByTestId('move-0')).toHaveTextContent(
+			'Replaces the pipeline with this name here.',
+		);
+		expect(screen.getByTestId('move-1')).toHaveTextContent('Not complete');
+		expect(screen.getByTestId('move-2-choose')).toHaveAttribute(
+			'aria-disabled',
+			'true',
+		);
+
+		await user.click(screen.getByTestId('pipeline-clusters'));
+		await user.click(await screen.findByTestId('pipeline-all-clusters'));
+		await user.click(await screen.findByTestId('pipeline-in-prod-eu'));
+		await user.click(screen.getByTestId('collectors-form-submit'));
+		await waitFor(() => expect(api.importSettings).toHaveBeenCalledTimes(1));
+		const [{ yaml, dryRun }] = api.importSettings.mock.calls[0];
+		expect(dryRun).toBe(false);
+		expect(JSON.parse(yaml)).toStrictEqual({
+			version: 1,
+			pipelines: [
+				{
+					signal: 'logs',
+					name: 'checkout',
+					enabled: true,
+					filter: "service.name = 'checkout'",
+					steps: movable[0].steps,
+					allClusters: false,
+					clusters: ['prod-eu'],
+				},
+			],
+		});
+	});
+
+	it('reads a time in any layout, and tells when the layout is missing', async () => {
+		api.listPipelines.mockResolvedValue([
+			{
+				...pipeline,
+				steps: [{ type: 'time', from: 'ts', format: '%Y-%m-%d %H:%M:%S,%f' }],
+			},
+		]);
+		open('pipeline=p1');
+
+		await user.click(await screen.findByTestId('step-1-toggle'));
+		expect(screen.getByTestId('step-1-layout')).toHaveTextContent(
+			'%Y-%m-%d %H:%M:%S,%f',
+		);
+		expect(screen.getByTestId('step-1-timezone')).toBeInTheDocument();
+	});
+
+	it('links logs to traces', async () => {
+		open('pipeline=new');
+
+		await user.type(await screen.findByTestId('pipeline-name-field'), 'links');
+		await user.click(screen.getByTestId('add-step'));
+		await user.click(await screen.findByTestId('add-step-trace'));
+		expect(screen.getByTestId('step-1-traceIdFrom')).toHaveTextContent(
+			'attribute.trace_id',
+		);
+		await user.click(screen.getByTestId('save-pipeline'));
+		await waitFor(() =>
+			expect(api.createPipeline).toHaveBeenCalledWith(
+				expect.objectContaining({
+					steps: [
+						expect.objectContaining({
+							type: 'trace',
+							traceIdFrom: 'attribute.trace_id',
+							spanIdFrom: 'attribute.span_id',
+						}),
+					],
+				}),
+			),
 		);
 	});
 

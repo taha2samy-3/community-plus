@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -266,4 +267,32 @@ func TestStoredFilter(t *testing.T) {
 	matchers, err := PromMatchers(`metric_name LIKE 'http%' AND pod != 'a.b' AND code EXISTS AND (a = 1 OR b = 2)`)
 	require.NoError(t, err)
 	assert.Equal(t, []string{`__name__=~"(?s:.*)(?:(?s)^http.*(?:[.](?:bucket|count|sum|min|max|quantile))?$)(?s:.*)"`, `"pod"!~"a\\.b"`, `"code"!=""`}, matchers)
+}
+
+func TestTimeStep_RefusesWhatACollectorCannotRead(t *testing.T) {
+	for name, tc := range map[string]PipelineStep{
+		"digits":                {Format: "2026-%m-%d"},
+		"an unknown directive":  {Format: "%Y %Q"},
+		"a fraction on its own": {Format: "%S%f"},
+		"half a directive":      {Format: "%Y-%"},
+		"an unknown zone":       {Format: "auto", Timezone: "Mars/Base"},
+		"no layout":             {Format: "yyyy-MM-dd"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tc.Type, tc.From = StepTime, "ts"
+			_, err := compilePipeline(PipelineSignalLogs, "", stepsOf("", tc))
+			assert.Error(t, err)
+		})
+	}
+}
+
+func TestTimeStep_WithoutAYear_IsNotInTheFuture(t *testing.T) {
+	layouts, err := timeLayouts("%b %d %H:%M:%S", "")
+	require.NoError(t, err)
+	for _, at := range []time.Time{time.Now().UTC().AddDate(0, 0, -1), time.Now().UTC().AddDate(0, 2, 0)} {
+		read, err := layouts[0].read(at.Format("Jan 02 15:04:05"))
+		require.NoError(t, err)
+		assert.Equal(t, at.Format("Jan 02 15:04:05"), read.Format("Jan 02 15:04:05"))
+		assert.True(t, read.Before(time.Now().AddDate(0, 0, 7)), read)
+	}
 }

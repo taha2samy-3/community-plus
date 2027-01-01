@@ -9,12 +9,14 @@ import (
 	"strings"
 
 	"github.com/SigNoz/signoz/pkg/errors"
+	"github.com/elastic/go-grok"
 )
 
 const (
 	StepParse        = "parse"
 	StepSeverity     = "severity"
 	StepTime         = "time"
+	StepTrace        = "trace"
 	StepSet          = "set"
 	StepMap          = "map"
 	StepRename       = "rename"
@@ -28,6 +30,7 @@ const (
 	ParseFormatJSON     = "json"
 	ParseFormatRegex    = "regex"
 	ParseFormatKeyValue = "key_value"
+	ParseFormatGrok     = "grok"
 
 	// What happens to a field that already has a value, or has none.
 	SetAlways  = "replace"
@@ -44,6 +47,7 @@ var stepSignals = map[string][]string{
 	StepParse:        {PipelineSignalLogs},
 	StepSeverity:     {PipelineSignalLogs},
 	StepTime:         {PipelineSignalLogs},
+	StepTrace:        {PipelineSignalLogs},
 	StepSet:          {PipelineSignalLogs, PipelineSignalTraces, PipelineSignalMetrics},
 	StepMap:          {PipelineSignalLogs, PipelineSignalTraces, PipelineSignalMetrics},
 	StepRename:       {PipelineSignalLogs, PipelineSignalTraces, PipelineSignalMetrics},
@@ -59,23 +63,33 @@ var combineFunctions = []string{"sum", "mean", "max", "min"}
 
 // PipelineStep is one action of a pipeline. Type tells which of the other fields it uses.
 type PipelineStep struct {
-	Type     string `json:"type" required:"true" enum:"parse,severity,time,set,map,rename,remove,mask,drop,keep,sample,rename_metric"`
+	Type     string `json:"type" required:"true" enum:"parse,severity,time,trace,set,map,rename,remove,mask,drop,keep,sample,rename_metric"`
 	Note     string `json:"note,omitempty"`
 	Disabled bool   `json:"disabled,omitempty"`
 	// Where is a condition in the language of the Explorer. For drop and keep it chooses the
 	// data, and for the others it limits the step.
 	Where string `json:"where,omitempty"`
 
-	// Format of a parse step: json, regex or key_value. Of a time step: the layout of the text.
+	// Format of a parse step: json, regex, grok or key_value. Of a time step: auto, iso8601, unix,
+	// unix_ms, unix_us, unix_ns or a layout with the directives of strptime.
 	Format string `json:"format,omitempty"`
 	// From is the field that parse, severity, time and map read. Parse reads the body without it.
 	From string `json:"from,omitempty"`
-	// Pattern is the regex of a parse step, or the names of more fields of a remove step.
+	// Pattern is the regex or grok pattern of a parse step, or the names of more fields of a
+	// remove step.
 	Pattern string `json:"pattern,omitempty"`
 	// Prefix goes before the names of the attributes that parse creates.
 	Prefix string `json:"prefix,omitempty"`
 	// KeepExisting makes parse leave attributes alone that already have a value.
 	KeepExisting bool `json:"keepExisting,omitempty"`
+
+	// Timezone is for times that do not have one, such as Africa/Cairo. UTC when it is empty.
+	Timezone string `json:"timezone,omitempty"`
+
+	// The fields that a trace step reads, in hexadecimal, to link the log to its span.
+	TraceIDFrom    string `json:"traceIdFrom,omitempty"`
+	SpanIDFrom     string `json:"spanIdFrom,omitempty"`
+	TraceFlagsFrom string `json:"traceFlagsFrom,omitempty"`
 
 	Fields []StepField `json:"fields,omitempty"`
 
@@ -153,13 +167,16 @@ type compiledStep struct {
 	salt  string
 	where *Filter
 
-	from   FieldRef
-	fields []compiledField
-	re     *regexp.Regexp
-	maskRe []*regexp.Regexp
-	keyRe  *regexp.Regexp
-	rules  []compiledSample
-	rest   float64
+	from    FieldRef
+	layouts []timeLayout
+	links   []traceLink
+	grok    *grok.Grok
+	fields  []compiledField
+	re      *regexp.Regexp
+	maskRe  []*regexp.Regexp
+	keyRe   *regexp.Regexp
+	rules   []compiledSample
+	rest    float64
 	// kept are the names that remove leaves, in the record and in the resource.
 	kept map[bool]*regexp.Regexp
 	// resourceOnly means that the filter and the condition only read the resource.
@@ -241,7 +258,7 @@ func compileStep(signal string, step PipelineStep, filter *Filter) (*compiledSte
 	if !slices.Contains(signals, signal) {
 		return nil, invalid("a %s step does not work on %s", step.Type, signal)
 	}
-	texts := []string{step.Pattern, step.Prefix, step.Format, step.Combine}
+	texts := []string{step.Pattern, step.Prefix, step.Format, step.Timezone, step.Combine}
 	texts = append(append(texts, step.Patterns...), step.SkipFields...)
 	for _, field := range step.Fields {
 		texts = append(texts, field.Value)
@@ -273,6 +290,9 @@ func compileStep(signal string, step PipelineStep, filter *Filter) (*compiledSte
 			return field, err
 		}
 		field = field.owned()
+		if field.Place == placeTop && signal == PipelineSignalLogs && slices.Contains([]string{"trace_id", "span_id"}, field.Name) {
+			return field, invalid("use a trace step to change %s", field)
+		}
 		if field.Place == placeBody || field.Place == placeTop && !slices.Contains([]string{"body", "severity_text", "name"}, field.Name) {
 			return field, invalid("%s cannot be changed", field)
 		}
@@ -324,8 +344,12 @@ func compileStep(signal string, step PipelineStep, filter *Filter) (*compiledSte
 			if !slices.ContainsFunc(out.re.SubexpNames(), func(name string) bool { return name != "" }) {
 				return nil, invalid("name the parts to read, such as (?P<status>[0-9]+)")
 			}
+		case ParseFormatGrok:
+			if out.grok, err = compileGrok(step.Pattern); err != nil {
+				return nil, err
+			}
 		default:
-			return nil, invalid("the format must be json, regex or key_value")
+			return nil, invalid("the format must be json, regex, grok or key_value")
 		}
 	case StepSeverity:
 		if step.From == "" {
@@ -348,8 +372,12 @@ func compileStep(signal string, step PipelineStep, filter *Filter) (*compiledSte
 		if step.From == "" {
 			return nil, invalid("choose the field that has the time")
 		}
-		if _, ok := timeLayouts[step.Format]; !ok {
-			return nil, invalid("the format must be iso8601, unix, unix_ms or unix_ns")
+		if out.layouts, err = timeLayouts(step.Format, step.Timezone); err != nil {
+			return nil, err
+		}
+	case StepTrace:
+		if out.links, err = compileLinks(signal, step); err != nil {
+			return nil, err
 		}
 	case StepMap:
 		if step.From == "" || step.To == "" {
@@ -556,6 +584,7 @@ func (s *compiledStep) compileSample(signal string) error {
 // readsBody tells whether the OTTL of the step needs bodyStatements.
 func (s *compiledStep) readsBody() bool {
 	return s.where.readsBody() || s.from.Place == placeBody ||
+		slices.ContainsFunc(s.links, func(link traceLink) bool { return link.from.Place == placeBody }) ||
 		slices.ContainsFunc(s.fields, func(field compiledField) bool { return field.from.Place == placeBody }) ||
 		slices.ContainsFunc(s.rules, func(rule compiledSample) bool { return rule.where.readsBody() })
 }
@@ -569,6 +598,9 @@ func (s *compiledStep) writes() []FieldRef {
 		return []FieldRef{{Place: placeTop, Name: "metric_name"}}
 	}
 	var out []FieldRef
+	for _, link := range s.links {
+		out = append(out, FieldRef{Place: placeTop, Name: link.name})
+	}
 	for _, field := range s.fields {
 		if field.erase && !s.OnlyListed {
 			out = append(out, field.from)
