@@ -1,6 +1,10 @@
 import { useState } from 'react';
 import { InputField } from '@signozhq/ui/input';
-import { MetricProcessingRule, previewMetricsRules } from 'api/collectors';
+import {
+	CollectorCluster,
+	MetricProcessingRule,
+	previewMetricsRules,
+} from 'api/collectors';
 
 import { STATUS_WINDOWS } from '../../constants';
 import { usePreview } from '../../hooks/usePreview';
@@ -10,9 +14,11 @@ import PreviewResult from './PreviewResult';
 
 interface MetricsPreviewProps {
 	rules: MetricProcessingRule[];
+	/** All when it is empty. */
+	clusters: CollectorCluster[];
 }
 
-function MetricsPreview({ rules }: MetricsPreviewProps): JSX.Element {
+function MetricsPreview({ rules, clusters }: MetricsPreviewProps): JSX.Element {
 	const [window, setWindow] = useState(STATUS_WINDOWS[0]);
 	const [metricName, setMetricName] = useState('');
 	const [jobName, setJobName] = useState('');
@@ -20,6 +26,7 @@ function MetricsPreview({ rules }: MetricsPreviewProps): JSX.Element {
 		window,
 		metricName: metricName.trim() || undefined,
 		jobName: jobName.trim() || undefined,
+		clusterIds: clusters.length > 0 ? clusters.map(({ id }) => id) : undefined,
 		rules,
 	});
 
@@ -28,6 +35,7 @@ function MetricsPreview({ rules }: MetricsPreviewProps): JSX.Element {
 			<PreviewForm
 				window={window}
 				onWindowChange={setWindow}
+				clusters={clusters}
 				error={error}
 				isRunning={isRunning}
 				onRun={run}

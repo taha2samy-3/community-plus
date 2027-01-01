@@ -32,7 +32,7 @@ export const OTLP_ACCESS_OPTIONS: { value: OtlpAccess; label: string }[] = [
 /** Collectors run each kind of rule in one step, so the list decides only within a kind. */
 export const RULE_ORDER: Record<PipelineSignal, string> = {
 	metrics:
-		'Collectors first drop metrics, then change labels from top to bottom.',
+		'Collectors first drop metrics, then change labels from top to bottom. The labels that you gave to a cluster always stay.',
 	traces:
 		'Collectors first drop spans, then change attributes. Whole traces are sampled where the first sample rule stands, and the rules below it run on what is left.',
 };

@@ -223,6 +223,8 @@ export function describePipelineState(state: PipelineState): StatusView {
 			return { label: 'Changes to apply', color: 'warning' };
 		case 'removing':
 			return { label: 'Runs until you apply', color: 'warning' };
+		case 'removal_failed':
+			return { label: 'Still runs, removal failed', color: 'danger' };
 		default:
 			return describeVersionState(state);
 	}

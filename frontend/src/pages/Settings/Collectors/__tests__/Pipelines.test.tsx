@@ -131,6 +131,25 @@ describe('SignalPipelines', () => {
 		);
 	});
 
+	it('only tries the rules on the clusters of the pipeline', async () => {
+		api.listPipelines.mockResolvedValue([
+			{ ...pipeline, allClusters: false, clusterIds: ['c1'] },
+		]);
+		api.previewMetricsRules.mockRejectedValue(new Error('no data'));
+		asAdmin();
+
+		await user.click(await screen.findByTestId('pipeline-open-no-pods'));
+		expect(screen.getByTestId('preview-scope')).toHaveTextContent(
+			'Only data of prod-eu.',
+		);
+		await user.click(screen.getByTestId('preview-run'));
+		await waitFor(() =>
+			expect(api.previewMetricsRules.mock.calls[0][0].clusterIds).toStrictEqual([
+				'c1',
+			]),
+		);
+	});
+
 	it('shows where a pipeline failed and changes nothing else when it is turned off', async () => {
 		api.switchPipeline.mockResolvedValue(pipeline);
 		asAdmin();

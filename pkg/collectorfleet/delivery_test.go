@@ -646,3 +646,66 @@ func TestOpAMP_RejectedConfigIsNotSentAgain(t *testing.T) {
 	require.NotNil(t, retry, "a retry is a new version")
 	assert.NotEqual(t, hash, retry.GetConfigHash())
 }
+
+func TestOpAMP_ConfigThatCrashedTheCollectorIsNotSentAgain(t *testing.T) {
+	ctx := t.Context()
+	svc, _, org, _ := newTestFleet(t)
+	fleet := svc.(*service)
+	created, err := svc.CreateCluster(ctx, org, &collectorfleettypes.PostableCluster{Name: "prod", DataEndpoint: "http://ingest:4318"})
+	require.NoError(t, err)
+	cluster, err := fleet.AuthenticateBearerToken(ctx, "Bearer "+created.Token)
+	require.NoError(t, err)
+	uid := valuer.GenerateUUID()
+	rawUID, err := uid.MarshalBinary()
+	require.NoError(t, err)
+	session := &opampSession{cluster: cluster}
+	report := func(hash []byte, health *protobufs.ComponentHealth) *protobufs.ServerToAgent {
+		msg := &protobufs.AgentToServer{InstanceUid: rawUID, Health: health}
+		if hash != nil {
+			msg.RemoteConfigStatus = &protobufs.RemoteConfigStatus{LastRemoteConfigHash: hash, Status: protobufs.RemoteConfigStatuses_RemoteConfigStatuses_APPLIED}
+		}
+		return fleet.onMessage(ctx, session, fakeConnection{}, msg)
+	}
+
+	_, err = svc.ApplyClusterConfig(ctx, org, "admin", created.ID)
+	require.NoError(t, err)
+	hash := report([]byte("old"), nil).GetRemoteConfig().GetConfigHash()
+	require.NotEmpty(t, hash)
+	report(hash, &protobufs.ComponentHealth{Healthy: false, LastError: "out of memory"})
+
+	assert.Nil(t, report([]byte("old"), nil).GetRemoteConfig())
+	assert.Nil(t, report(nil, &protobufs.ComponentHealth{Healthy: true}).GetRemoteConfig())
+	assert.Nil(t, report([]byte("old"), nil).GetRemoteConfig(), "the earlier version being healthy does not repair this one")
+
+	view, err := svc.GetCluster(ctx, org, created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, collectorfleettypes.VersionStateFailed, view.ConfigState)
+	instances, err := fleet.store.ListInstancesByCluster(ctx, created.ID)
+	require.NoError(t, err)
+	require.Len(t, instances, 1)
+	assert.Equal(t, "out of memory", instances[0].ConfigError)
+}
+
+func TestOpAMP_LostReportBelongsToOneCluster(t *testing.T) {
+	ctx := t.Context()
+	svc, _, org, _ := newTestFleet(t)
+	fleet := svc.(*service)
+	var sessions []*opampSession
+	for _, name := range []string{"eu", "us"} {
+		created, err := svc.CreateCluster(ctx, org, &collectorfleettypes.PostableCluster{Name: name, DataEndpoint: "http://ingest:4318"})
+		require.NoError(t, err)
+		_, err = svc.ApplyClusterConfig(ctx, org, "admin", created.ID)
+		require.NoError(t, err)
+		cluster, err := fleet.AuthenticateBearerToken(ctx, "Bearer "+created.Token)
+		require.NoError(t, err)
+		sessions = append(sessions, &opampSession{cluster: cluster})
+	}
+	uid := valuer.GenerateUUID()
+	rawUID, err := uid.MarshalBinary()
+	require.NoError(t, err)
+	msg := &protobufs.AgentToServer{InstanceUid: rawUID, AgentDescription: &protobufs.AgentDescription{}}
+
+	fleet.skipReport(ctx, sessions[0], msg, errors.NewInternalf(errors.CodeInternal, "database is gone"))
+	assert.Zero(t, fleet.onMessage(ctx, sessions[1], fakeConnection{}, msg).GetFlags())
+	assert.NotZero(t, fleet.onMessage(ctx, sessions[0], fakeConnection{}, msg).GetFlags())
+}

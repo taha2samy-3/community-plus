@@ -3,6 +3,8 @@ package collectorfleet
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,13 +21,17 @@ func (s *service) PreviewMetricsRules(ctx context.Context, orgID valuer.UUID, re
 		return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "request body is required")
 	}
 	limit := collectorfleettypes.NormalizePreviewLimit(req.Limit)
+	clusters, err := s.store.ListClusters(ctx, orgID)
+	if err != nil {
+		return nil, err
+	}
 
 	if len(req.Samples) > 0 {
 		samples := req.Samples
 		if len(samples) > limit {
 			samples = samples[:limit]
 		}
-		return collectorfleettypes.SimulateMetricsPreview(samples, req.Rules, collectorfleettypes.SampleSourceProvided)
+		return collectorfleettypes.SimulateMetricsPreview(samples, req.Rules, collectorfleettypes.SampleSourceProvided, clusters...)
 	}
 
 	_, duration, err := collectorfleettypes.ParseStatusWindow(req.Window)
@@ -59,6 +65,16 @@ func (s *service) PreviewMetricsRules(ctx context.Context, orgID valuer.UUID, re
 	}
 	if c := strings.TrimSpace(req.ClusterName); c != "" {
 		matchers = append(matchers, `"k8s.cluster.name"=`+strconv.Quote(c))
+	}
+	names, err := chosenClusters(clusters, req.ClusterIDs)
+	if err != nil {
+		return nil, err
+	}
+	if len(names) > 0 {
+		for i, name := range names {
+			names[i] = regexp.QuoteMeta(name)
+		}
+		matchers = append(matchers, `"k8s.cluster.name"=~`+strconv.Quote(strings.Join(names, "|")))
 	}
 	if len(matchers) == 0 {
 		matchers = append(matchers, `__name__!=""`)
@@ -107,7 +123,40 @@ func (s *service) PreviewMetricsRules(ctx context.Context, orgID valuer.UUID, re
 			break
 		}
 	}
-	return collectorfleettypes.SimulateMetricsPreview(samples, req.Rules, collectorfleettypes.SampleSourceLive)
+	return collectorfleettypes.SimulateMetricsPreview(samples, req.Rules, collectorfleettypes.SampleSourceLive, clusters...)
+}
+
+// chosenClusters returns the names of the clusters with these IDs.
+func chosenClusters(clusters []collectorfleettypes.CollectorCluster, ids []string) ([]string, error) {
+	names := make([]string, 0, len(ids))
+	for _, id := range ids {
+		index := slices.IndexFunc(clusters, func(c collectorfleettypes.CollectorCluster) bool { return c.ID.StringValue() == id })
+		if index < 0 {
+			return nil, errors.NewNotFoundf(errors.CodeNotFound, "collector cluster %q not found", id)
+		}
+		names = append(names, clusters[index].Name)
+	}
+	return names, nil
+}
+
+// clusterFilter limits logs and traces to these clusters. It is empty for all of them.
+func (s *service) clusterFilter(ctx context.Context, orgID valuer.UUID, ids []string) (string, error) {
+	if len(ids) == 0 {
+		return "", nil
+	}
+	clusters, err := s.store.ListClusters(ctx, orgID)
+	if err != nil {
+		return "", err
+	}
+	names, err := chosenClusters(clusters, ids)
+	if err != nil {
+		return "", err
+	}
+	escape := strings.NewReplacer(`\`, `\\`, `'`, `\'`)
+	for i, name := range names {
+		names[i] = "'" + escape.Replace(name) + "'"
+	}
+	return "resource.k8s.cluster.name IN (" + strings.Join(names, ", ") + ")", nil
 }
 
 func (s *service) PreviewTracesRules(ctx context.Context, orgID valuer.UUID, req *collectorfleettypes.TracePreviewRequest) (*collectorfleettypes.TracePreviewResponse, error) {
@@ -153,6 +202,14 @@ func (s *service) PreviewTracesRules(ctx context.Context, orgID valuer.UUID, req
 	}
 	if extra := strings.TrimSpace(req.Filter); extra != "" {
 		filterParts = append(filterParts, "("+extra+")")
+	}
+
+	inClusters, err := s.clusterFilter(ctx, orgID, req.ClusterIDs)
+	if err != nil {
+		return nil, err
+	}
+	if inClusters != "" {
+		filterParts = append(filterParts, inClusters)
 	}
 
 	now := s.now()

@@ -10,8 +10,18 @@ import (
 	"github.com/SigNoz/signoz/pkg/valuer"
 )
 
+// lockPipelineOrder makes requests that change the order wait for each other. It locks the
+// organization, because there may be no pipeline yet.
+func (s *sqlStore) lockPipelineOrder(txCtx context.Context, orgID valuer.UUID) error {
+	_, err := s.sqlstore.BunDBCtx(txCtx).NewUpdate().Table("organizations").Set("id = id").Where("id = ?", orgID).Exec(txCtx)
+	return err
+}
+
 func (s *sqlStore) CreatePipeline(ctx context.Context, pipeline *collectorfleettypes.CollectorPipeline) error {
 	return s.sqlstore.RunInTxCtx(ctx, nil, func(txCtx context.Context) error {
+		if err := s.lockPipelineOrder(txCtx, pipeline.OrgID); err != nil {
+			return err
+		}
 		last, err := s.ListPipelines(txCtx, pipeline.OrgID, pipeline.Signal)
 		if err != nil {
 			return err
@@ -85,6 +95,9 @@ func (s *sqlStore) DeletePipeline(ctx context.Context, orgID, id valuer.UUID) er
 
 func (s *sqlStore) ReorderPipelines(ctx context.Context, orgID valuer.UUID, signal string, ids []valuer.UUID) error {
 	return s.sqlstore.RunInTxCtx(ctx, nil, func(txCtx context.Context) error {
+		if err := s.lockPipelineOrder(txCtx, orgID); err != nil {
+			return err
+		}
 		pipelines, err := s.ListPipelines(txCtx, orgID, signal)
 		if err != nil {
 			return err
