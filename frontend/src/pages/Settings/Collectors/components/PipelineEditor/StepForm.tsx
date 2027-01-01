@@ -9,6 +9,7 @@ import SampleForm from './forms/SampleForm';
 import SetForm from './forms/SetForm';
 import SeverityForm from './forms/SeverityForm';
 import TimeForm from './forms/TimeForm';
+import TraceForm from './forms/TraceForm';
 import type { StepFormProps } from './forms/types';
 import WhereField from './forms/WhereField';
 
@@ -17,6 +18,7 @@ const FORMS: Partial<Record<StepType, (props: StepFormProps) => JSX.Element>> =
 		parse: ParseForm,
 		severity: SeverityForm,
 		time: TimeForm,
+		trace: TraceForm,
 		set: SetForm,
 		map: MapForm,
 		rename: RenameForm,

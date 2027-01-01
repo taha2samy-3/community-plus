@@ -3371,6 +3371,35 @@ components:
         name:
           type: string
       type: object
+    CollectorfleettypesMovablePipeline:
+      properties:
+        description:
+          type: string
+        enabled:
+          type: boolean
+        filter:
+          type: string
+        name:
+          type: string
+        notes:
+          items:
+            type: string
+          type: array
+        problems:
+          items:
+            type: string
+          type: array
+        steps:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesPipelineStep'
+          nullable: true
+          type: array
+      required:
+      - name
+      - enabled
+      - problems
+      - notes
+      type: object
     CollectorfleettypesPipelineClusterStatus:
       properties:
         clusterId:
@@ -3467,13 +3496,22 @@ components:
           items:
             type: string
           type: array
+        spanIdFrom:
+          type: string
+        timezone:
+          type: string
         to:
+          type: string
+        traceFlagsFrom:
+          type: string
+        traceIdFrom:
           type: string
         type:
           enum:
           - parse
           - severity
           - time
+          - trace
           - set
           - map
           - rename
@@ -3755,6 +3793,8 @@ components:
         timestamp:
           format: date-time
           type: string
+        traceFlags:
+          type: integer
         traceId:
           type: string
         value:
@@ -10253,6 +10293,120 @@ components:
       additionalProperties:
         type: string
       type: object
+    PipelinetypesParseFrom:
+      properties:
+        parse_from:
+          type: string
+      type: object
+    PipelinetypesPipelineOperator:
+      properties:
+        default:
+          type: string
+        enable_flattening:
+          type: boolean
+        enable_paths:
+          type: boolean
+        enabled:
+          type: boolean
+        expr:
+          type: string
+        field:
+          type: string
+        fields:
+          items:
+            type: string
+          type: array
+        from:
+          type: string
+        id:
+          type: string
+        if:
+          type: string
+        layout:
+          type: string
+        layout_type:
+          type: string
+        mapping:
+          additionalProperties:
+            items:
+              type: string
+            type: array
+          type: object
+        name:
+          type: string
+        on_error:
+          type: string
+        orderId:
+          type: integer
+        output:
+          type: string
+        overwrite_text:
+          type: boolean
+        parse_from:
+          type: string
+        parse_to:
+          type: string
+        path_prefix:
+          type: string
+        pattern:
+          type: string
+        regex:
+          type: string
+        routes:
+          items:
+            $ref: '#/components/schemas/PipelinetypesRoute'
+          nullable: true
+          type: array
+        span_id:
+          $ref: '#/components/schemas/PipelinetypesParseFrom'
+        to:
+          type: string
+        trace_flags:
+          $ref: '#/components/schemas/PipelinetypesParseFrom'
+        trace_id:
+          $ref: '#/components/schemas/PipelinetypesParseFrom'
+        type:
+          type: string
+        value:
+          type: string
+      type: object
+    PipelinetypesPostablePipeline:
+      properties:
+        alias:
+          type: string
+        config:
+          items:
+            $ref: '#/components/schemas/PipelinetypesPipelineOperator'
+          nullable: true
+          type: array
+        description:
+          type: string
+        enabled:
+          type: boolean
+        filter:
+          $ref: '#/components/schemas/V3FilterSet'
+        id:
+          type: string
+        name:
+          type: string
+        orderId:
+          type: integer
+      type: object
+    PipelinetypesPostablePipelines:
+      properties:
+        pipelines:
+          items:
+            $ref: '#/components/schemas/PipelinetypesPostablePipeline'
+          nullable: true
+          type: array
+      type: object
+    PipelinetypesRoute:
+      properties:
+        expr:
+          type: string
+        output:
+          type: string
+      type: object
     PreferencetypesPreference:
       properties:
         allowedScopes:
@@ -15135,6 +15289,37 @@ components:
       - name
       - updated_at
       type: string
+    V3AttributeKey:
+      properties:
+        dataType:
+          type: string
+        isColumn:
+          type: boolean
+        isJSON:
+          type: boolean
+        key:
+          type: string
+        type:
+          type: string
+      type: object
+    V3FilterItem:
+      properties:
+        key:
+          $ref: '#/components/schemas/V3AttributeKey'
+        op:
+          type: string
+        value: {}
+      type: object
+    V3FilterSet:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/V3FilterItem'
+          nullable: true
+          type: array
+        op:
+          type: string
+      type: object
     ZeustypesGettableHost:
       properties:
         hosts:
@@ -17820,6 +18005,65 @@ paths:
       security:
       - tokenizer: []
       summary: Update collector pipeline
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/pipelines/convert:
+    post:
+      deprecated: false
+      description: Takes pipelines as the log pipelines API returns them, and returns
+        equal steps for collectors, with what has no equal. It saves nothing.
+      operationId: ConvertLogPipelines
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PipelinetypesPostablePipelines'
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    items:
+                      $ref: '#/components/schemas/CollectorfleettypesMovablePipeline'
+                    nullable: true
+                    type: array
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Convert log pipelines to collector pipelines
       tags:
       - collectors
       x-signoz-stability: alpha

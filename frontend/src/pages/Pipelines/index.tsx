@@ -18,6 +18,8 @@ import { Pipeline } from 'types/api/pipeline/def';
 
 import './Pipelines.styles.scss';
 
+const FAST_REFRESH_FOR_MS = 5 * 60_000;
+
 const pipelineRefetchInterval = (
 	pipelineResponse: SuccessResponse<Pipeline> | undefined,
 ): number | false => {
@@ -28,7 +30,9 @@ const pipelineRefetchInterval = (
 		latestVersion?.deployStatus || '',
 	);
 	if (latestVersion && !isLatestDeploymentFinished) {
-		return 3000;
+		// A version can stay unfinished for good, such as when no collector connects.
+		const age = Date.now() - new Date(latestVersion.createdAt).getTime();
+		return age > FAST_REFRESH_FOR_MS ? 60_000 : 3000;
 	}
 	return false;
 };

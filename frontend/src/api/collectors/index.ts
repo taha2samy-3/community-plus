@@ -1,4 +1,5 @@
 import axios from 'api';
+import type { PipelineData } from 'types/api/pipeline/def';
 
 export type CollectorState = 'connected' | 'disconnected' | 'error';
 export type TargetState = 'up' | 'down' | 'no_data';
@@ -354,6 +355,7 @@ export type StepType =
 	| 'parse'
 	| 'severity'
 	| 'time'
+	| 'trace'
 	| 'set'
 	| 'map'
 	| 'rename'
@@ -395,6 +397,10 @@ export interface PipelineStep {
 	pattern?: string;
 	prefix?: string;
 	keepExisting?: boolean;
+	timezone?: string;
+	traceIdFrom?: string;
+	spanIdFrom?: string;
+	traceFlagsFrom?: string;
 	fields?: StepField[];
 	to?: string;
 	values?: StepValue[];
@@ -426,6 +432,7 @@ export interface PreviewRecord {
 	severityNumber?: number;
 	traceId?: string;
 	spanId?: string;
+	traceFlags?: number;
 	name?: string;
 	kind?: string;
 	statusCode?: string;
@@ -433,6 +440,16 @@ export interface PreviewRecord {
 	value?: number;
 	attributes?: Record<string, unknown>;
 	resource?: Record<string, string>;
+}
+
+/** A log pipeline of SigNoz itself, as steps for collectors. */
+export interface MovablePipeline extends PipelineSpec {
+	name: string;
+	description?: string;
+	enabled: boolean;
+	/** What has no equal, and is left out of the steps. */
+	problems: string[];
+	notes: string[];
 }
 
 export interface PreviewRequest extends PipelineSpec {
@@ -552,6 +569,11 @@ export const switchPipeline = async (
 	enabled: boolean,
 ): Promise<CollectorPipeline> =>
 	unwrap(await axios.patch(`/collectors/pipelines/${id}`, { enabled }));
+
+export const convertLogPipelines = async (
+	pipelines: PipelineData[],
+): Promise<MovablePipeline[]> =>
+	unwrap(await axios.post('/collectors/pipelines/convert', { pipelines }));
 
 export const deletePipeline = async (id: string): Promise<void> => {
 	await axios.delete(`/collectors/pipelines/${id}`);

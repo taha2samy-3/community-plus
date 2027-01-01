@@ -11,6 +11,7 @@ import type {
 	CollectorPipeline,
 	CollectorSource,
 	CollectorTelemetry,
+	MovablePipeline,
 	PipelineSignal,
 	PipelineStep,
 	PreviewRequest,
@@ -226,6 +227,58 @@ function pipeline(
 	};
 }
 
+const PAYMENTS_STEPS: PipelineStep[] = [
+	{ type: 'parse', from: 'body', format: 'json' },
+	{
+		type: 'time',
+		from: 'attribute.asctime',
+		format: '%Y-%m-%d %H:%M:%S,%f',
+		timezone: 'Africa/Cairo',
+	},
+	{
+		type: 'trace',
+		traceIdFrom: 'attribute.trace_id',
+		spanIdFrom: 'attribute.span_id',
+	},
+];
+
+/** What the log pipelines of SigNoz become: one as it is, and one of each remark. */
+export const MOVABLE: MovablePipeline[] = [
+	{
+		name: 'Payments logs',
+		enabled: true,
+		filter: "service.name = 'payments'",
+		steps: PAYMENTS_STEPS,
+		problems: [],
+		notes: [],
+	},
+	{
+		name: 'Ingress access log',
+		enabled: true,
+		filter: "k8s.namespace.name = 'ingress'",
+		steps: [
+			{
+				type: 'parse',
+				from: 'body',
+				format: 'grok',
+				pattern: '%{COMMONAPACHELOG}',
+			},
+		],
+		problems: [],
+		notes: [],
+	},
+	{
+		name: 'Cart totals',
+		enabled: false,
+		filter: "service.name = 'cart'",
+		steps: [{ type: 'parse', from: 'body', format: 'json' }],
+		problems: [
+			'Processor 2, add: collectors cannot work out EXPR(attributes.price * attributes.count)',
+		],
+		notes: [],
+	},
+];
+
 const PIPELINES: CollectorPipeline[] = [
 	pipeline(
 		'checkout',
@@ -237,6 +290,13 @@ const PIPELINES: CollectorPipeline[] = [
 	pipeline('ingress', 'logs', 'Ingress logs', "k8s.namespace.name = 'ingress'", [
 		{ type: 'drop', where: "body CONTAINS 'GET /health'" },
 	]),
+	pipeline(
+		'payments',
+		'logs',
+		'Payments logs',
+		"service.name = 'payments'",
+		PAYMENTS_STEPS,
+	),
 	pipeline('api', 'traces', 'API traces', '', SAMPLE_STEPS),
 	pipeline(
 		'containers',

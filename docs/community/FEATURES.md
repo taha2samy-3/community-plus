@@ -1,6 +1,6 @@
 # What this fork adds
 
-Everything that Community Plus has on top of the MIT-licensed Community Edition of SigNoz `v0.158.0`. Nothing here needs a license. All of it is in `v0.158.0-plus.4`, except the [MCP server](mcp.md), which has its own repository.
+Everything that Community Plus has on top of the MIT-licensed Community Edition of SigNoz `v0.158.0`. Nothing here needs a license. All of it is in `v0.158.0-plus.5`, except the [MCP server](mcp.md), which has its own repository.
 
 - [Login](#login)
 - [Collectors](#collectors)
@@ -51,13 +51,13 @@ Pipelines change data in the collectors, before it is sent and stored. They are 
 
 | Signal | Steps |
 |---|---|
-| Logs | Parse JSON, `key=value` or a regex, set severity and time, set, map, rename and remove fields, mask, drop, keep, sample |
+| Logs | Parse JSON, `key=value`, a regex or Grok, set severity, set the time from any layout, link to a trace, set, map, rename and remove fields, mask, drop, keep, sample |
 | Traces | Set, map, rename and remove fields, mask, drop, keep, and sample whole traces with a percentage for each condition |
 | Metrics | Set, map, rename and remove labels, join the series that become equal, rename metrics, drop, keep |
 
 - **One filter** for each pipeline, in the language of the Explorer, with suggestions in every field.
 - **Live preview:** your own recent data before and after, while you edit, with the step that changed each field.
-- **SigNoz pipelines** for logs, which run on the server, are on the same page below those of the clusters.
+- **SigNoz pipelines** for logs, which run on the server, are on the same page below those of the clusters. **Move from SigNoz** copies them to the collectors as steps.
 
 Dropped data is not stored and cannot be restored.
 

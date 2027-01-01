@@ -518,7 +518,7 @@ func (s *compiledStep) edit(r *Record, resource bool) {
 			s.mask(r)
 		}
 		return
-	case StepParse, StepSeverity, StepTime, StepRenameMetric:
+	case StepParse, StepSeverity, StepTime, StepTrace, StepRenameMetric:
 		if !resource {
 			s.editRecord(r)
 		}
@@ -580,6 +580,10 @@ func (s *compiledStep) editRecord(r *Record) {
 		}
 		return
 	}
+	if s.Type == StepTrace {
+		s.link(r)
+		return
+	}
 	value, ok := r.get(s.from)
 	if !ok {
 		return
@@ -613,7 +617,7 @@ func (s *compiledStep) editRecord(r *Record) {
 			r.SeverityText, r.SeverityNumber = *s.Else, logSeverities[*s.Else]
 		}
 	case StepTime:
-		for _, layout := range timeLayouts[s.Format] {
+		for _, layout := range s.layouts {
 			if layout.re.MatchString(text) {
 				if read, err := layout.read(text); err == nil {
 					r.Timestamp = read
@@ -667,6 +671,9 @@ func changedFields(a, b Record) []string {
 	}
 	add("timestamp", !a.Timestamp.Equal(b.Timestamp))
 	add("severity_text", a.SeverityText != b.SeverityText || a.SeverityNumber != b.SeverityNumber)
+	add("trace_id", a.TraceID != b.TraceID)
+	add("span_id", a.SpanID != b.SpanID)
+	add("trace_flags", a.TraceFlags != b.TraceFlags)
 	add("name", a.Name != b.Name)
 	add("body", a.Body != b.Body)
 	var attributes, resource []string

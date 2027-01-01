@@ -25,6 +25,7 @@ import { getErrorMessage } from '../../utils';
 import ConfirmDialog from '../ConfirmDialog';
 import EmptyState from '../EmptyState';
 import ErrorCallout from '../ErrorCallout';
+import MovePipelines from '../MovePipelines/MovePipelines';
 import PipelineEditor from '../PipelineEditor/PipelineEditor';
 import SettingsTransfer from '../SettingsTransfer/SettingsTransfer';
 import Text from '../Text';
@@ -136,6 +137,9 @@ function SignalPipelines({ signal }: SignalPipelinesProps): JSX.Element {
 					action={
 						<div className={styles.actions}>
 							{addButton}
+							{isAdmin && signal === 'logs' && (
+								<MovePipelines clusters={clusters} here={pipelines} />
+							)}
 							{isAdmin && <SettingsTransfer signal={signal} canExport={false} />}
 						</div>
 					}
@@ -145,6 +149,9 @@ function SignalPipelines({ signal }: SignalPipelinesProps): JSX.Element {
 					<div className={styles.toolbar}>
 						<Text>{PIPELINE_ORDER[signal]}</Text>
 						<div className={styles.actions}>
+							{isAdmin && signal === 'logs' && (
+								<MovePipelines clusters={clusters} here={pipelines} />
+							)}
 							{isAdmin && <SettingsTransfer signal={signal} />}
 							{addButton}
 						</div>

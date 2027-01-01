@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/SigNoz/signoz/pkg/errors"
 )
@@ -165,6 +164,15 @@ func (s *compiledStep) parse(text string) map[string]any {
 		if keyValueRe.MatchString(text) {
 			flattenInto(read, prefix, parseKeyValues(text))
 		}
+	case ParseFormatGrok:
+		if named, err := s.grok.ParseTypedString(text); err == nil {
+			for name, value := range named {
+				if number, ok := value.(int); ok {
+					named[name] = float64(number)
+				}
+			}
+			flattenInto(read, prefix, named)
+		}
 	default:
 		match := s.re.FindStringSubmatch(text)
 		if match == nil {
@@ -249,38 +257,4 @@ func flattenInto(out map[string]any, prefix string, value any) {
 	default:
 		out[prefix] = value
 	}
-}
-
-type timeLayout struct {
-	pattern   string
-	statement string
-	read      func(string) (time.Time, error)
-	re        *regexp.Regexp
-}
-
-func newTimeLayout(pattern, statement string, read func(string) (time.Time, error)) timeLayout {
-	return timeLayout{pattern: pattern, statement: statement, read: read, re: regexp.MustCompile(pattern)}
-}
-
-func unixTime(unit time.Duration) func(string) (time.Time, error) {
-	return func(text string) (time.Time, error) {
-		number, err := strconv.ParseFloat(text, 64)
-		return time.Unix(0, int64(number*float64(unit))).UTC(), err
-	}
-}
-
-// timeLayouts are tried in their order.
-var timeLayouts = map[string][]timeLayout{
-	"iso8601": {
-		newTimeLayout(`^\d{4}-\d\d-\d\dT.*Z$`, `set({log}time, Time({in}, "%Y-%m-%dT%H:%M:%SZ", "UTC"))`, parseISOTime),
-		newTimeLayout(`^\d{4}-\d\d-\d\dT.*[+-]\d\d:\d\d$`, `set({log}time, Time({in}, "%Y-%m-%dT%H:%M:%S%j"))`, parseISOTime),
-	},
-	"unix":    {newTimeLayout(`^\d+([.]\d+)?$`, `set({log}time_unix_nano, Int(Double({in}) * 1000000000.0))`, unixTime(time.Second))},
-	"unix_ms": {newTimeLayout(`^\d+([.]\d+)?$`, `set({log}time_unix_nano, Int(Double({in}) * 1000000.0))`, unixTime(time.Millisecond))},
-	"unix_ns": {newTimeLayout(`^\d+$`, `set({log}time_unix_nano, Int({in}))`, unixTime(time.Nanosecond))},
-}
-
-func parseISOTime(text string) (time.Time, error) {
-	parsed, err := time.Parse(time.RFC3339Nano, text)
-	return parsed.UTC(), err
 }

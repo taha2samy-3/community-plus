@@ -26,6 +26,10 @@ function list(names: (string | undefined)[]): string {
 		: known.join(', ');
 }
 
+function linkFields(step: PipelineStep): (string | undefined)[] {
+	return [step.traceIdFrom, step.spanIdFrom, step.traceFlagsFrom];
+}
+
 function describe(step: PipelineStep): string {
 	const fields = step.fields ?? [];
 	switch (step.type) {
@@ -40,6 +44,8 @@ function describe(step: PipelineStep): string {
 		case 'severity':
 		case 'time':
 			return step.from ? `from ${step.from}` : '';
+		case 'trace':
+			return list(linkFields(step));
 		case 'set':
 			return list(
 				fields.map(({ to, from, value }) => {
@@ -98,7 +104,10 @@ export function missingIn(step: PipelineStep, filter: string): string | null {
 	const fields = step.fields ?? [];
 	switch (step.type) {
 		case 'parse':
-			return step.format === 'regex' && !step.pattern ? 'Enter the regex' : null;
+			if (step.pattern || (step.format !== 'regex' && step.format !== 'grok')) {
+				return null;
+			}
+			return step.format === 'regex' ? 'Enter the regex' : 'Enter the pattern';
 		case 'severity':
 			if (!step.from) {
 				return 'Choose the field with the severity';
@@ -107,7 +116,14 @@ export function missingIn(step: PipelineStep, filter: string): string | null {
 				? null
 				: 'Enter the words of a severity';
 		case 'time':
-			return step.from ? null : 'Choose the field with the time';
+			if (!step.from) {
+				return 'Choose the field with the time';
+			}
+			return step.format === '' ? 'Enter how it is written' : null;
+		case 'trace':
+			return linkFields(step).some(Boolean)
+				? null
+				: 'Choose the field with the trace ID';
 		case 'set':
 			return fields.some(({ to }) => to) ? null : 'Enter a field';
 		case 'map':
@@ -188,6 +204,7 @@ export function touchedFields({ filter, steps }: PipelineSpec): string[] {
 			step.from,
 			step.to,
 			step.type === 'severity' ? 'severity_text' : undefined,
+			...(step.type === 'trace' ? ['trace_id', ...linkFields(step)] : []),
 			...fieldsOf(step.where ?? ''),
 			...(step.rules ?? []).flatMap(({ where }) => fieldsOf(where)),
 			...(step.fields ?? []).flatMap(({ from, to }) => [from, to]),

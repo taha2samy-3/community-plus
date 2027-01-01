@@ -187,7 +187,7 @@ jobs:
           go run ./cmd/community generate authz
           go run ./cmd/community generate config web-settings
           go run ./cmd/community generate config transaction-groups
-          git diff --stat --exit-code
+          git diff --exit-code
 
   js-check:
     runs-on: ubuntu-latest

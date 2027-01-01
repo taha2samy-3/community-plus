@@ -31,6 +31,7 @@ type Record struct {
 	SeverityNumber int               `json:"severityNumber,omitempty"`
 	TraceID        string            `json:"traceId,omitempty"`
 	SpanID         string            `json:"spanId,omitempty"`
+	TraceFlags     int               `json:"traceFlags,omitempty"`
 	Name           string            `json:"name,omitempty"`
 	Kind           string            `json:"kind,omitempty"`
 	StatusCode     string            `json:"statusCode,omitempty"`
