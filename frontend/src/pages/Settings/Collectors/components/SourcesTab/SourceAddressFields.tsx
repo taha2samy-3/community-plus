@@ -71,6 +71,26 @@ function SourceAddressFields({
 					/>
 				</div>
 			)}
+			{kind === 'postgresql' && (
+				<div className={styles.formRow}>
+					<InputField
+						label="Databases"
+						description="Comma-separated names or * wildcards. Leave empty for all."
+						value={values.databases}
+						placeholder="app_db, orders_*"
+						onChange={(e): void => change({ databases: e.target.value })}
+						testId="source-databases"
+					/>
+					<InputField
+						label="Exclude databases"
+						description="Databases to skip, such as system or managed DBs."
+						value={values.excludeDatabases}
+						placeholder="_dodb, postgres"
+						onChange={(e): void => change({ excludeDatabases: e.target.value })}
+						testId="source-exclude-databases"
+					/>
+				</div>
+			)}
 			{address === 'host' && kind !== 'prometheus' && kind !== 'memcached' && (
 				<Checkbox
 					color="primary"

@@ -39,6 +39,8 @@ export function toSourceFormValues(
 		certFile: spec.certFile ?? '',
 		keyFile: spec.keyFile ?? '',
 		tls: spec.tls ?? false,
+		databases: spec.databases?.join(', ') ?? '',
+		excludeDatabases: spec.excludeDatabases?.join(', ') ?? '',
 		paths: spec.paths?.join('\n') ?? '',
 		excludePaths: spec.excludePaths?.join('\n') ?? '',
 		lineStart: spec.lineStart ?? '',
@@ -108,6 +110,15 @@ export function toSourceSpec(
 		spec.secretName = values.secretName || undefined;
 	}
 	switch (kind) {
+		case 'postgresql': {
+			const databases = parseList(values.databases);
+			const excludeDatabases = parseList(values.excludeDatabases);
+			return {
+				...spec,
+				...(databases.length > 0 ? { databases } : {}),
+				...(excludeDatabases.length > 0 ? { excludeDatabases } : {}),
+			};
+		}
 		case 'log_files':
 			return {
 				...spec,

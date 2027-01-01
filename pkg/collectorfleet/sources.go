@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -227,12 +228,12 @@ func (s *service) GetSourceStatus(ctx context.Context, orgID, id valuer.UUID, ra
 		return resp, nil
 	}
 
+	var spec collectorfleettypes.SourceSpec
+	_ = json.Unmarshal([]byte(src.Spec), &spec)
+
 	startMs := uint64(now.Add(-duration).UnixMilli())
 	endMs := uint64(now.UnixMilli())
-	selector := "job=" + strconv.Quote(src.Name)
-	if clusterFilter != "" {
-		selector += `,"k8s.cluster.name"=` + strconv.Quote(clusterFilter)
-	}
+	selector := prometheusStatusSelector(src.Name, spec.Targets, clusterFilter)
 
 	type targetKey struct {
 		cluster  string
@@ -257,6 +258,12 @@ func (s *service) GetSourceStatus(ctx context.Context, orgID, id valuer.UUID, ra
 		}
 		return labelValue(labels, "k8s_cluster_name")
 	}
+	targetLabel := func(labels []*qbtypes.Label) string {
+		if inst := labelValue(labels, instanceLabel); inst != "" {
+			return inst
+		}
+		return labelValue(labels, "instance")
+	}
 
 	var firstErr string
 	if series, qerr := runPromQuery(ctx, q, orgID, startMs, endMs, "up{"+selector+"}"); qerr != nil {
@@ -267,7 +274,7 @@ func (s *service) GetSourceStatus(ctx context.Context, orgID, id valuer.UUID, ra
 			if !ok {
 				continue
 			}
-			t := ensureTarget(clusterLabel(ts.Labels), labelValue(ts.Labels, "instance"))
+			t := ensureTarget(clusterLabel(ts.Labels), targetLabel(ts.Labels))
 			isUp := val >= 1
 			t.Up = &isUp
 			if isUp {
@@ -285,7 +292,7 @@ func (s *service) GetSourceStatus(ctx context.Context, orgID, id valuer.UUID, ra
 			if !ok {
 				continue
 			}
-			t := ensureTarget(clusterLabel(ts.Labels), labelValue(ts.Labels, "instance"))
+			t := ensureTarget(clusterLabel(ts.Labels), targetLabel(ts.Labels))
 			v := val
 			t.ScrapeDurationSeconds = &v
 			t.LastScrapeAt = maxTimePtr(t.LastScrapeAt, tsTime)
@@ -298,7 +305,7 @@ func (s *service) GetSourceStatus(ctx context.Context, orgID, id valuer.UUID, ra
 			if !ok {
 				continue
 			}
-			t := ensureTarget(clusterLabel(ts.Labels), labelValue(ts.Labels, "instance"))
+			t := ensureTarget(clusterLabel(ts.Labels), targetLabel(ts.Labels))
 			v := val
 			t.SamplesScraped = &v
 			t.LastScrapeAt = maxTimePtr(t.LastScrapeAt, tsTime)
@@ -368,6 +375,35 @@ func (s *service) GetSourceStatus(ctx context.Context, orgID, id valuer.UUID, ra
 		resp.Error = firstErr
 	}
 	return resp, nil
+}
+
+// prometheusStatusSelector matches Prometheus metrics stored through OpenTelemetry,
+// where the collector turns instance into service.instance.id and job into service.name.
+// Matching targets via service.instance.id stays accurate even when a pipeline rewrites service.name.
+func prometheusStatusSelector(jobName string, targets []string, clusterFilter string) string {
+	var clean []string
+	for _, t := range targets {
+		if t = strings.TrimSpace(t); t != "" && !slices.Contains(clean, t) {
+			clean = append(clean, t)
+		}
+	}
+	var selector string
+	switch len(clean) {
+	case 0:
+		selector = strconv.Quote("service.name") + "=" + strconv.Quote(jobName)
+	case 1:
+		selector = strconv.Quote(instanceLabel) + "=" + strconv.Quote(clean[0])
+	default:
+		escaped := make([]string, len(clean))
+		for i, t := range clean {
+			escaped[i] = regexp.QuoteMeta(t)
+		}
+		selector = strconv.Quote(instanceLabel) + "=~" + strconv.Quote(strings.Join(escaped, "|"))
+	}
+	if clusterFilter != "" {
+		selector += `,"k8s.cluster.name"=` + strconv.Quote(clusterFilter)
+	}
+	return selector
 }
 
 func runPromQuery(ctx context.Context, q interface {

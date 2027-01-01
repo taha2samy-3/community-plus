@@ -119,7 +119,7 @@ func allSources() []ClusterConfigSource {
 		{Name: "k8s-events", Kind: SourceKindKubernetesEvents},
 		{Name: "objects", Kind: SourceKindKubernetesObjects, Spec: SourceSpec{ScrapeInterval: "60s"}},
 		{Name: "web", Kind: SourceKindHTTPCheck, Spec: SourceSpec{Targets: []string{"https://example.com/a"}, ScrapeInterval: "60s"}},
-		{Name: "pg", Kind: "postgresql", Spec: SourceSpec{Targets: []string{"a:5432", "b:5432"}, Username: "u", SecretName: "db", ScrapeInterval: "60s"}},
+		{Name: "pg", Kind: "postgresql", Spec: SourceSpec{Targets: []string{"a:5432", "b:5432"}, Username: "u", SecretName: "db", ScrapeInterval: "60s", Databases: []string{"orders", "analytics_*"}, ExcludeDatabases: []string{"_dodb"}}},
 		{Name: "my", Kind: "mysql", Spec: SourceSpec{Targets: []string{"a:3306"}, Username: "u", SecretName: "db", ScrapeInterval: "60s"}},
 		{Name: "mongo", Kind: "mongodb", Spec: SourceSpec{Targets: []string{"a:27017"}, Username: "u", SecretName: "db", ScrapeInterval: "60s"}},
 		{Name: "redis", Kind: "redis", Spec: SourceSpec{Targets: []string{"a:6379"}, ScrapeInterval: "60s", TLS: true}},
@@ -210,9 +210,40 @@ func TestBuildClusterConfigs_StepsThatSampleTwiceOrRemoveLabels(t *testing.T) {
 }
 
 func TestNormalizeReceiver(t *testing.T) {
-	_, spec, err := ValidateAndNormalizeSource("postgresql", "pg", SourceSpec{Targets: []string{" a:5432 ", "a:5432"}, Username: "u", SecretName: "s", Paths: []string{"/x"}})
+	_, spec, err := ValidateAndNormalizeSource("postgresql", "pg", SourceSpec{
+		Targets:          []string{" a:5432 ", "a:5432"},
+		Username:         "u",
+		SecretName:       "s",
+		Databases:        []string{" orders ", "orders", "analytics_*"},
+		ExcludeDatabases: []string{" _dodb "},
+		Paths:            []string{"/x"},
+	})
 	require.NoError(t, err)
-	assert.Equal(t, SourceSpec{Targets: []string{"a:5432"}, Username: "u", SecretName: "s", ScrapeInterval: "60s"}, spec)
+	assert.Equal(t, SourceSpec{
+		Targets:          []string{"a:5432"},
+		Username:         "u",
+		SecretName:       "s",
+		ScrapeInterval:   "60s",
+		Databases:        []string{"orders", "analytics_*"},
+		ExcludeDatabases: []string{"_dodb"},
+	}, spec)
+
+	pgYAML, err := BuildSourceYAML(ClusterConfigSource{Kind: "postgresql", Name: "pg", Spec: spec}, "/etc/signoz-secrets/s")
+	require.NoError(t, err)
+	assert.Contains(t, pgYAML, "databases:")
+	assert.Contains(t, pgYAML, "exclude_databases:")
+	assert.Contains(t, pgYAML, "_dodb")
+
+	redisYAML, err := BuildSourceYAML(ClusterConfigSource{Kind: "redis", Name: "cache", Spec: SourceSpec{Targets: []string{"primary:6379", "replica:6379"}, ScrapeInterval: "60s"}}, "")
+	require.NoError(t, err)
+	var redisDoc map[string]any
+	require.NoError(t, yaml.Unmarshal([]byte(redisYAML), &redisDoc))
+	redisRecvs := redisDoc["receivers"].(map[string]any)
+	for _, key := range []string{"redis/cache", "redis/cache/2"} {
+		attrs := redisRecvs[key].(map[string]any)["resource_attributes"].(map[string]any)
+		assert.Equal(t, map[string]any{"enabled": true}, attrs["server.address"])
+		assert.Equal(t, map[string]any{"enabled": true}, attrs["server.port"])
+	}
 	_, spec, err = ValidateAndNormalizeSource(SourceKindWindowsEvents, "w", SourceSpec{})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"Application", "System"}, spec.Channels)
@@ -234,6 +265,8 @@ func TestNormalizeReceiver(t *testing.T) {
 		"variable":           {SourceKindLogFiles, SourceSpec{Paths: []string{"/var/${env:HOME}"}}},
 		"bad line start":     {SourceKindLogFiles, SourceSpec{Paths: []string{"/a"}, LineStart: "("}},
 		"bad namespace":      {SourceKindKubernetesLogs, SourceSpec{Namespaces: []string{"A*"}}},
+		"bad database":       {"postgresql", SourceSpec{Targets: []string{"a:5432"}, Username: "u", SecretName: "s", Databases: []string{"bad name"}}},
+		"bad exclude db":     {"postgresql", SourceSpec{Targets: []string{"a:5432"}, Username: "u", SecretName: "s", ExcludeDatabases: []string{"${env:DB}"}}},
 		"short interval":     {SourceKindHostMetrics, SourceSpec{ScrapeInterval: "1s"}},
 	} {
 		_, _, err := ValidateAndNormalizeSource(test.kind, "x", test.spec)

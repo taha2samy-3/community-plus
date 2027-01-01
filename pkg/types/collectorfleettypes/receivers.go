@@ -95,7 +95,14 @@ var receiverKinds = map[string]receiverKind{
 	"postgresql": {
 		receiver: "postgresql", signal: PipelineSignalMetrics, runs: runsOnce, address: addressHost, login: loginPassword,
 		config: func(spec SourceSpec, target, password string) map[string]any {
-			return withLogin(map[string]any{"endpoint": EscapeCollectorDollar(target), "tls": tlsOf(spec)}, spec, password)
+			cfg := withLogin(map[string]any{"endpoint": EscapeCollectorDollar(target), "tls": tlsOf(spec)}, spec, password)
+			if len(spec.Databases) > 0 {
+				cfg["databases"] = escapeSlice(spec.Databases)
+			}
+			if len(spec.ExcludeDatabases) > 0 {
+				cfg["exclude_databases"] = escapeSlice(spec.ExcludeDatabases)
+			}
+			return cfg
 		},
 	},
 	"mysql": {
@@ -113,7 +120,14 @@ var receiverKinds = map[string]receiverKind{
 	"redis": {
 		receiver: "redis", signal: PipelineSignalMetrics, runs: runsOnce, address: addressHost, login: loginOptional,
 		config: func(spec SourceSpec, target, password string) map[string]any {
-			return withLogin(map[string]any{"endpoint": EscapeCollectorDollar(target), "tls": tlsOf(spec)}, spec, password)
+			return withLogin(map[string]any{
+				"endpoint": EscapeCollectorDollar(target),
+				"tls":      tlsOf(spec),
+				"resource_attributes": map[string]any{
+					"server.address": map[string]any{"enabled": true},
+					"server.port":    map[string]any{"enabled": true},
+				},
+			}, spec, password)
 		},
 	},
 	"memcached": {
@@ -141,6 +155,7 @@ var receiverKinds = map[string]receiverKind{
 var (
 	namespacePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	channelPattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ./_-]{0,255}$`)
+	databasePattern  = regexp.MustCompile(`^[A-Za-z0-9_.*-]{1,128}$`)
 )
 
 // SourceKindOf fills in the kind of requests from before there were several.
@@ -193,6 +208,13 @@ func normalizeReceiver(kind string, spec SourceSpec) (SourceSpec, error) {
 		}
 	}
 	switch kind {
+	case "postgresql":
+		if out.Databases, err = cleanNames(spec.Databases, databasePattern, "database"); err != nil {
+			return SourceSpec{}, err
+		}
+		if out.ExcludeDatabases, err = cleanNames(spec.ExcludeDatabases, databasePattern, "database"); err != nil {
+			return SourceSpec{}, err
+		}
 	case SourceKindLogFiles:
 		if out.Paths, err = cleanPaths(spec.Paths); err != nil {
 			return SourceSpec{}, err

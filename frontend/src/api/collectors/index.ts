@@ -113,6 +113,8 @@ export interface SourceSpec {
 	keyFile?: string;
 	labels?: Record<string, string>;
 	tls?: boolean;
+	databases?: string[];
+	excludeDatabases?: string[];
 	paths?: string[];
 	excludePaths?: string[];
 	lineStart?: string;
