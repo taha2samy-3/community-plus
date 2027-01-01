@@ -1,6 +1,7 @@
 package collectorfleet
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -180,11 +181,14 @@ func TestSettings_RefusesAFileThatWouldNotWork(t *testing.T) {
 		"bad rule":             {`{version: 1, pipelines: [{signal: logs, name: p, allClusters: true, logRules: [{type: drop_log, bodyMatch: "("}]}]}`, `logs pipeline "p"`},
 		"bad cluster":          {`{version: 1, clusters: [{name: first}, {name: second, dataEndpoint: nope}]}`, `cluster "second"`},
 		"on without clusters":  {`{version: 1, pipelines: [{signal: logs, name: p, enabled: true, logRules: [{type: drop_log, bodyMatch: x}]}]}`, "must have clusters"},
+		"file name twice":      {`{version: 1, secrets: [{name: a, kind: k8s, fileName: x}, {name: b, kind: k8s, fileName: x}]}`, "same file name"},
+		"password in a target": {`{version: 1, sources: [{name: s, spec: {targets: ["u:hunter2@a:1"]}}]}`, "cannot have a username or password"},
 		"rules of another one": {`{version: 1, pipelines: [{signal: logs, name: p, enabled: false, metricRules: [{type: drop_metric, match: x}]}]}`, "can only have rules for logs"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := svc.ImportSettings(t.Context(), org, "importer", &collectorfleettypes.SettingsImportRequest{YAML: test.yaml, DryRun: true})
 			require.ErrorContains(t, err, test.message)
+			assert.NotContains(t, err.Error(), "hunter2")
 		})
 	}
 }
@@ -239,6 +243,12 @@ sources:
 	_, err = svc.ImportSettings(ctx, org, "importer", early)
 	require.ErrorContains(t, err, "before you apply")
 
+	saved, err := svc.ImportSettings(ctx, org, "importer", &collectorfleettypes.SettingsImportRequest{
+		YAML: `{version: 1, secrets: [{name: padded, kind: " UI ", fileName: padded}]}`, SecretValues: map[string]string{"padded": "x"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"padded"}, saved.MissingSecrets)
+
 	svc.SetSecretCipher(nil)
 	early.YAML = `{version: 1, secrets: [{name: new, kind: ui, fileName: new}]}`
 	_, err = svc.ImportSettings(ctx, org, "importer", early)
@@ -277,5 +287,19 @@ func TestMergeOrder(t *testing.T) {
 		got, _ := json.Marshal(mergeOrder(test.current, test.imported))
 		want, _ := json.Marshal(test.want)
 		assert.JSONEq(t, string(want), string(got))
+	}
+}
+
+type postgresError struct{ state string }
+
+func (postgresError) Error() string      { return "could not serialize access" }
+func (e postgresError) SQLState() string { return e.state }
+
+func TestRunInTx_ConcurrentChangeIsAConflict(t *testing.T) {
+	svc, _, _, _ := newTestFleet(t)
+	for state, conflict := range map[string]bool{"40001": true, "40P01": true, "23505": false} {
+		err := svc.(*service).store.RunInTx(t.Context(), func(context.Context) error { return postgresError{state} })
+		require.Error(t, err)
+		assert.Equal(t, conflict, errors.Ast(err, errors.TypeAlreadyExists), state)
 	}
 }

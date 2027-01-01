@@ -134,8 +134,10 @@ func TestLogRuleProcessors(t *testing.T) {
 	assert.Contains(t, processors[3].Config["log_statements"],
 		`set(log.attributes["sampling.threshold"], log.attributes["signoz.sampling.saved.sampling.threshold"]) where log.attributes["signoz.sampling.saved.sampling.threshold"] != nil`)
 	assert.Equal(t, true, processors[4].Config["redact_all_types"])
-	assert.Contains(t, processors[1].Config["log_statements"],
-		`set(log.attributes["signoz.sampling.percent"], Double("2.5")) where log.attributes["signoz.sampling.percent"] == nil and IsMatch(log.body, "noise")`)
+	statements := processors[1].Config["log_statements"].([]string)
+	assert.Equal(t, `set(log.cache["percent"], Double("2.5")) where log.cache["percent"] == nil and IsMatch(log.body, "noise")`, statements[1],
+		"the rule sees the attributes that the sampler replaces")
+	assert.Equal(t, `set(log.attributes["signoz.sampling.percent"], log.cache["percent"]) where log.cache["percent"] != nil`, statements[len(statements)-1])
 	assert.Equal(t, []string{"a$$"}, processors[4].Config["blocked_values"])
 	assert.Empty(t, LogRuleProcessors(nil))
 }

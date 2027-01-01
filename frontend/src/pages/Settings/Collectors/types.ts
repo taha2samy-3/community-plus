@@ -141,6 +141,8 @@ export interface UseSettingsImportReturn {
 	clusters: Record<string, string>;
 	secretValues: Record<string, string>;
 	isPreviewing: boolean;
+	/** The result is the one of an earlier choice. */
+	isOutdated: boolean;
 	isSaving: boolean;
 	missing: string | null;
 	error: string | null;

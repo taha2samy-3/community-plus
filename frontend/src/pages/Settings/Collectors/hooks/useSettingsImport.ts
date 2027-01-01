@@ -53,6 +53,7 @@ export function useSettingsImport(
 		text,
 		setText,
 		isPreviewing: preview.isFetching,
+		isOutdated: preview.isPreviousData,
 		isSaving: isLoading,
 		missing,
 		error: failure

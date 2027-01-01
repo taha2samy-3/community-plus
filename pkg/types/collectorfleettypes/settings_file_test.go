@@ -62,3 +62,9 @@ func TestSettingsFile_IsNotExportedWithAPassword(t *testing.T) {
 		assert.NotContains(t, err.Error(), "hunter2")
 	}
 }
+
+func TestSettingsFile_RefusesAStoredTargetWithAPassword(t *testing.T) {
+	err := SettingsFile{Sources: []SettingsSource{{Name: "api", Spec: PrometheusSourceSpec{Targets: []string{"api:1", "u:hunter2@api:2"}}}}}.Validate()
+	require.ErrorContains(t, err, `source "api"`)
+	assert.NotContains(t, err.Error(), "hunter2")
+}

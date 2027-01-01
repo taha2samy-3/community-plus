@@ -3,6 +3,7 @@ package collectorfleet
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"time"
 
 	"github.com/SigNoz/signoz/pkg/errors"
@@ -79,6 +80,11 @@ type InstanceHeartbeat struct {
 	SeenAt      time.Time
 }
 
+const (
+	postgresSerializationFailure = "40001"
+	postgresDeadlock             = "40P01"
+)
+
 type sqlStore struct {
 	sqlstore sqlstore.SQLStore
 }
@@ -88,7 +94,12 @@ func NewStore(store sqlstore.SQLStore) Store {
 }
 
 func (s *sqlStore) RunInTx(ctx context.Context, cb func(ctx context.Context) error) error {
-	return s.sqlstore.RunInTxCtx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable}, cb)
+	err := s.sqlstore.RunInTxCtx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable}, cb)
+	var state interface{ SQLState() string }
+	if errors.As(err, &state) && slices.Contains([]string{postgresSerializationFailure, postgresDeadlock}, state.SQLState()) {
+		return errors.Wrapf(err, errors.TypeAlreadyExists, errors.CodeAlreadyExists, "the settings changed at the same time, so try again")
+	}
+	return err
 }
 
 func (s *sqlStore) CreateCluster(ctx context.Context, cluster *collectorfleettypes.CollectorCluster) error {
