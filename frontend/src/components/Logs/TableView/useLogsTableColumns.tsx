@@ -88,7 +88,7 @@ export function useLogsTableColumns({
 			id: buildCompositeKey(f.name, f.type, f.dataType),
 			header: f.name,
 			accessorFn: (log): unknown =>
-				getLogFieldValue(log, f.name, isBodyJsonEnabled),
+				getLogFieldValue(log, f.name, isBodyJsonEnabled, f.type),
 			enableRemove: true,
 			width: { min: 192 },
 			cell: ({ value }): ReactElement => (

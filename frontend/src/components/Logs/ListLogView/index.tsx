@@ -253,14 +253,19 @@ function ListLogView({
 							{updatedSelecedFields
 								.filter((field) => !['timestamp', 'body'].includes(field.name))
 								.map((field) => {
-									const value = getLogFieldValue(logData, field.name, isBodyJsonEnabled);
+									const value = getLogFieldValue(
+										logData,
+										field.name,
+										isBodyJsonEnabled,
+										field.type,
+									);
 									if (value == null) {
 										return null;
 									}
 									const queryValue = isScalarFieldValue(value) ? value : undefined;
 									return (
 										<LogSelectedField
-											key={field.name}
+											key={`${field.type}:${field.name}`}
 											fieldKey={field.name}
 											fieldValue={queryValue ?? coerceToString(value)}
 											onAddToQuery={queryValue === undefined ? undefined : onAddToQuery}

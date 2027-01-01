@@ -60,7 +60,9 @@ function RawLogView({
 
 	const attributesValues = updatedSelecedFields
 		.filter((field) => !['timestamp', 'body'].includes(field.name))
-		.map((field) => getLogFieldValue(data, field.name, isBodyJsonEnabled))
+		.map((field) =>
+			getLogFieldValue(data, field.name, isBodyJsonEnabled, field.type),
+		)
 		.filter((attribute) => {
 			// loadash isEmpty doesnot work with numbers
 			if (isNumber(attribute) || isBoolean(attribute)) {
