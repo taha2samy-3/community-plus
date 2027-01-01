@@ -21,6 +21,8 @@ Settings go into a file named `.env` next to `compose.yaml`:
 |---|---|---|
 | `EXTERNAL_URL` | `http://localhost:8080` | The address that people open. Used in links and for single sign-on |
 | `PORT` | `8080` | Port of the web interface |
+| `LISTEN_ADDRESS` | `127.0.0.1` | Who can open the web interface. `0.0.0.0` is every computer that reaches this one |
+| `OTLP_LISTEN_ADDRESS` | `127.0.0.1` | Who can send data to ports 4317 and 4318 |
 | `VERSION` | the release of the file | Image tag |
 
 Secrets that you type under Settings → Collectors are encrypted with a key that the first start creates. Keep a copy of it apart from the database backup, because nobody can read the secrets without it:
@@ -29,7 +31,11 @@ Secrets that you type under Settings → Collectors are encrypted with a key tha
 docker compose exec signoz cat /keys/collector-secrets
 ```
 
-Before you open the server to a network, put a reverse proxy with HTTPS in front of port 8080, and limit who can reach ports 4317 and 4318: the collector has no login.
+At first only this computer can use the three ports. To open the server to a network:
+
+1. Create the first account before anything else, because whoever does it is the administrator.
+2. Put a reverse proxy with HTTPS in front of port 8080. On the same computer it needs no change. Set `LISTEN_ADDRESS` only if it runs on another one.
+3. To receive data from other computers or containers, set `OTLP_LISTEN_ADDRESS` to an address that they reach, and limit with a firewall who can: the collector has no login.
 
 ## Switch from SigNoz
 
@@ -45,7 +51,7 @@ Features that need a SigNoz licence stop working. To go back, restore the backup
 ## Upgrade
 
 1. Read the release notes and back up the database, as above.
-2. Download the new `compose.yaml`, or change the image tag.
+2. Download the new `compose.yaml`, or change the image tag. Files after `v0.158.0-plus.1` listen only on `127.0.0.1`: if other computers use the ports, set `LISTEN_ADDRESS` and `OTLP_LISTEN_ADDRESS`.
 3. Run `docker compose up -d`.
 
 ## Remove
