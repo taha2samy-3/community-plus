@@ -36,7 +36,7 @@ function summarize(
 	const changed = diffs.filter(
 		({ steps, dropped, older }) => !older && !dropped && steps?.length,
 	).length;
-	const newest = `Of the newest ${beforeCount} logs, ${droppedCount} are dropped and ${changed} changed.`;
+	const newest = `Of the newest ${beforeCount} logs, ${droppedCount} dropped and ${changed} changed.`;
 	if (!effect) {
 		return newest;
 	}

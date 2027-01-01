@@ -399,7 +399,7 @@ func TestPreview_RunsTheSavedPipelinesInTheirOrder(t *testing.T) {
 	svc.SetQuerier(&queriertest.MockQuerier{
 		QueryRangeFunc: func(_ context.Context, _ valuer.UUID, req *qbtypes.QueryRangeRequest) (*qbtypes.QueryRangeResponse, error) {
 			spec := req.CompositeQuery.Queries[0].Spec.(qbtypes.QueryBuilderQuery[qbtypes.LogAggregation])
-			if spec.Filter.Expression != "resource.service.name = 'a'" {
+			if !strings.HasSuffix(spec.Filter.Expression, "resource.service.name = 'a' AND resource.k8s.cluster.name IN ('eu')") {
 				return &qbtypes.QueryRangeResponse{}, nil
 			}
 			return &qbtypes.QueryRangeResponse{Data: qbtypes.QueryData{Results: []any{&qbtypes.RawData{Rows: []*qbtypes.RawRow{{
@@ -422,9 +422,60 @@ func TestPreview_RunsTheSavedPipelinesInTheirOrder(t *testing.T) {
 	assert.Contains(t, resp.Notes, `Rule 1 of "Clean logs" already runs and drops some logs, so no new ones arrive. Older ones are shown instead.`)
 	assert.Empty(t, older(us.ID.StringValue()).Diffs, "the rule does not run there")
 
+	require.NoError(t, fleet.store.UpdateConfigVersionStateByID(ctx, latest.ID, collectorfleettypes.VersionStateApplied, now))
+	_, err = svc.UpdatePipeline(ctx, org, valuer.MustNewUUID(clean), "u", &collectorfleettypes.UpdatablePipeline{Name: "Clean logs", Enabled: true, LogRules: dropB, ClusterIDs: []string{eu.ID.StringValue()}})
+	require.NoError(t, err)
+	_, err = svc.ApplyClusterConfig(ctx, org, "admin", eu.ID)
+	require.NoError(t, err)
+	require.Len(t, older(eu.ID.StringValue()).Diffs, 1, "the collectors still run the rule from before the edit")
+
 	require.NoError(t, fleet.store.MarkConfigVersionSent(ctx, latest.ID, now))
 	_, err = svc.UpdateCluster(ctx, org, eu.ID, &collectorfleettypes.UpdatableCluster{Name: "europe"})
 	require.NoError(t, err)
-	resp = preview(collectorfleettypes.PreviewTarget{Name: "New"}, ok, log("eu", "a", "x"), log("europe", "a", "x"))
+	resp = preview(collectorfleettypes.PreviewTarget{Name: "New"}, ok, log("eu", "b", "x"), log("europe", "b", "x"))
 	assert.Equal(t, 2, resp.DroppedCount, "the pipeline also runs on data with the former name")
+
+	sample := []collectorfleettypes.LogProcessingRule{{Type: collectorfleettypes.LogRuleSample, SamplePercent: 0.0001}}
+	sampling := create("Sample", true, "", sample...)
+	_, err = svc.ApplyClusterConfig(ctx, org, "admin", eu.ID)
+	require.NoError(t, err)
+	latest, err = fleet.store.GetLatestConfigVersion(ctx, eu.ID)
+	require.NoError(t, err)
+	require.NoError(t, fleet.store.UpsertInstance(ctx, InstanceHeartbeat{
+		ClusterID: eu.ID, InstanceUID: "one", State: collectorfleettypes.StateConnected, HasHealth: true,
+		ConfigHash: latest.DeliveryHash(), ConfigState: collectorfleettypes.VersionStateApplied, SeenAt: now,
+	}))
+	plan, err := planPreview(ctx, fleet, org, previewRequest[collectorfleettypes.LogProcessingRule]{
+		signal: "logs", target: &collectorfleettypes.PreviewTarget{ID: sampling}, draft: sample,
+		saved:   func(r collectorfleettypes.ClusterRules) []collectorfleettypes.LogProcessingRule { return r.Logs },
+		dropped: collectorfleettypes.LogProcessingRule.DroppedFilter,
+	})
+	require.NoError(t, err)
+	edited := plan.pipelines[len(plan.pipelines)-1]
+	assert.True(t, edited.Done("europe", sample[0]))
+	assert.True(t, edited.Done("eu", sample[0]), "stored logs keep the former name of their cluster")
+	assert.False(t, edited.Done("us", sample[0]))
+}
+
+func TestPreview_LooksForOlderSamplesOnlyWhenNeeded(t *testing.T) {
+	start := time.Date(2027, 1, 8, 0, 0, 0, 0, time.UTC)
+	plan := previewPlan[string]{running: []runningDrop{{pipeline: "a", rule: 1, filter: "a"}, {pipeline: "b", rule: 2, filter: "b", isEdited: true}}}
+	var asked []string
+	fetch := func(filter string, from, to time.Time) ([]string, error) {
+		asked = append(asked, filter+" "+from.Format("02")+"-"+to.Format("02"))
+		if filter == "a" {
+			return []string{"old"}, nil
+		}
+		return nil, nil
+	}
+
+	found, _ := olderSamples(plan, "logs", false, start, fetch)
+	assert.Empty(t, found)
+	assert.Equal(t, []string{"b 07-08", "b 01-07"}, asked, "only the edited rule, and the longer range without the first one")
+
+	asked = nil
+	found, notes := olderSamples(plan, "logs", true, start, fetch)
+	assert.Equal(t, []string{"old"}, found)
+	assert.Len(t, notes, 2)
+	assert.Equal(t, []string{"a 07-08", "b 07-08", "b 01-07"}, asked)
 }

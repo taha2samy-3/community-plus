@@ -28,8 +28,8 @@ func (s *service) PreviewMetricsRules(ctx context.Context, orgID valuer.UUID, re
 
 	plan, err := planPreview(ctx, s, orgID, previewRequest[collectorfleettypes.MetricProcessingRule]{
 		signal: collectorfleettypes.PipelineSignalMetrics, target: req.Pipeline, clusterIDs: req.ClusterIDs, draft: req.Rules,
-		saved: func(p collectorfleettypes.GettablePipeline) []collectorfleettypes.MetricProcessingRule {
-			return p.MetricRules
+		saved: func(r collectorfleettypes.ClusterRules) []collectorfleettypes.MetricProcessingRule {
+			return r.Metrics
 		},
 		dropped: func(r collectorfleettypes.MetricProcessingRule) string {
 			if r.Type == collectorfleettypes.MetricRuleDropMetric {
@@ -148,7 +148,7 @@ func (s *service) PreviewMetricsRules(ctx context.Context, orgID valuer.UUID, re
 		return nil, err
 	}
 	resp.Notes = append(resp.Notes, clusterNotes(clusterNote)...)
-	_, notes := olderSamples(plan, "metrics", len(samples) == 0, func(string) ([]collectorfleettypes.MetricSample, error) { return nil, nil })
+	_, notes := olderSamples(plan, "metrics", len(samples) == 0, now, func(string, time.Time, time.Time) ([]collectorfleettypes.MetricSample, error) { return nil, nil })
 	resp.Notes = append(resp.Notes, notes...)
 	return resp, nil
 }
@@ -201,14 +201,19 @@ func (s *service) inClusters(ctx context.Context, orgID valuer.UUID, ids []strin
 	if err != nil {
 		return "", nil, err
 	}
-	for i, name := range names {
-		names[i] = collectorfleettypes.QuoteFilterValue(name)
-	}
-	chosen := "resource.k8s.cluster.name IN (" + strings.Join(names, ", ") + ")"
+	chosen := clusterFilter(names)
 	if filter != "" {
 		chosen = filter + " AND " + chosen
 	}
 	return chosen, clusterNotes(note), nil
+}
+
+func clusterFilter(names []string) string {
+	quoted := make([]string, len(names))
+	for i, name := range names {
+		quoted[i] = collectorfleettypes.QuoteFilterValue(name)
+	}
+	return "resource.k8s.cluster.name IN (" + strings.Join(quoted, ", ") + ")"
 }
 
 func clusterNotes(note string) []string {
@@ -225,8 +230,8 @@ func (s *service) PreviewTracesRules(ctx context.Context, orgID valuer.UUID, req
 	limit := collectorfleettypes.NormalizePreviewLimit(req.Limit)
 	plan, err := planPreview(ctx, s, orgID, previewRequest[collectorfleettypes.TraceProcessingRule]{
 		signal: collectorfleettypes.PipelineSignalTraces, target: req.Pipeline, clusterIDs: req.ClusterIDs, draft: req.Rules,
-		saved: func(p collectorfleettypes.GettablePipeline) []collectorfleettypes.TraceProcessingRule {
-			return p.TraceRules
+		saved: func(r collectorfleettypes.ClusterRules) []collectorfleettypes.TraceProcessingRule {
+			return r.Traces
 		},
 		dropped: collectorfleettypes.TraceProcessingRule.DroppedFilter,
 	})
@@ -307,11 +312,11 @@ func (s *service) PreviewTracesRules(ctx context.Context, orgID valuer.UUID, req
 		return nil, err
 	}
 	resp.Notes = append(resp.Notes, notes...)
-	older, notes := olderSamples(plan, "spans", len(spans) == 0, func(dropped string) ([]collectorfleettypes.TraceSampleSpan, error) {
+	older, notes := olderSamples(plan, "spans", len(spans) == 0, start, func(dropped string, from, to time.Time) ([]collectorfleettypes.TraceSampleSpan, error) {
 		if filter != "" {
 			dropped = filter + " AND " + dropped
 		}
-		return fetch(dropped, now.Add(-olderSampleRange), start, olderSampleLimit)
+		return fetch(dropped, from, to, olderSampleLimit)
 	})
 	resp.Notes = append(resp.Notes, notes...)
 	past, err := simulate(older, "")

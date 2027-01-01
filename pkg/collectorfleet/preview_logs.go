@@ -20,8 +20,8 @@ func (s *service) PreviewLogsRules(ctx context.Context, orgID valuer.UUID, req *
 	limit := collectorfleettypes.NormalizePreviewLimit(req.Limit)
 	plan, err := planPreview(ctx, s, orgID, previewRequest[collectorfleettypes.LogProcessingRule]{
 		signal: collectorfleettypes.PipelineSignalLogs, target: req.Pipeline, clusterIDs: req.ClusterIDs, draft: req.Rules,
-		saved: func(p collectorfleettypes.GettablePipeline) []collectorfleettypes.LogProcessingRule {
-			return p.LogRules
+		saved: func(r collectorfleettypes.ClusterRules) []collectorfleettypes.LogProcessingRule {
+			return r.Logs
 		},
 		dropped: collectorfleettypes.LogProcessingRule.DroppedFilter,
 	})
@@ -72,9 +72,9 @@ func (s *service) PreviewLogsRules(ctx context.Context, orgID valuer.UUID, req *
 		return nil, err
 	}
 	resp.Notes = append(resp.Notes, notes...)
-	older, notes := olderSamples(plan, "logs", len(logs) == 0, func(dropped string) ([]collectorfleettypes.LogSample, error) {
+	older, notes := olderSamples(plan, "logs", len(logs) == 0, query.start, func(dropped string, from, to time.Time) ([]collectorfleettypes.LogSample, error) {
 		past := query
-		past.start, past.end = query.end.Add(-olderSampleRange), query.start
+		past.start, past.end = from, to
 		past.base = past.filter(dropped).Expression
 		return past.newest(ctx, olderSampleLimit)
 	})

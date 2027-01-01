@@ -114,6 +114,8 @@ type CollectorConfigVersion struct {
 	// What the collectors put on their data with this version. Settings can change later.
 	ClusterName   string            `bun:"cluster_name,type:text"`
 	ClusterLabels map[string]string `bun:"cluster_labels,type:text"`
+	// PipelineRules holds the rules of Pipelines, because saved ones can change later.
+	PipelineRules []VersionPipeline `bun:"pipeline_rules,type:text"`
 }
 
 // DeliveryHash identifies this version to the collectors. A retry or a restore has the

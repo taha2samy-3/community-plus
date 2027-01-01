@@ -308,7 +308,7 @@ describe('SignalPipelines', () => {
 		await user.click(screen.getByTestId('preview-run'));
 
 		expect(await screen.findByTestId('preview-summary')).toHaveTextContent(
-			'12,000 logs of the last 15m become 3,000 (75% fewer). This pipeline alone. Of the newest 2 logs, 1 are dropped and 1 changed.',
+			'12,000 logs of the last 15m become 3,000 (75% fewer). This pipeline alone. Of the newest 2 logs, 1 dropped and 1 changed.',
 		);
 		expect(screen.getByText('paid by ****')).toBeInTheDocument();
 		expect(
@@ -339,17 +339,15 @@ describe('SignalPipelines', () => {
 		api.listPipelines.mockResolvedValue([
 			{ ...pipeline, signal: 'logs', logRules: [first, second] },
 		]);
+		const onEditingChange = jest.fn();
 		render(
-			<SignalPipelines signal="logs">
-				<p>in SigNoz</p>
-			</SignalPipelines>,
+			<SignalPipelines signal="logs" onEditingChange={onEditingChange} />,
 			undefined,
 			{ role: USER_ROLES.ADMIN },
 		);
 
-		await expect(screen.findByText('in SigNoz')).resolves.toBeInTheDocument();
 		await user.click(await screen.findByTestId('pipeline-open-no-pods'));
-		expect(screen.queryByText('in SigNoz')).not.toBeInTheDocument();
+		expect(onEditingChange).toHaveBeenLastCalledWith(true);
 		await user.click(screen.getByLabelText('Move rule 1 up'));
 		await user.click(screen.getByLabelText('Move rule 2 up'));
 		await user.click(screen.getByTestId('preview-run'));
@@ -360,6 +358,8 @@ describe('SignalPipelines', () => {
 				rules: [second, first],
 			}),
 		);
+		await user.click(screen.getByText('Cancel'));
+		expect(onEditingChange).toHaveBeenLastCalledWith(false);
 	});
 
 	it('lets a viewer look and try, but not change', async () => {

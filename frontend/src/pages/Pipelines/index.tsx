@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from 'react-query';
 import * as Sentry from '@sentry/react';
@@ -35,6 +35,7 @@ const pipelineRefetchInterval = (
 function Pipelines(): JSX.Element {
 	const { t } = useTranslation('common');
 	const { notifications } = useNotifications();
+	const [isEditing, setIsEditing] = useState(false);
 	const {
 		isLoading,
 		data: pipelineData,
@@ -55,21 +56,24 @@ function Pipelines(): JSX.Element {
 				label: `Pipelines`,
 				children: (
 					<div className="pipeline-tabs-list">
-						<SignalPipelines signal="logs">
-							<section className="pipeline-tabs-signoz" data-testid="signoz-pipelines">
-								<Text strong color="main">
-									In SigNoz
-								</Text>
-								<Text>
-									These run next, on every log that reaches SigNoz. Changes start when
-									you save them.
-								</Text>
-								<PipelinePage
-									refetchPipelineLists={refetchPipelineLists}
-									pipelineData={pipelineData?.payload as Pipeline}
-								/>
-							</section>
-						</SignalPipelines>
+						<SignalPipelines signal="logs" onEditingChange={setIsEditing} />
+						<section
+							className="pipeline-tabs-signoz"
+							hidden={isEditing}
+							data-testid="signoz-pipelines"
+						>
+							<Text strong color="main">
+								In SigNoz
+							</Text>
+							<Text>
+								These run next, on every log that reaches SigNoz. Changes start when you
+								save them.
+							</Text>
+							<PipelinePage
+								refetchPipelineLists={refetchPipelineLists}
+								pipelineData={pipelineData?.payload as Pipeline}
+							/>
+						</section>
 					</div>
 				),
 			},
@@ -81,7 +85,7 @@ function Pipelines(): JSX.Element {
 				),
 			},
 		],
-		[pipelineData?.payload, refetchPipelineLists],
+		[isEditing, pipelineData?.payload, refetchPipelineLists],
 	);
 
 	useEffect(() => {

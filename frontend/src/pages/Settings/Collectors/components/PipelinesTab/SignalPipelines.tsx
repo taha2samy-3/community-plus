@@ -1,4 +1,4 @@
-import { ReactNode, useState } from 'react';
+import { useState } from 'react';
 import { Plus } from '@signozhq/icons';
 import { Button } from '@signozhq/ui/button';
 import { Skeleton } from '@signozhq/ui/skeleton';
@@ -33,18 +33,22 @@ import styles from '../../Collectors.module.scss';
 
 interface SignalPipelinesProps {
 	signal: PipelineSignal;
-	/** Shown below the list, and hidden while a pipeline is open. */
-	children?: ReactNode;
+	/** Lets a page hide what is beside the list while a pipeline is open. */
+	onEditingChange?: (isEditing: boolean) => void;
 }
 
 /** The saved rules of one signal, and what became of them in each cluster. */
 function SignalPipelines({
 	signal,
-	children,
+	onEditingChange,
 }: SignalPipelinesProps): JSX.Element {
 	const { user } = useAppContext();
 	const isAdmin = user.role === USER_ROLES.ADMIN;
 	const [editing, setEditing] = useState<CollectorPipeline | 'new' | null>(null);
+	const edit = (next: CollectorPipeline | 'new' | null): void => {
+		setEditing(next);
+		onEditingChange?.(next !== null);
+	};
 	const [deleting, setDeleting] = useState<CollectorPipeline | null>(null);
 	const { data: clusters, error: clustersError } = useClusters();
 	const { data: pipelines, error: pipelinesError } = usePipelines(signal);
@@ -66,12 +70,7 @@ function SignalPipelines({
 	);
 
 	if (!pipelines || !clusters) {
-		return (
-			<div className={styles.stack}>
-				{error ? errorCallout : <Skeleton active paragraph={{ rows: 4 }} />}
-				{children}
-			</div>
-		);
+		return error ? errorCallout : <Skeleton active paragraph={{ rows: 4 }} />;
 	}
 
 	if (editing) {
@@ -81,7 +80,7 @@ function SignalPipelines({
 				pipeline={editing === 'new' ? null : editing}
 				clusters={clusters}
 				isAdmin={isAdmin}
-				onClose={(): void => setEditing(null)}
+				onClose={(): void => edit(null)}
 			/>
 		);
 	}
@@ -98,7 +97,7 @@ function SignalPipelines({
 			color="primary"
 			size="sm"
 			prefix={isAdmin ? <Plus size={14} /> : undefined}
-			onClick={(): void => setEditing('new')}
+			onClick={(): void => edit('new')}
 			testId="add-pipeline"
 		>
 			{isAdmin ? 'Add pipeline' : 'Try rules'}
@@ -176,7 +175,7 @@ function SignalPipelines({
 										isAdmin={isAdmin}
 										isMoving={isMoving}
 										onMove={(by): void => move(index, by)}
-										onOpen={(): void => setEditing(pipeline)}
+										onOpen={(): void => edit(pipeline)}
 										onDelete={(): void => setDeleting(pipeline)}
 									/>
 								))}
@@ -185,7 +184,6 @@ function SignalPipelines({
 					</div>
 				</>
 			)}
-			{children}
 			{deleting && (
 				<ConfirmDialog
 					title={`Delete ${deleting.name}`}
