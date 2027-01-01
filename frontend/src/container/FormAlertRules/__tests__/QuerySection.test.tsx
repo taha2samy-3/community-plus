@@ -6,6 +6,7 @@ import type { QueryBuilderProps } from 'container/QueryBuilder/QueryBuilder.inte
 import type { useKeyboardHotkeys } from 'hooks/hotkeys/useKeyboardHotkeys';
 import { EQueryType } from 'types/common/dashboard';
 import { DataSource } from 'types/common/queryBuilder';
+import { USER_ROLES } from 'types/roles';
 import type { IAppContext } from 'providers/App/types';
 
 import QuerySection from '../QuerySection';
@@ -48,6 +49,7 @@ const renderQuerySection = (
 	alertType: AlertTypes,
 	queryCategory: EQueryType,
 	appContextOverrides?: Partial<IAppContext>,
+	role?: string,
 ): void => {
 	render(
 		<QuerySection
@@ -65,7 +67,7 @@ const renderQuerySection = (
 			ruleId=""
 		/>,
 		undefined,
-		{ appContextOverrides },
+		{ appContextOverrides, ...(role ? { role } : {}) },
 	);
 };
 
@@ -142,13 +144,29 @@ describe('FormAlertRules QuerySection', () => {
 		);
 	});
 
-	it('hides the audit source on an install without audit logs', () => {
+	it('offers the audit source for admins on community installs without a license', () => {
 		renderQuerySection(AlertTypes.LOGS_BASED_ALERT, EQueryType.QUERY_BUILDER, {
 			activeLicense: null,
 		});
 
 		expect(mockQueryBuilderV2).toHaveBeenLastCalledWith(
-			expect.objectContaining({ logsSourceChangeEnabled: false }),
+			expect.objectContaining({ logsSourceChangeEnabled: true }),
 		);
 	});
+
+	it.each([USER_ROLES.EDITOR, USER_ROLES.VIEWER])(
+		'hides the audit source for %s users',
+		(role) => {
+			renderQuerySection(
+				AlertTypes.LOGS_BASED_ALERT,
+				EQueryType.QUERY_BUILDER,
+				{ activeLicense: null },
+				role,
+			);
+
+			expect(mockQueryBuilderV2).toHaveBeenLastCalledWith(
+				expect.objectContaining({ logsSourceChangeEnabled: false }),
+			);
+		},
+	);
 });

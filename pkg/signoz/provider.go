@@ -11,7 +11,10 @@ import (
 	"github.com/SigNoz/signoz/pkg/apiserver"
 	"github.com/SigNoz/signoz/pkg/apiserver/signozapiserver"
 	"github.com/SigNoz/signoz/pkg/auditor"
+	"github.com/SigNoz/signoz/pkg/auditor/clickhouseauditor"
+	"github.com/SigNoz/signoz/pkg/auditor/fileauditor"
 	"github.com/SigNoz/signoz/pkg/auditor/noopauditor"
+	"github.com/SigNoz/signoz/pkg/auditor/otlphttpauditor"
 	"github.com/SigNoz/signoz/pkg/authz"
 	"github.com/SigNoz/signoz/pkg/cache"
 	"github.com/SigNoz/signoz/pkg/cache/memorycache"
@@ -424,7 +427,7 @@ func NewAPIServerProviderFactories(orgGetter organization.Getter, authz authz.Au
 			modules.QuickFilter,
 			handlers.QuickFilter,
 			modules.CollectorFleet,
-			collectorfleet.NewHandler(modules.CollectorFleet),
+			collectorfleet.NewHandlerWithAuditor(modules.CollectorFleet, auditor),
 		),
 	)
 }
@@ -451,9 +454,12 @@ func NewGlobalProviderFactories(identNConfig identn.Config) factory.NamedMap[fac
 	)
 }
 
-func NewAuditorProviderFactories() factory.NamedMap[factory.ProviderFactory[auditor.Auditor, auditor.Config]] {
+func NewAuditorProviderFactories(telemetryStore telemetrystore.TelemetryStore) factory.NamedMap[factory.ProviderFactory[auditor.Auditor, auditor.Config]] {
 	return factory.MustNewNamedMap(
 		noopauditor.NewFactory(),
+		clickhouseauditor.NewFactory(telemetryStore),
+		fileauditor.NewFactory(),
+		otlphttpauditor.NewFactory(),
 	)
 }
 

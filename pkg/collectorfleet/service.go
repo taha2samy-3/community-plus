@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SigNoz/signoz/pkg/auditor"
 	"github.com/SigNoz/signoz/pkg/errors"
 	"github.com/SigNoz/signoz/pkg/querier"
 	"github.com/SigNoz/signoz/pkg/types"
@@ -32,6 +33,7 @@ type Service interface {
 
 	SetQuerier(q querier.Querier)
 	SetSecretCipher(c *SecretCipher)
+	SetAuditor(a auditor.Auditor)
 
 	ListSources(ctx context.Context, orgID valuer.UUID) ([]collectorfleettypes.GettableSource, error)
 	GetSource(ctx context.Context, orgID, id valuer.UUID) (*collectorfleettypes.GettableSource, error)
@@ -82,6 +84,7 @@ type service struct {
 	store      Store
 	querier    querier.Querier
 	cipher     *SecretCipher
+	auditor    auditor.Auditor
 	now        func() time.Time
 	staleAfter time.Duration
 
@@ -134,6 +137,12 @@ func (s *service) SetSecretCipher(c *SecretCipher) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cipher = c
+}
+
+func (s *service) SetAuditor(a auditor.Auditor) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.auditor = a
 }
 
 func (s *service) CreateCluster(ctx context.Context, orgID valuer.UUID, req *collectorfleettypes.PostableCluster) (*collectorfleettypes.GettableClusterWithToken, error) {

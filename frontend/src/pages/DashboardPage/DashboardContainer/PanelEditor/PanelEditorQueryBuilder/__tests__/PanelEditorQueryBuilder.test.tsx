@@ -1,6 +1,7 @@
 import { render, screen, userEvent } from 'tests/test-utils';
 import { useQueryBuilder } from 'hooks/queryBuilder/useQueryBuilder';
 import { EQueryType } from 'types/common/dashboard';
+import { USER_ROLES } from 'types/roles';
 import type { IAppContext } from 'providers/App/types';
 
 import { requireQueryPanelDefinition } from 'pages/DashboardPage/DashboardContainer/Panels/capabilities';
@@ -77,9 +78,11 @@ function BuilderHost({ panelKind }: { panelKind: PanelKind }): JSX.Element {
 function renderBuilder(
 	panelKind: string,
 	appContextOverrides?: Partial<IAppContext>,
+	role?: string,
 ): void {
 	render(<BuilderHost panelKind={panelKind as PanelKind} />, undefined, {
 		appContextOverrides,
+		...(role ? { role } : {}),
 	});
 }
 
@@ -378,9 +381,18 @@ describe('PanelEditorQueryBuilder audit source', () => {
 		expect(lastQueryBuilderProps().logsSourceChangeEnabled).toBe(true);
 	});
 
-	it('hides the audit source on an install without audit logs', () => {
+	it('offers the audit source for admins on community installs without a license', () => {
 		renderBuilder('signoz/TimeSeriesPanel', { activeLicense: null });
 
-		expect(lastQueryBuilderProps().logsSourceChangeEnabled).toBe(false);
+		expect(lastQueryBuilderProps().logsSourceChangeEnabled).toBe(true);
 	});
+
+	it.each([USER_ROLES.EDITOR, USER_ROLES.VIEWER])(
+		'hides the audit source for %s users',
+		(role) => {
+			renderBuilder('signoz/TimeSeriesPanel', { activeLicense: null }, role);
+
+			expect(lastQueryBuilderProps().logsSourceChangeEnabled).toBe(false);
+		},
+	);
 });

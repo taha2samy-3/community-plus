@@ -132,6 +132,7 @@ func (s *service) OpAMPConnContext() server.ConnContext {
 func (s *service) onConnecting(req *http.Request) opampTypes.ConnectionResponse {
 	cluster, err := s.AuthenticateBearerToken(req.Context(), req.Header.Get("Authorization"))
 	if err != nil {
+		s.emitOpAMPAuthFailure(req.Context(), req, "/api/v1/collectors/opamp")
 		return opampTypes.ConnectionResponse{
 			Accept:         false,
 			HTTPStatusCode: http.StatusUnauthorized,

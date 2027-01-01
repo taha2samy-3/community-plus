@@ -13,6 +13,7 @@ import (
 	"github.com/SigNoz/signoz/pkg/http/render"
 	"github.com/SigNoz/signoz/pkg/types/authtypes"
 	"github.com/SigNoz/signoz/pkg/types/collectorfleettypes"
+	"github.com/SigNoz/signoz/pkg/types/coretypes"
 )
 
 // maxImportBodySize fits the largest file with every byte escaped, and 1 MB of other fields.
@@ -68,8 +69,15 @@ func (h *handler) ImportSettings(rw http.ResponseWriter, r *http.Request) {
 	}
 	result, err := h.service.ImportSettings(ctx, orgID, createdBy(claims), req)
 	if err != nil {
+		if !req.DryRun {
+			h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorSettings, orgID.StringValue(), err)
+			return
+		}
 		render.Error(rw, err)
 		return
+	}
+	if !req.DryRun {
+		h.auditHTTP(r, http.StatusOK, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorSettings, orgID.StringValue(), nil)
 	}
 	render.Success(rw, http.StatusOK, result)
 }

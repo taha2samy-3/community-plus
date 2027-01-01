@@ -30,12 +30,13 @@ const AUDIT_LOGS_NAV_ITEM = 'nav-item-audit-logs';
 
 describe('SideNav audit logs entry', () => {
 	it.each([
+		['community', { ...NO_LICENSE, isCommunityUser: true }],
 		['cloud', { ...NO_LICENSE, isCloudUser: true }],
 		[
 			'enterprise self-hosted',
 			{ ...NO_LICENSE, isEnterpriseSelfHostedUser: true },
 		],
-	])('shows the entry on %s', (_, license) => {
+	])('shows the entry to an admin on %s', (_, license) => {
 		jest.mocked(useGetTenantLicense).mockReturnValue(license);
 
 		render(<SideNav isPinned />, undefined, { role: USER_ROLES.ADMIN });
@@ -44,25 +45,15 @@ describe('SideNav audit logs entry', () => {
 	});
 
 	it.each([USER_ROLES.EDITOR, USER_ROLES.VIEWER])(
-		'shows the entry to a %s',
+		'hides the entry from a %s',
 		(role) => {
 			jest
 				.mocked(useGetTenantLicense)
-				.mockReturnValue({ ...NO_LICENSE, isCloudUser: true });
+				.mockReturnValue({ ...NO_LICENSE, isCommunityUser: true });
 
 			render(<SideNav isPinned />, undefined, { role });
 
-			expect(screen.getByTestId(AUDIT_LOGS_NAV_ITEM)).toBeInTheDocument();
+			expect(screen.queryByTestId(AUDIT_LOGS_NAV_ITEM)).not.toBeInTheDocument();
 		},
 	);
-
-	it('hides the entry from an admin on a community install', () => {
-		jest
-			.mocked(useGetTenantLicense)
-			.mockReturnValue({ ...NO_LICENSE, isCommunityUser: true });
-
-		render(<SideNav isPinned />, undefined, { role: USER_ROLES.ADMIN });
-
-		expect(screen.queryByTestId(AUDIT_LOGS_NAV_ITEM)).not.toBeInTheDocument();
-	});
 });

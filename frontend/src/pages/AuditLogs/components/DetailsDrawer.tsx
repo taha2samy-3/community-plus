@@ -33,6 +33,14 @@ import { LogNavigationHint } from '@/components/LogDetail/LogNavigationHint/LogN
 import { useArrowKeyNavigation } from '@/container/TracesExplorer/SpanDrawer/useArrowKeyNavigation';
 import { useCloseOnOutsideClick } from '@/hooks/logs/useCloseOnOutsideClick';
 
+const COLLECTOR_RESOURCE_TABS: Record<string, string> = {
+	'collector-cluster': 'clusters',
+	'collector-source': 'sources',
+	'collector-pipeline': 'pipelines',
+	'collector-secret': 'secrets',
+	'collector-settings': 'overview',
+};
+
 function getResourceHref(
 	kind: string | undefined,
 	id: string | undefined,
@@ -45,6 +53,10 @@ function getResourceHref(
 	}
 	if (kind === 'role') {
 		return ROUTES.ROLE_DETAILS.replace(':roleId', encodeURIComponent(id));
+	}
+	const collectorTab = COLLECTOR_RESOURCE_TABS[kind];
+	if (collectorTab) {
+		return `${ROUTES.COLLECTORS}?tab=${collectorTab}`;
 	}
 	return undefined;
 }

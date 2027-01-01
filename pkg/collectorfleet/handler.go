@@ -9,11 +9,13 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/SigNoz/signoz/pkg/auditor"
 	"github.com/SigNoz/signoz/pkg/errors"
 	"github.com/SigNoz/signoz/pkg/http/binding"
 	"github.com/SigNoz/signoz/pkg/http/render"
 	"github.com/SigNoz/signoz/pkg/types/authtypes"
 	"github.com/SigNoz/signoz/pkg/types/collectorfleettypes"
+	"github.com/SigNoz/signoz/pkg/types/coretypes"
 	"github.com/SigNoz/signoz/pkg/valuer"
 	"github.com/gorilla/mux"
 )
@@ -74,10 +76,15 @@ type Handler interface {
 
 type handler struct {
 	service Service
+	auditor auditor.Auditor
 }
 
 func NewHandler(service Service) Handler {
 	return &handler{service: service}
+}
+
+func NewHandlerWithAuditor(service Service, a auditor.Auditor) Handler {
+	return &handler{service: service, auditor: a}
 }
 
 func (h *handler) ListClusters(rw http.ResponseWriter, r *http.Request) {
@@ -103,19 +110,20 @@ func (h *handler) CreateCluster(rw http.ResponseWriter, r *http.Request) {
 
 	orgID, err := orgIDFromContext(ctx)
 	if err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbCreate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, "", err)
 		return
 	}
 	req := new(collectorfleettypes.PostableCluster)
 	if err := binding.JSON.BindBody(r.Body, req); err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbCreate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, "", err)
 		return
 	}
 	created, err := h.service.CreateCluster(ctx, orgID, req)
 	if err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbCreate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, "", err)
 		return
 	}
+	h.auditHTTP(r, http.StatusCreated, coretypes.VerbCreate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, created.ID.StringValue(), nil)
 	rw.Header().Set("Cache-Control", "no-store")
 	render.Success(rw, http.StatusCreated, created)
 }
@@ -143,19 +151,20 @@ func (h *handler) UpdateCluster(rw http.ResponseWriter, r *http.Request) {
 
 	orgID, clusterID, err := orgAndClusterID(ctx, r)
 	if err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, mux.Vars(r)["id"], err)
 		return
 	}
 	req := new(collectorfleettypes.UpdatableCluster)
 	if err := binding.JSON.BindBody(r.Body, req); err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, clusterID.StringValue(), err)
 		return
 	}
 	updated, err := h.service.UpdateCluster(ctx, orgID, clusterID, req)
 	if err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, clusterID.StringValue(), err)
 		return
 	}
+	h.auditHTTP(r, http.StatusOK, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, clusterID.StringValue(), nil)
 	render.Success(rw, http.StatusOK, updated)
 }
 
@@ -165,13 +174,14 @@ func (h *handler) DeleteCluster(rw http.ResponseWriter, r *http.Request) {
 
 	orgID, clusterID, err := orgAndClusterID(ctx, r)
 	if err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbDelete, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, mux.Vars(r)["id"], err)
 		return
 	}
 	if err := h.service.DeleteCluster(ctx, orgID, clusterID); err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbDelete, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, clusterID.StringValue(), err)
 		return
 	}
+	h.auditHTTP(r, http.StatusNoContent, coretypes.VerbDelete, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, clusterID.StringValue(), nil)
 	render.Success(rw, http.StatusNoContent, nil)
 }
 
@@ -181,14 +191,15 @@ func (h *handler) RotateClusterToken(rw http.ResponseWriter, r *http.Request) {
 
 	orgID, clusterID, err := orgAndClusterID(ctx, r)
 	if err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryAccessControl, resourceCollectorCluster, mux.Vars(r)["id"], err)
 		return
 	}
 	rotated, err := h.service.RotateClusterToken(ctx, orgID, clusterID)
 	if err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryAccessControl, resourceCollectorCluster, clusterID.StringValue(), err)
 		return
 	}
+	h.auditHTTP(r, http.StatusOK, coretypes.VerbUpdate, coretypes.ActionCategoryAccessControl, resourceCollectorCluster, clusterID.StringValue(), nil)
 	rw.Header().Set("Cache-Control", "no-store")
 	render.Success(rw, http.StatusOK, rotated)
 }
@@ -199,19 +210,20 @@ func (h *handler) ApplyClusterConfig(rw http.ResponseWriter, r *http.Request) {
 
 	orgID, clusterID, err := orgAndClusterID(ctx, r)
 	if err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, mux.Vars(r)["id"], err)
 		return
 	}
 	claims, err := authtypes.ClaimsFromContext(ctx)
 	if err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, clusterID.StringValue(), err)
 		return
 	}
 	ver, err := h.service.ApplyReviewedConfig(ctx, orgID, createdBy(claims), clusterID, r.URL.Query().Get("revision"))
 	if err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, clusterID.StringValue(), err)
 		return
 	}
+	h.auditHTTP(r, http.StatusCreated, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, clusterID.StringValue(), nil)
 	render.Success(rw, http.StatusCreated, ver)
 }
 
@@ -270,18 +282,18 @@ func (h *handler) CreateOrRestoreClusterVersion(rw http.ResponseWriter, r *http.
 
 	orgID, clusterID, err := orgAndClusterID(ctx, r)
 	if err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, mux.Vars(r)["id"], err)
 		return
 	}
 	claims, err := authtypes.ClaimsFromContext(ctx)
 	if err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, clusterID.StringValue(), err)
 		return
 	}
 	req := new(collectorfleettypes.RestoreVersionRequest)
 	if r.Body != nil && r.ContentLength != 0 {
 		if err := binding.JSON.BindBody(r.Body, req); err != nil {
-			render.Error(rw, err)
+			h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, clusterID.StringValue(), err)
 			return
 		}
 	}
@@ -292,9 +304,10 @@ func (h *handler) CreateOrRestoreClusterVersion(rw http.ResponseWriter, r *http.
 		ver, err = h.service.ApplyClusterConfig(ctx, orgID, createdBy(claims), clusterID)
 	}
 	if err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, clusterID.StringValue(), err)
 		return
 	}
+	h.auditHTTP(r, http.StatusCreated, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, clusterID.StringValue(), nil)
 	render.Success(rw, http.StatusCreated, ver)
 }
 
@@ -343,19 +356,20 @@ func (h *handler) CreateSource(rw http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	orgID, err := orgIDFromContext(ctx)
 	if err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbCreate, coretypes.ActionCategoryConfigurationChange, resourceCollectorSource, "", err)
 		return
 	}
 	req := new(collectorfleettypes.PostableSource)
 	if err := binding.JSON.BindBody(r.Body, req); err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbCreate, coretypes.ActionCategoryConfigurationChange, resourceCollectorSource, "", err)
 		return
 	}
 	created, err := h.service.CreateSource(ctx, orgID, req)
 	if err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbCreate, coretypes.ActionCategoryConfigurationChange, resourceCollectorSource, "", err)
 		return
 	}
+	h.auditHTTP(r, http.StatusCreated, coretypes.VerbCreate, coretypes.ActionCategoryConfigurationChange, resourceCollectorSource, created.ID.StringValue(), nil)
 	render.Success(rw, http.StatusCreated, created)
 }
 
@@ -364,19 +378,20 @@ func (h *handler) UpdateSource(rw http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	orgID, id, err := orgAndClusterID(ctx, r)
 	if err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorSource, mux.Vars(r)["id"], err)
 		return
 	}
 	req := new(collectorfleettypes.UpdatableSource)
 	if err := binding.JSON.BindBody(r.Body, req); err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorSource, id.StringValue(), err)
 		return
 	}
 	updated, err := h.service.UpdateSource(ctx, orgID, id, req)
 	if err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorSource, id.StringValue(), err)
 		return
 	}
+	h.auditHTTP(r, http.StatusOK, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorSource, id.StringValue(), nil)
 	render.Success(rw, http.StatusOK, updated)
 }
 
@@ -385,13 +400,14 @@ func (h *handler) DeleteSource(rw http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	orgID, id, err := orgAndClusterID(ctx, r)
 	if err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbDelete, coretypes.ActionCategoryConfigurationChange, resourceCollectorSource, mux.Vars(r)["id"], err)
 		return
 	}
 	if err := h.service.DeleteSource(ctx, orgID, id); err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbDelete, coretypes.ActionCategoryConfigurationChange, resourceCollectorSource, id.StringValue(), err)
 		return
 	}
+	h.auditHTTP(r, http.StatusNoContent, coretypes.VerbDelete, coretypes.ActionCategoryConfigurationChange, resourceCollectorSource, id.StringValue(), nil)
 	render.Success(rw, http.StatusNoContent, nil)
 }
 
@@ -492,19 +508,20 @@ func (h *handler) CreateSecret(rw http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	orgID, err := orgIDFromContext(ctx)
 	if err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbCreate, coretypes.ActionCategoryAccessControl, resourceCollectorSecret, "", err)
 		return
 	}
 	req := new(collectorfleettypes.PostableSecret)
 	if err := binding.JSON.BindBody(r.Body, req); err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbCreate, coretypes.ActionCategoryAccessControl, resourceCollectorSecret, "", err)
 		return
 	}
 	created, err := h.service.CreateSecret(ctx, orgID, req)
 	if err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbCreate, coretypes.ActionCategoryAccessControl, resourceCollectorSecret, "", err)
 		return
 	}
+	h.auditHTTP(r, http.StatusCreated, coretypes.VerbCreate, coretypes.ActionCategoryAccessControl, resourceCollectorSecret, created.ID.StringValue(), nil)
 	rw.Header().Set("Cache-Control", "no-store")
 	render.Success(rw, http.StatusCreated, created)
 }
@@ -514,19 +531,20 @@ func (h *handler) ReplaceSecret(rw http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	orgID, id, err := orgAndClusterID(ctx, r)
 	if err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryAccessControl, resourceCollectorSecret, mux.Vars(r)["id"], err)
 		return
 	}
 	req := new(collectorfleettypes.UpdatableSecret)
 	if err := binding.JSON.BindBody(r.Body, req); err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryAccessControl, resourceCollectorSecret, id.StringValue(), err)
 		return
 	}
 	updated, err := h.service.ReplaceSecret(ctx, orgID, id, req)
 	if err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryAccessControl, resourceCollectorSecret, id.StringValue(), err)
 		return
 	}
+	h.auditHTTP(r, http.StatusOK, coretypes.VerbUpdate, coretypes.ActionCategoryAccessControl, resourceCollectorSecret, id.StringValue(), nil)
 	rw.Header().Set("Cache-Control", "no-store")
 	render.Success(rw, http.StatusOK, updated)
 }
@@ -536,13 +554,14 @@ func (h *handler) DeleteSecret(rw http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	orgID, id, err := orgAndClusterID(ctx, r)
 	if err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbDelete, coretypes.ActionCategoryAccessControl, resourceCollectorSecret, mux.Vars(r)["id"], err)
 		return
 	}
 	if err := h.service.DeleteSecret(ctx, orgID, id); err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbDelete, coretypes.ActionCategoryAccessControl, resourceCollectorSecret, id.StringValue(), err)
 		return
 	}
+	h.auditHTTP(r, http.StatusNoContent, coretypes.VerbDelete, coretypes.ActionCategoryAccessControl, resourceCollectorSecret, id.StringValue(), nil)
 	render.Success(rw, http.StatusNoContent, nil)
 }
 
@@ -551,6 +570,9 @@ func (h *handler) FetchClusterSecrets(rw http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	bundle, err := h.service.FetchClusterSecrets(ctx, r.Header.Get("Authorization"))
 	if err != nil {
+		if errors.Ast(err, errors.TypeUnauthenticated) {
+			h.auditHTTP(r, http.StatusUnauthorized, coretypes.VerbUpdate, coretypes.ActionCategoryAccessControl, resourceCollectorCluster, "", err)
+		}
 		render.Error(rw, err)
 		return
 	}

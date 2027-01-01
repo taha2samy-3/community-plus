@@ -56,7 +56,6 @@ export const auditLogsMenuItem = {
 	label: 'Audit Logs',
 	icon: <FileClock size={16} />,
 	isEnabled: true,
-	isBeta: true,
 	itemKey: 'audit-logs',
 };
 

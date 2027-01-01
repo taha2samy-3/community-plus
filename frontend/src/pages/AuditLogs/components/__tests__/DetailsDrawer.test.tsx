@@ -126,6 +126,21 @@ describe('DetailsDrawer', () => {
 		expect(roleLink).toHaveAttribute('href', '/settings/roles/role-123');
 	});
 
+	it('links collector fleet resource IDs to the matching collectors tab', async () => {
+		renderDrawer(
+			buildAuditLog({
+				resource: {
+					...first.resource,
+					'signoz.resource.kind': 'collector-cluster',
+					'signoz.resource.id': 'cluster-123',
+				},
+			}),
+		);
+
+		const link = await screen.findByRole('link', { name: 'cluster-123' });
+		expect(link).toHaveAttribute('href', '/settings/collectors?tab=clusters');
+	});
+
 	it('does not render a link for unsupported resource kinds', async () => {
 		renderDrawer(
 			buildAuditLog({
