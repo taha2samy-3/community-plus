@@ -195,20 +195,21 @@ func (h *handler) DeleteCollectorInstance(rw http.ResponseWriter, r *http.Reques
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 
+	uid := mux.Vars(r)["uid"]
 	orgID, clusterID, err := orgAndClusterID(ctx, r)
 	if err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbDelete, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, uid, err)
 		return
 	}
-	uid := mux.Vars(r)["uid"]
 	if uid == "" {
-		render.Error(rw, errors.NewInvalidInputf(errors.CodeInvalidInput, "collector uid is required"))
+		h.renderErrorAndAudit(rw, r, coretypes.VerbDelete, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, clusterID.StringValue(), errors.NewInvalidInputf(errors.CodeInvalidInput, "collector uid is required"))
 		return
 	}
 	if err := h.service.DeleteCollectorInstance(ctx, orgID, clusterID, uid); err != nil {
-		render.Error(rw, err)
+		h.renderErrorAndAudit(rw, r, coretypes.VerbDelete, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, uid, err)
 		return
 	}
+	h.auditHTTP(r, http.StatusNoContent, coretypes.VerbDelete, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, uid, nil)
 	render.Success(rw, http.StatusNoContent, nil)
 }
 
