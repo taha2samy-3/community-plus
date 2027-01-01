@@ -34,11 +34,13 @@ func usage() {
 
 // manifest describes the seeded data, so that every run asks for the same data.
 type manifest struct {
-	StartMs      int64             `json:"startMs"`
-	EndMs        int64             `json:"endMs"`
-	SmallTraceID string            `json:"smallTraceId"`
-	LargeTraceID string            `json:"largeTraceId"`
-	Ingestion    map[string]ingest `json:"ingestion"`
+	StartMs      int64  `json:"startMs"`
+	EndMs        int64  `json:"endMs"`
+	SmallTraceID string `json:"smallTraceId"`
+	LargeTraceID string `json:"largeTraceId"`
+	// Size is the requested number of traces, logs and pods.
+	Size      [3]int            `json:"size"`
+	Ingestion map[string]ingest `json:"ingestion"`
 }
 
 type ingest struct {

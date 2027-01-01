@@ -57,6 +57,7 @@ jobs:
       # The commit to check out. Empty is the default of the event.
       checkout: ${{ steps.pick.outputs.checkout }}
     permissions:
+      contents: read
       pull-requests: read
     steps:
       - id: pick
@@ -266,20 +267,19 @@ jobs:
           path: ${{ runner.temp }}/frontend
           retention-days: 30
 
+  # Runs scripts of the pull request, so it can only read.
   report:
     needs: [commits, micro, system, frontend]
     if: ${{ !cancelled() && needs.commits.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      contents: write # pictures of the flame graphs, on the bench-results branch
-      pull-requests: write # the comment
     env:
       PULL_REQUEST: ${{ github.event.pull_request.number || inputs.pull_request }}
-      # Pull requests from other repositories get a read-only token.
-      CAN_WRITE: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+      BASELINE: ${{ needs.commits.outputs.baseline }}
+      CURRENT: ${{ needs.commits.outputs.current }}
+    outputs:
+      folder: ${{ steps.pictures.outputs.folder }}
     steps:
-      # The report scripts come from the pull request, so they get no token.
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -295,19 +295,17 @@ jobs:
           done
       # GitHub does not show SVG files from artifacts in a comment, so PNG
       # copies go to a branch that holds nothing else.
-      - name: publish pictures
+      - name: convert pictures
         id: pictures
-        if: env.CAN_WRITE == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           sudo apt-get install -y -qq librsvg2-bin > /dev/null
           cd "$RUNNER_TEMP"
           folder="${PULL_REQUEST:+pr-$PULL_REQUEST}"
           folder="${folder:-community-plus}/$GITHUB_RUN_ID"
-          mkdir -p "pictures/$folder"
+          echo "folder=$folder" >> "$GITHUB_OUTPUT"
+          mkdir -p "report/pictures/$folder"
           while read -r name file; do
-            [ ! -s "results/$file" ] || rsvg-convert --unlimited -w 1600 "results/$file" -o "pictures/$folder/$name.png"
+            [ ! -s "results/$file" ] || rsvg-convert --unlimited -w 1600 "results/$file" -o "report/pictures/$folder/$name.png"
           done <<'LIST'
           server-cpu system/current.cpu.svg
           server-mem system/current.mem.svg
@@ -317,37 +315,11 @@ jobs:
           LIST
           for img in results/frontend/before.*.png results/frontend/after.*.png; do
             [ -s "$img" ] || continue
-            cp "$img" "pictures/$folder/$(basename "$img")"
+            cp "$img" "report/pictures/$folder/$(basename "$img")"
           done
-          ls -la "pictures/$folder"
-
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          remote="https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
-          for attempt in 1 2 3; do
-            rm -rf branch
-            if ! git clone -q --depth 1 --branch bench-results "$remote" branch 2>/dev/null; then
-              git init -q -b bench-results branch
-              git -C branch remote add origin "$remote"
-              echo "Pictures for the performance reports. Written by the community-bench workflow." > branch/README.md
-            fi
-            # Keep only the latest run of a pull request.
-            rm -rf "branch/${folder%/*}"
-            cp -r pictures/. branch/
-            git -C branch add -A
-            git -C branch commit -q -m "Pictures of run $GITHUB_RUN_ID"
-            if git -C branch push -q "$remote" bench-results; then
-              echo "url=https://raw.githubusercontent.com/$GITHUB_REPOSITORY/bench-results/$folder" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            sleep $((attempt * 5))
-          done
-          echo "::warning::could not publish the pictures"
       - name: write report
         env:
-          BASELINE: ${{ needs.commits.outputs.baseline }}
-          CURRENT: ${{ needs.commits.outputs.current }}
-          IMAGES: ${{ steps.pictures.outputs.url }}
+          FOLDER: ${{ steps.pictures.outputs.folder }}
           TARGET: ${{ needs.commits.outputs.target }}
           CUSTOM: ${{ inputs.baseline }}
           COMPARE_WITH: ${{ inputs.compare_with }}
@@ -362,42 +334,76 @@ jobs:
           fi
           python3 scripts/bench/report.py "$RUNNER_TEMP/results" --baseline "$BASELINE" --current "$CURRENT" \
             --baseline-name "$before" --current-name "$now" \
-            --images "$IMAGES" --run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --output "$RUNNER_TEMP/report.md"
-          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
-      # A page with a fixed address: everything this fork changed since upstream.
-      - name: publish page
-        if: github.event_name == 'push' && steps.pictures.outputs.url != ''
+            --images "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/bench-results/$FOLDER" \
+            --run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --output "$RUNNER_TEMP/report/report.md"
+          cat "$RUNNER_TEMP/report/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report
+          path: ${{ runner.temp }}/report
+          retention-days: 30
+      - name: check for errors
+        run: python3 scripts/bench/report.py "$RUNNER_TEMP/results" --baseline "$BASELINE" --current "$CURRENT" --output /dev/null --check
+
+  # Has the write token, so it runs nothing from the pull request.
+  publish:
+    needs: [report]
+    # Pull requests from other repositories get a read-only token.
+    if: >-
+      !cancelled() && needs.report.outputs.folder != '' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # pictures of the flame graphs, on the bench-results branch
+      pull-requests: write # the comment
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PULL_REQUEST: ${{ github.event.pull_request.number || inputs.pull_request }}
+      FOLDER: ${{ needs.report.outputs.folder }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: report
+          path: ${{ runner.temp }}/report
+      # On a push also a page with a fixed address: everything this fork changed since upstream.
+      - name: publish pictures
         run: |
-          cd "$RUNNER_TEMP/branch"
+          cd "$RUNNER_TEMP"
+          [[ "$FOLDER" =~ ^(pr-[0-9]+|community-plus)/[0-9]+$ ]] || { echo "::error::unexpected folder"; exit 1; }
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          remote="https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
           for attempt in 1 2 3; do
-            git pull -q --rebase origin bench-results
-            cp "$RUNNER_TEMP/report.md" community-plus/README.md
-            git add community-plus/README.md
-            git diff --cached --quiet || git commit -q -m "Report of run $GITHUB_RUN_ID"
-            git push -q origin HEAD:bench-results && exit 0
+            rm -rf branch
+            if ! git clone -q --depth 1 --branch bench-results "$remote" branch 2>/dev/null; then
+              git init -q -b bench-results branch
+              echo "Pictures for the performance reports. Written by the community-bench workflow." > branch/README.md
+            fi
+            # Keep only the latest run of a pull request.
+            rm -rf "branch/${FOLDER%/*}"
+            mkdir -p "branch/$FOLDER"
+            cp "report/pictures/$FOLDER"/*.png "branch/$FOLDER/" || true
+            [ "$GITHUB_EVENT_NAME" != push ] || cp report/report.md branch/community-plus/README.md
+            git -C branch add -A
+            git -C branch commit -q -m "Report of run $GITHUB_RUN_ID"
+            git -C branch push -q "$remote" bench-results && exit 0
             sleep $((attempt * 5))
           done
-          echo "::warning::could not publish the page"
+          echo "::warning::could not publish the pictures"
       # One report per pull request. A push updates it in place. A requested run
       # writes a new one at the end of the conversation and removes the old one.
       - name: comment
-        if: env.PULL_REQUEST != '' && env.CAN_WRITE == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
+        if: env.PULL_REQUEST != ''
         run: |
           comments="repos/$GITHUB_REPOSITORY/issues/$PULL_REQUEST/comments"
           mapfile -t old < <(gh api --paginate "$comments" \
             --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- community-bench -->"))) | .id')
           if [ "${#old[@]}" -gt 0 ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/${old[0]}" -F body=@"$RUNNER_TEMP/report.md" --jq .html_url
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/${old[0]}" -F body=@"$RUNNER_TEMP/report/report.md" --jq .html_url
             exit 0
           fi
-          gh api "$comments" -F body=@"$RUNNER_TEMP/report.md" --jq .html_url
+          gh api "$comments" -F body=@"$RUNNER_TEMP/report/report.md" --jq .html_url
           for id in "${old[@]}"; do
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/comments/$id"
           done
-      - name: check for errors
-        env:
-          BASELINE: ${{ needs.commits.outputs.baseline }}
-          CURRENT: ${{ needs.commits.outputs.current }}
-        run: python3 scripts/bench/report.py "$RUNNER_TEMP/results" --baseline "$BASELINE" --current "$CURRENT" --output /dev/null --check

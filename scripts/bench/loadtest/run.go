@@ -73,6 +73,9 @@ func run(args []string) error {
 	if *duration <= 0 {
 		return errors.New("the duration must be positive")
 	}
+	if *cpuProfile != "" && *duration < time.Second {
+		return errors.New("a CPU profile needs a duration of at least 1s")
+	}
 
 	c := &client{base: *target, http: &http.Client{
 		Timeout:   60 * time.Second,
@@ -337,9 +340,10 @@ func (c *client) measure(s scenario, duration time.Duration, concurrency int) re
 	return r
 }
 
-// writeCPUProfile blocks for the duration, which the server only takes in whole seconds.
+// writeCPUProfile blocks for the duration without its fraction: the server only takes
+// whole seconds, and a longer profile would show an idle server.
 func writeCPUProfile(pprof string, duration time.Duration, path string) error {
-	response, err := http.Get(fmt.Sprintf("%s/debug/pprof/profile?seconds=%d", pprof, int(math.Ceil(duration.Seconds()))))
+	response, err := http.Get(fmt.Sprintf("%s/debug/pprof/profile?seconds=%d", pprof, int(duration.Seconds())))
 	if err != nil {
 		return err
 	}

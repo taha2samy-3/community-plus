@@ -34,7 +34,7 @@ docker compose exec signoz cat /keys/collector-secrets
 At first only this computer can use the three ports. To open the server to a network:
 
 1. Create the first account before anything else, because whoever does it is the administrator.
-2. Put a reverse proxy with HTTPS in front of port 8080. On the same computer it needs no change. Set `LISTEN_ADDRESS` only if it runs on another one.
+2. Put a reverse proxy with HTTPS in front of port 8080. Directly on the same computer it needs no change. A proxy in a container joins the network `community-plus_default` and uses `http://signoz:8080`. Set `LISTEN_ADDRESS` only if it runs on another computer.
 3. To receive data from other computers or containers, set `OTLP_LISTEN_ADDRESS` to an address that they reach, and limit with a firewall who can: the collector has no login.
 
 ## Switch from SigNoz

@@ -37,7 +37,12 @@ const (
 var (
 	services = []string{"frontend", "checkout", "payment", "cart", "catalog", "shipping", "email", "auth", "search", "recommendation", "ads", "inventory"}
 	routes   = []string{"/api/orders", "/api/orders/{id}", "/api/cart", "/api/products", "/api/products/{id}", "/api/login", "/api/search", "/health"}
-	levels   = []struct {
+	tables   = map[string]string{
+		"traces":  "signoz_traces.distributed_signoz_index_v3",
+		"logs":    "signoz_logs.distributed_logs_v2",
+		"metrics": "signoz_metrics.distributed_samples_v4",
+	}
+	levels = []struct {
 		text   string
 		number logspb.SeverityNumber
 	}{
@@ -87,24 +92,28 @@ func seed(args []string) error {
 		clickhouse: *clickhouse,
 		patience:   30 * time.Second,
 	}
-	if s.isStored(*out) {
+	size := [3]int{*traces, *logs, *pods}
+	if s.isStored(*out, size) {
 		fmt.Println("the data of", *out, "is still stored")
 		return nil
 	}
-	m := manifest{StartMs: s.start.UnixMilli(), EndMs: end.UnixMilli(), Ingestion: map[string]ingest{}}
+	if err := s.checkEmpty(); err != nil {
+		return err
+	}
+	m := manifest{Size: size, StartMs: s.start.UnixMilli(), EndMs: end.UnixMilli(), Ingestion: map[string]ingest{}}
 
 	spanBatches, small, large := s.traces(*traces)
 	m.SmallTraceID, m.LargeTraceID = small, large
 
 	for _, signal := range []struct {
-		name, path, table string
-		batches           []batch
+		name, path string
+		batches    []batch
 	}{
-		{"traces", "/v1/traces", "signoz_traces.distributed_signoz_index_v3", spanBatches},
-		{"logs", "/v1/logs", "signoz_logs.distributed_logs_v2", s.logs(*logs)},
-		{"metrics", "/v1/metrics", "signoz_metrics.distributed_samples_v4", s.metrics(*pods)},
+		{"traces", "/v1/traces", spanBatches},
+		{"logs", "/v1/logs", s.logs(*logs)},
+		{"metrics", "/v1/metrics", s.metrics(*pods)},
 	} {
-		result, err := s.send(signal.path, signal.table, signal.batches)
+		result, err := s.send(signal.path, tables[signal.name], signal.batches)
 		if err != nil {
 			return fmt.Errorf("%s: %w", signal.name, err)
 		}
@@ -130,23 +139,38 @@ type batch struct {
 	records int
 }
 
-// isStored tells whether ClickHouse still has the traces and logs of a manifest.
-func (s *seeder) isStored(path string) bool {
+// isStored tells whether ClickHouse still has all data of a manifest of the same size.
+func (s *seeder) isStored(path string, size [3]int) bool {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return false
 	}
 	var m manifest
-	if json.Unmarshal(raw, &m) != nil {
+	if json.Unmarshal(raw, &m) != nil || m.Size != size {
 		return false
 	}
-	traces, tracesErr := s.query(fmt.Sprintf(
-		"SELECT count() FROM signoz_traces.distributed_signoz_index_v3 WHERE trace_id = '%s' AND timestamp BETWEEN fromUnixTimestamp64Milli(%d) AND fromUnixTimestamp64Milli(%d)",
-		m.LargeTraceID, m.StartMs, m.EndMs))
-	logs, logsErr := s.query(fmt.Sprintf(
-		"SELECT count() >= %d FROM signoz_logs.distributed_logs_v2 WHERE timestamp BETWEEN %d AND %d",
-		m.Ingestion["logs"].Sent, m.StartMs*int64(time.Millisecond), m.EndMs*int64(time.Millisecond)))
-	return tracesErr == nil && logsErr == nil && traces != "0" && logs == "1"
+	for signal, table := range tables {
+		stored, err := s.count(table)
+		if err != nil || stored < m.Ingestion[signal].Sent {
+			return false
+		}
+	}
+	return true
+}
+
+// checkEmpty keeps the data of one seed apart from any other, which the queries of the
+// benchmark and the count of stored records cannot.
+func (s *seeder) checkEmpty() error {
+	for _, signal := range []string{"traces", "logs"} {
+		stored, err := s.count(tables[signal])
+		if err != nil {
+			return err
+		}
+		if stored > 0 {
+			return fmt.Errorf("the storage already has %d rows of %s from another seed; remove it first: docker compose -f scripts/bench/stack/compose.yaml down -v", stored, signal)
+		}
+	}
+	return nil
 }
 
 // send posts the batches and waits until ClickHouse has stored all records. It fails

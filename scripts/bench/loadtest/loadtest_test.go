@@ -307,23 +307,30 @@ func TestSend(t *testing.T) {
 	}
 }
 
-func TestIsStored(t *testing.T) {
+func TestStoredSeed(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "manifest.json")
-	traces, logs := "5000", "1"
+	size := [3]int{1, 2, 3}
+	counts := map[string]string{"signoz_traces": "10", "signoz_logs": "20", "signoz_metrics": "30"}
 	s := fakeClickHouse(t, func(sql string) (int, string) {
-		if strings.Contains(sql, "signoz_traces") {
-			return http.StatusOK, traces
+		for database, count := range counts {
+			if strings.Contains(sql, database) {
+				return http.StatusOK, count
+			}
 		}
-		return http.StatusOK, logs
+		return http.StatusBadRequest, sql
 	})
-	assert.False(t, s.isStored(path), "no manifest")
+	assert.False(t, s.isStored(path, size), "no manifest")
+	require.ErrorContains(t, s.checkEmpty(), "10 rows of traces")
 
-	require.NoError(t, os.WriteFile(path, []byte(`{"largeTraceId":"ab","ingestion":{"logs":{"sent":10}}}`), 0o600))
-	assert.True(t, s.isStored(path))
-	logs = "0"
-	assert.False(t, s.isStored(path))
-	traces, logs = "0", "1"
-	assert.False(t, s.isStored(path), "the stack was removed")
+	require.NoError(t, os.WriteFile(path, []byte(`{"size":[1,2,3],"ingestion":{"traces":{"sent":10},"logs":{"sent":20},"metrics":{"sent":30}}}`), 0o600))
+	assert.True(t, s.isStored(path, size))
+	assert.False(t, s.isStored(path, [3]int{1, 0, 3}), "another size")
+	counts["signoz_metrics"] = "29"
+	assert.False(t, s.isStored(path, size), "lost metrics")
+
+	counts = map[string]string{"signoz_traces": "0", "signoz_logs": "0", "signoz_metrics": "7"}
+	assert.False(t, s.isStored(path, size), "the stack was removed")
+	require.NoError(t, s.checkEmpty(), "the collector reports metrics of its own")
 }
 
 func TestLogs_NoRecords(t *testing.T) {

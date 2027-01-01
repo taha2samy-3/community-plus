@@ -97,7 +97,7 @@ def read(folder, name):
 def error_kind(message):
     """The error without what differs between two requests, such as IDs and times."""
     status, text = re.match(r"(HTTP \d+)?(.*)", message, re.DOTALL).groups()
-    return status, re.sub(r"[0-9a-f]*[0-9][0-9a-f]*", "#", text)
+    return status, re.sub(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|\b[0-9a-f]{8,}\b|\d{5,}|\d+\.\d+", "#", text)
 
 
 class Report:
