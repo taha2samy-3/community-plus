@@ -86,15 +86,16 @@ type MetricPreviewResponse struct {
 }
 
 type TraceSampleSpan struct {
-	TraceID     string         `json:"traceId"`
-	SpanID      string         `json:"spanId"`
-	ServiceName string         `json:"serviceName"`
-	Name        string         `json:"name"`
-	Kind        string         `json:"kind,omitempty"`
-	DurationMs  float64        `json:"durationMs"`
-	StatusCode  string         `json:"statusCode"`
-	Attributes  map[string]any `json:"attributes,omitempty"`
-	Timestamp   time.Time      `json:"timestamp"`
+	TraceID     string            `json:"traceId"`
+	SpanID      string            `json:"spanId"`
+	ServiceName string            `json:"serviceName"`
+	Name        string            `json:"name"`
+	Kind        string            `json:"kind,omitempty"`
+	DurationMs  float64           `json:"durationMs"`
+	StatusCode  string            `json:"statusCode"`
+	Attributes  map[string]any    `json:"attributes,omitempty"`
+	Resource    map[string]string `json:"resource,omitempty"`
+	Timestamp   time.Time         `json:"timestamp"`
 }
 
 type TraceProcessingRule struct {
@@ -107,6 +108,7 @@ type TraceProcessingRule struct {
 	KeepErrors    bool    `json:"keepErrors,omitempty"`
 	MinDurationMs float64 `json:"minDurationMs,omitempty"`
 	SamplePercent float64 `json:"samplePercent,omitempty"`
+	AttributeCondition
 }
 
 type TracePreviewRequest struct {
@@ -484,6 +486,7 @@ func processorsYAML(processors []NamedProcessor) (string, error) {
 type compiledTraceRule struct {
 	rule   TraceProcessingRule
 	nameRe *regexp.Regexp
+	attrRe *regexp.Regexp
 }
 
 func compileTraceRules(rules []TraceProcessingRule) ([]compiledTraceRule, error) {
@@ -502,10 +505,15 @@ func compileTraceRules(rules []TraceProcessingRule) ([]compiledTraceRule, error)
 			}
 			cr.nameRe = re
 		}
+		attrRe, err := r.compile()
+		if err != nil {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "rule %d (%s): %v", i+1, r.Type, err)
+		}
+		cr.attrRe = attrRe
 		switch r.Type {
 		case TraceRuleDropSpan, TraceRuleKeepSpan:
-			if strings.TrimSpace(r.Service) == "" && strings.TrimSpace(r.NameMatch) == "" {
-				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "rule %d (%s): service or nameMatch is required", i+1, r.Type)
+			if strings.TrimSpace(r.Service) == "" && strings.TrimSpace(r.NameMatch) == "" && r.Attribute == "" {
+				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "rule %d (%s): choose a service, a span name or an attribute", i+1, r.Type)
 			}
 		case TraceRuleSetAttribute:
 			if strings.TrimSpace(r.Key) == "" {
@@ -544,7 +552,7 @@ func spanMatches(span TraceSampleSpan, cr compiledTraceRule) bool {
 	if cr.nameRe != nil && !cr.nameRe.MatchString(span.Name) {
 		return false
 	}
-	return true
+	return cr.rule.AttributeCondition.matches(cr.attrRe, span.Attributes, span.Resource)
 }
 
 func SimulateTracesPreview(spans []TraceSampleSpan, rules []TraceProcessingRule, sampleSource string) (*TracePreviewResponse, error) {
@@ -556,17 +564,76 @@ func SimulateTracesPreview(spans []TraceSampleSpan, rules []TraceProcessingRule,
 		spans = spans[:MaxPreviewSamples]
 	}
 
-	diffs := make([]TraceSpanDiff, 0, len(spans))
+	diffs := make([]TraceSpanDiff, len(spans))
+	for i, span := range spans {
+		after := cloneTraceSpan(span)
+		diffs[i] = TraceSpanDiff{Before: cloneTraceSpan(span), After: &after}
+	}
+	before, hasTailSample := splitAtSample(rules)
+	applySpanRules(diffs, compiled[:before])
+	if hasTailSample {
+		sampleTraces(diffs, rules)
+		applySpanRules(diffs, compiled[before:])
+	}
 	droppedCount := 0
+	for _, diff := range diffs {
+		if diff.Dropped {
+			droppedCount++
+		}
+	}
 
-	for _, s := range spans {
-		beforeCopy := cloneTraceSpan(s)
-		cur := cloneTraceSpan(s)
+	reduction := 0.0
+	if len(spans) > 0 {
+		reduction = math.Round((float64(droppedCount)/float64(len(spans)))*1000) / 10
+	}
+
+	yamlStr, err := processorsYAML(TraceRuleProcessors(rules))
+	if err != nil {
+		return nil, err
+	}
+	var notes []string
+	if hasTailSample {
+		notes = append(notes, "All spans of a trace must reach the same collector, so run one collector in each cluster.")
+		if sampleSource == SampleSourceLive {
+			notes = append(notes, "A trace may have more spans than this sample, so a collector can keep traces that are dropped here.")
+		}
+	}
+
+	return &TracePreviewResponse{
+		SampleSource:     sampleSource,
+		BeforeCount:      len(spans),
+		AfterCount:       len(spans) - droppedCount,
+		DroppedCount:     droppedCount,
+		ReductionPercent: reduction,
+		Diffs:            diffs,
+		GeneratedYAML:    yamlStr,
+		Notes:            notes,
+	}, nil
+}
+
+// splitAtSample returns how many rules run before the traces are sampled, and whether a rule
+// samples at all. All tail_sample rules run together, where the first one stands.
+func splitAtSample(rules []TraceProcessingRule) (int, bool) {
+	i := slices.IndexFunc(rules, func(r TraceProcessingRule) bool { return r.Type == TraceRuleTailSample })
+	if i < 0 {
+		return len(rules), false
+	}
+	return i, true
+}
+
+// applySpanRules runs the rules that look at one span at a time on the spans that are left.
+func applySpanRules(diffs []TraceSpanDiff, rules []compiledTraceRule) {
+	for i := range diffs {
+		diff := &diffs[i]
+		if diff.Dropped {
+			continue
+		}
+		cur := *diff.After
 		dropped := false
-		reason := ""
-		var changes []string
+		reason := diff.Reason
+		changes := diff.Changes
 
-		for _, cr := range compiled {
+		for _, cr := range rules {
 			r := cr.rule
 			switch r.Type {
 			case TraceRuleDropSpan:
@@ -625,61 +692,23 @@ func SimulateTracesPreview(spans []TraceSampleSpan, rules []TraceProcessingRule,
 		if len(cur.Attributes) == 0 {
 			cur.Attributes = nil
 		}
-		diff := TraceSpanDiff{Before: beforeCopy, Dropped: dropped, Reason: reason}
-		if !dropped {
-			diff.Changes = changes
-			diff.After = &cur
+		diff.Dropped, diff.Reason = dropped, reason
+		if dropped {
+			diff.After, diff.Changes = nil, nil
+			continue
 		}
-		diffs = append(diffs, diff)
+		diff.After, diff.Changes = &cur, changes
 	}
-
-	hasTailSample := sampleTraces(diffs, rules)
-	for _, diff := range diffs {
-		if diff.Dropped {
-			droppedCount++
-		}
-	}
-
-	reduction := 0.0
-	if len(spans) > 0 {
-		reduction = math.Round((float64(droppedCount)/float64(len(spans)))*1000) / 10
-	}
-
-	yamlStr, err := processorsYAML(TraceRuleProcessors(rules))
-	if err != nil {
-		return nil, err
-	}
-	var notes []string
-	if hasTailSample {
-		notes = append(notes, "All spans of a trace must reach the same collector, so run one collector in each cluster.")
-		if sampleSource == SampleSourceLive {
-			notes = append(notes, "A trace may have more spans than this sample, so a collector can keep traces that are dropped here.")
-		}
-	}
-
-	return &TracePreviewResponse{
-		SampleSource:     sampleSource,
-		BeforeCount:      len(spans),
-		AfterCount:       len(spans) - droppedCount,
-		DroppedCount:     droppedCount,
-		ReductionPercent: reduction,
-		Diffs:            diffs,
-		GeneratedYAML:    yamlStr,
-		Notes:            notes,
-	}, nil
 }
 
 // sampleTraces applies the tail_sample rules to the spans that are left. Like the
 // tail_sampling processor, it keeps or drops whole traces, and one match is enough.
-func sampleTraces(diffs []TraceSpanDiff, rules []TraceProcessingRule) bool {
+func sampleTraces(diffs []TraceSpanDiff, rules []TraceProcessingRule) {
 	var policies []TraceProcessingRule
 	for _, r := range rules {
 		if r.Type == TraceRuleTailSample {
 			policies = append(policies, r)
 		}
-	}
-	if len(policies) == 0 {
-		return false
 	}
 	traces := map[string][]int{}
 	for i, diff := range diffs {
@@ -702,11 +731,10 @@ func sampleTraces(diffs []TraceSpanDiff, rules []TraceProcessingRule) bool {
 			diffs[member].Reason = reason
 			if !kept {
 				diffs[member].Dropped = true
-				diffs[member].After = nil
+				diffs[member].After, diffs[member].Changes = nil, nil
 			}
 		}
 	}
-	return true
 }
 
 func sampleTrace(spans []TraceSampleSpan, policies []TraceProcessingRule) (string, bool) {
@@ -741,13 +769,16 @@ func latencyThresholdMs(r TraceProcessingRule) int64 {
 }
 
 // spanCondition is the OTTL form of spanMatches. Empty when the rule covers every span.
-func spanCondition(r TraceProcessingRule, nameField string) string {
+func spanCondition(r TraceProcessingRule, prefix string) string {
 	var parts []string
 	if r.Service != "" {
 		parts = append(parts, fmt.Sprintf(`resource.attributes["service.name"] == %q`, r.Service))
 	}
 	if r.NameMatch != "" {
-		parts = append(parts, fmt.Sprintf(`IsMatch(%s, %q)`, nameField, r.NameMatch))
+		parts = append(parts, fmt.Sprintf(`IsMatch(%sname, %q)`, prefix, r.NameMatch))
+	}
+	if attribute := r.ottl(prefix); attribute != "" {
+		parts = append(parts, attribute)
 	}
 	return strings.Join(parts, " and ")
 }
@@ -755,9 +786,53 @@ func spanCondition(r TraceProcessingRule, nameField string) string {
 // TraceRuleProcessors returns the collector processors that do what the rules say, in the
 // order in which they must run.
 func TraceRuleProcessors(rules []TraceProcessingRule) []NamedProcessor {
+	before, hasTailSample := splitAtSample(rules)
+	processors := spanRuleProcessors(rules[:before], "")
+	if !hasTailSample {
+		return processors
+	}
+	processors = append(processors, NamedProcessor{
+		Name:   "tail_sampling",
+		Config: map[string]any{"policies": tailSamplePolicies(rules)},
+	})
+	return append(processors, spanRuleProcessors(rules[before:], "_sampled")...)
+}
+
+func tailSamplePolicies(rules []TraceProcessingRule) []map[string]any {
+	var policies []map[string]any
+	for i, r := range rules {
+		if r.Type != TraceRuleTailSample {
+			continue
+		}
+		if r.KeepErrors {
+			policies = append(policies, map[string]any{
+				"name":        fmt.Sprintf("errors-%d", i+1),
+				"type":        "status_code",
+				"status_code": map[string]any{"status_codes": []string{"ERROR"}},
+			})
+		}
+		if r.MinDurationMs > 0 {
+			policies = append(policies, map[string]any{
+				"name":    fmt.Sprintf("slow-%d", i+1),
+				"type":    "latency",
+				"latency": map[string]any{"threshold_ms": latencyThresholdMs(r)},
+			})
+		}
+		if r.SamplePercent > 0 {
+			policies = append(policies, map[string]any{
+				"name":          fmt.Sprintf("sample-%d", i+1),
+				"type":          "probabilistic",
+				"probabilistic": map[string]any{"sampling_percentage": r.SamplePercent},
+			})
+		}
+	}
+	return policies
+}
+
+// spanRuleProcessors leaves out tail_sample rules.
+func spanRuleProcessors(rules []TraceProcessingRule, suffix string) []NamedProcessor {
 	var filterConds []string
 	var statements []string
-	var tailPolicies []map[string]any
 
 	edit := func(statement string, conditions ...string) {
 		conditions = slices.DeleteFunc(conditions, func(c string) bool { return c == "" })
@@ -766,12 +841,12 @@ func TraceRuleProcessors(rules []TraceProcessingRule) []NamedProcessor {
 		}
 		statements = append(statements, EscapeCollectorDollar(statement))
 	}
-	for i, r := range rules {
+	for _, r := range rules {
 		attribute := fmt.Sprintf("span.attributes[%q]", r.Key)
-		scope := spanCondition(r, "span.name")
+		scope := spanCondition(r, "span.")
 		switch r.Type {
 		case TraceRuleDropSpan, TraceRuleKeepSpan:
-			expr := EscapeCollectorDollar(spanCondition(r, "name"))
+			expr := EscapeCollectorDollar(spanCondition(r, ""))
 			if r.Type == TraceRuleKeepSpan {
 				expr = "not (" + expr + ")"
 			}
@@ -788,42 +863,13 @@ func TraceRuleProcessors(rules []TraceProcessingRule) []NamedProcessor {
 			edit(fmt.Sprintf("delete_key(span.attributes, %q)", r.Key), scope)
 		case TraceRuleRedactAttribute:
 			edit(fmt.Sprintf("set(%s, %q)", attribute, "[REDACTED]"), attribute+" != nil", scope)
-		case TraceRuleTailSample:
-			if r.KeepErrors {
-				tailPolicies = append(tailPolicies, map[string]any{
-					"name":        fmt.Sprintf("errors-%d", i+1),
-					"type":        "status_code",
-					"status_code": map[string]any{"status_codes": []string{"ERROR"}},
-				})
-			}
-			if r.MinDurationMs > 0 {
-				tailPolicies = append(tailPolicies, map[string]any{
-					"name":    fmt.Sprintf("slow-%d", i+1),
-					"type":    "latency",
-					"latency": map[string]any{"threshold_ms": latencyThresholdMs(r)},
-				})
-			}
-			if r.SamplePercent > 0 {
-				tailPolicies = append(tailPolicies, map[string]any{
-					"name":          fmt.Sprintf("sample-%d", i+1),
-					"type":          "probabilistic",
-					"probabilistic": map[string]any{"sampling_percentage": r.SamplePercent},
-				})
-			}
 		}
 	}
 
-	processors := append(
-		filterProcessor("filter/traces", "traces", "span", filterConds),
-		transformProcessor("transform/traces", "trace_statements", statements)...,
+	return append(
+		filterProcessor("filter/traces"+suffix, "traces", "span", filterConds),
+		transformProcessor("transform/traces"+suffix, "trace_statements", statements)...,
 	)
-	if len(tailPolicies) > 0 {
-		processors = append(processors, NamedProcessor{
-			Name:   "tail_sampling",
-			Config: map[string]any{"policies": tailPolicies},
-		})
-	}
-	return processors
 }
 
 func cloneMetricSample(s MetricSample) MetricSample {

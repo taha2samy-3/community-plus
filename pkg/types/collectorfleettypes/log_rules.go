@@ -54,12 +54,13 @@ var logDataPatterns = map[string][]string{
 const logSecretKeyPattern = `(?i)^(password|passwd|secret|api[_-]?key|access[_-]?token|authorization)$`
 
 type LogSample struct {
-	Timestamp      time.Time      `json:"timestamp"`
-	ServiceName    string         `json:"serviceName"`
-	Severity       string         `json:"severity"`
-	SeverityNumber int            `json:"severityNumber"`
-	Body           string         `json:"body"`
-	Attributes     map[string]any `json:"attributes,omitempty"`
+	Timestamp      time.Time         `json:"timestamp"`
+	ServiceName    string            `json:"serviceName"`
+	Severity       string            `json:"severity"`
+	SeverityNumber int               `json:"severityNumber"`
+	Body           string            `json:"body"`
+	Attributes     map[string]any    `json:"attributes,omitempty"`
+	Resource       map[string]string `json:"resource,omitempty"`
 }
 
 type LogProcessingRule struct {
@@ -72,6 +73,7 @@ type LogProcessingRule struct {
 	Data          string  `json:"data,omitempty"`
 	Pattern       string  `json:"pattern,omitempty"`
 	Key           string  `json:"key,omitempty"`
+	AttributeCondition
 }
 
 type LogPreviewRequest struct {
@@ -116,6 +118,7 @@ type compiledLogRule struct {
 	bodyRe *regexp.Regexp
 	dataRe []*regexp.Regexp
 	keyRe  *regexp.Regexp
+	attrRe *regexp.Regexp
 }
 
 func compileLogRules(rules []LogProcessingRule) ([]compiledLogRule, error) {
@@ -138,24 +141,29 @@ func compileLogRules(rules []LogProcessingRule) ([]compiledLogRule, error) {
 		if _, ok := logSeverities[r.BelowSeverity]; r.BelowSeverity != "" && !ok {
 			return nil, invalid("belowSeverity must be DEBUG, INFO, WARN or ERROR")
 		}
+		attrRe, err := r.compile()
+		if err != nil {
+			return nil, invalid("%v", err)
+		}
+		compiled.attrRe = attrRe
 		switch r.Type {
 		case LogRuleDrop:
-			if r.Service == "" && r.BodyMatch == "" && r.BelowSeverity == "" {
-				return nil, invalid("choose a service, a severity or a text, because this would drop every log")
+			if r.Service == "" && r.BodyMatch == "" && r.BelowSeverity == "" && r.Attribute == "" {
+				return nil, invalid("choose a service, a severity, a text or an attribute, because this would drop every log")
 			}
 		case LogRuleKeep:
 			if r.BelowSeverity != "" {
 				return nil, invalid("use a drop rule to choose by severity")
 			}
-			if r.Service == "" && r.BodyMatch == "" {
-				return nil, invalid("choose a service or a text")
+			if r.Service == "" && r.BodyMatch == "" && r.Attribute == "" {
+				return nil, invalid("choose a service, a text or an attribute")
 			}
 		case LogRuleSample:
 			if r.SamplePercent <= 0 || r.SamplePercent >= 100 {
 				return nil, invalid("samplePercent must be more than 0 and less than 100")
 			}
 		case LogRuleHideData:
-			if r.Service != "" || r.BodyMatch != "" || r.BelowSeverity != "" {
+			if r.Service != "" || r.BodyMatch != "" || r.BelowSeverity != "" || r.Attribute != "" {
 				return nil, invalid("data is hidden in all logs")
 			}
 			patterns, ok := logDataPatterns[r.Data]
@@ -196,6 +204,9 @@ func (c compiledLogRule) matches(log LogSample) bool {
 		return false
 	}
 	if c.bodyRe != nil && !c.bodyRe.MatchString(log.Body) {
+		return false
+	}
+	if !r.AttributeCondition.matches(c.attrRe, log.Attributes, log.Resource) {
 		return false
 	}
 	return r.BelowSeverity == "" || log.SeverityNumber > 0 && log.SeverityNumber < logSeverities[r.BelowSeverity]
@@ -323,6 +334,9 @@ func logCondition(r LogProcessingRule, prefix string) string {
 	if r.BodyMatch != "" {
 		parts = append(parts, fmt.Sprintf("IsMatch(%sbody, %q)", prefix, r.BodyMatch))
 	}
+	if attribute := r.ottl(prefix); attribute != "" {
+		parts = append(parts, attribute)
+	}
 	return strings.Join(parts, " and ")
 }
 
@@ -443,6 +457,9 @@ func logFilter(r LogProcessingRule) string {
 	}
 	if r.BodyMatch != "" {
 		parts = append(parts, "body REGEXP "+QuoteFilterValue(r.BodyMatch))
+	}
+	if attribute := r.filter(); attribute != "" {
+		parts = append(parts, attribute)
 	}
 	return strings.Join(parts, " AND ")
 }

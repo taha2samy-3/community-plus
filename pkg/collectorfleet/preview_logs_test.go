@@ -58,7 +58,7 @@ func TestPreviewLogsRules_LiveSamplesAndEffect(t *testing.T) {
 	resp := preview()
 	assert.Equal(t, collectorfleettypes.LogSample{
 		Timestamp: time.Unix(1, 0).UTC(), ServiceName: "pay", Severity: "DEBUG", SeverityNumber: 5, Body: "debug",
-		Attributes: map[string]any{"a": "b", "n": 1.0},
+		Attributes: map[string]any{"a": "b", "n": 1.0}, Resource: map[string]string{"service.name": "pay"},
 	}, resp.Diffs[0].Before)
 	assert.Equal(t, &collectorfleettypes.LogEffect{Total: 1000, Dropped: 600, ReductionPercent: 60}, resp.Effect)
 

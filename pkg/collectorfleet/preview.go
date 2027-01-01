@@ -214,6 +214,7 @@ func extractRawSpans(res *qbtypes.QueryRangeResponse, limit int) []collectorflee
 				case "resource":
 					if resource, ok := v.(map[string]string); ok {
 						span.ServiceName = resource["service.name"]
+						span.Resource = resource
 					}
 				case "attributes":
 					if attrs, ok := v.(map[string]any); ok && len(attrs) > 0 {

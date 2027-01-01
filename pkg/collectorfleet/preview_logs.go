@@ -151,6 +151,7 @@ func toLogSample(row *qbtypes.RawRow) collectorfleettypes.LogSample {
 	}
 	if resource, ok := row.Data["resources_string"].(map[string]string); ok {
 		log.ServiceName = resource["service.name"]
+		log.Resource = resource
 	}
 	if attributes, ok := row.Data["attributes_string"].(map[string]string); ok {
 		for key, value := range attributes {

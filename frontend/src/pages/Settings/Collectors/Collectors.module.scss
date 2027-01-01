@@ -230,14 +230,9 @@
 
 .ruleFields {
 	display: grid;
-	grid-auto-columns: minmax(0, 1fr);
-	grid-auto-flow: column;
+	grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
 	align-items: end;
 	gap: var(--spacing-6);
-
-	@media (max-width: 860px) {
-		grid-auto-flow: row;
-	}
 }
 
 .templates {

@@ -135,3 +135,35 @@ func TestMetricRules_WithANameLeaveTheResourceAlone(t *testing.T) {
 		assert.Equal(t, tc.left, resp.Diffs[0].After.Labels)
 	}
 }
+
+func TestTailSample_RunsWhereItStands(t *testing.T) {
+	spans := []TraceSampleSpan{
+		{TraceID: "a", SpanID: "1", Name: "/health", StatusCode: "ERROR"},
+		{TraceID: "a", SpanID: "2", Name: "work", StatusCode: "OK", Attributes: map[string]any{"k": "v"}},
+	}
+	drop := TraceProcessingRule{Type: TraceRuleDropSpan, NameMatch: "^/health"}
+	redact := TraceProcessingRule{Type: TraceRuleRedactAttribute, Key: "k"}
+	sample := TraceProcessingRule{Type: TraceRuleTailSample, KeepErrors: true}
+	for name, tc := range map[string]struct {
+		rules      []TraceProcessingRule
+		kept       int
+		processors []string
+	}{
+		"drop first":   {[]TraceProcessingRule{drop, sample, redact}, 0, []string{"filter/traces", "tail_sampling", "transform/traces_sampled"}},
+		"sample first": {[]TraceProcessingRule{redact, sample, drop}, 1, []string{"transform/traces", "tail_sampling", "filter/traces_sampled"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			resp, err := SimulateTracesPreview(spans, tc.rules, SampleSourceProvided)
+			require.NoError(t, err)
+			assert.Equal(t, tc.kept, resp.AfterCount)
+			if tc.kept > 0 {
+				assert.Equal(t, "[REDACTED]", resp.Diffs[1].After.Attributes["k"])
+			}
+			var names []string
+			for _, processor := range TraceRuleProcessors(tc.rules) {
+				names = append(names, processor.Name)
+			}
+			assert.Equal(t, tc.processors, names)
+		})
+	}
+}

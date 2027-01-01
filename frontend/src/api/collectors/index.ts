@@ -290,10 +290,18 @@ export interface TraceSampleSpan {
 	durationMs: number;
 	statusCode: string;
 	attributes?: Record<string, unknown>;
+	resource?: Record<string, string>;
 	timestamp?: string;
 }
 
-export interface TraceProcessingRule {
+/** Limits a rule to data with an attribute, on the record or on its resource. */
+export interface AttributeCondition {
+	attribute?: string;
+	/** A regex. Any value when it is empty. */
+	attributeMatch?: string;
+}
+
+export interface TraceProcessingRule extends AttributeCondition {
 	type: TraceRuleType;
 	service?: string;
 	nameMatch?: string;
@@ -348,9 +356,10 @@ export interface LogSample {
 	severityNumber: number;
 	body: string;
 	attributes?: Record<string, unknown>;
+	resource?: Record<string, string>;
 }
 
-export interface LogProcessingRule {
+export interface LogProcessingRule extends AttributeCondition {
 	type: LogRuleType;
 	service?: string;
 	bodyMatch?: string;

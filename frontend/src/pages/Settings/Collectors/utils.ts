@@ -358,8 +358,18 @@ export function toMetricRule(
 export function toTraceRule(
 	draft: RuleDraft<TraceRuleType>,
 ): TraceProcessingRule {
-	const { service, nameMatch, key, target, value } = draft.values;
-	const rule = { type: draft.type, service, nameMatch, key, target, value };
+	const { service, nameMatch, attribute, attributeMatch, key, target, value } =
+		draft.values;
+	const rule = {
+		type: draft.type,
+		service,
+		nameMatch,
+		attribute,
+		attributeMatch,
+		key,
+		target,
+		value,
+	};
 	if (draft.type !== 'tail_sample') {
 		return rule;
 	}
@@ -373,7 +383,15 @@ export function toTraceRule(
 
 export function toLogRule(draft: RuleDraft<LogRuleType>): LogProcessingRule {
 	const { service, bodyMatch, belowSeverity, data, pattern, key } = draft.values;
-	const rule = { type: draft.type, service, bodyMatch, belowSeverity };
+	const { attribute, attributeMatch } = draft.values;
+	const rule = {
+		type: draft.type,
+		service,
+		bodyMatch,
+		belowSeverity,
+		attribute,
+		attributeMatch,
+	};
 	switch (draft.type) {
 		case 'sample_log':
 			return { ...rule, samplePercent: Number(draft.values.samplePercent ?? 0) };

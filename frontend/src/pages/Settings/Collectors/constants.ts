@@ -39,7 +39,7 @@ export const RULE_ORDER: Record<PipelineSignal, string> = {
 	metrics:
 		'Collectors first drop metrics, then change labels from top to bottom.',
 	traces:
-		'Collectors first drop spans, then change attributes from top to bottom, and sample whole traces last.',
+		'Collectors first drop spans, then change attributes. Whole traces are sampled where the first sample rule stands, and the rules below it run on what is left.',
 	logs:
 		'Collectors first drop logs, then sample them, and hide data last. The first sample rule that matches a log decides.',
 };
@@ -72,6 +72,14 @@ const ATTRIBUTE: RuleFieldDefinition = {
 	label: 'Attribute',
 	placeholder: 'user.email',
 };
+const ATTRIBUTE_MATCH: RuleFieldDefinition[] = [
+	{
+		name: 'attribute',
+		label: 'Where attribute',
+		placeholder: 'k8s.namespace.name',
+	},
+	{ name: 'attributeMatch', label: 'Has value (regex)', placeholder: '^test$' },
+];
 const SPAN_MATCH: RuleFieldDefinition[] = [
 	{ name: 'service', label: 'Service', placeholder: 'payments' },
 	{
@@ -79,6 +87,7 @@ const SPAN_MATCH: RuleFieldDefinition[] = [
 		label: 'Span name (regex)',
 		placeholder: '/health$',
 	},
+	...ATTRIBUTE_MATCH,
 ];
 
 const SPAN_SCOPE: RuleFieldDefinition[] = [
@@ -88,6 +97,7 @@ const SPAN_SCOPE: RuleFieldDefinition[] = [
 		label: 'Only spans (regex)',
 		placeholder: 'All spans',
 	},
+	...ATTRIBUTE_MATCH,
 ];
 
 export const METRIC_RULES: RuleTypeDefinition<MetricRuleType>[] = [
@@ -177,6 +187,7 @@ export const ANY_OPTION = 'any';
 const LOG_MATCH: RuleFieldDefinition[] = [
 	{ name: 'service', label: 'Service', placeholder: 'All services' },
 	{ name: 'bodyMatch', label: 'Text (regex)', placeholder: 'GET /health' },
+	...ATTRIBUTE_MATCH,
 ];
 const LOG_SEVERITY: RuleFieldDefinition = {
 	name: 'belowSeverity',
