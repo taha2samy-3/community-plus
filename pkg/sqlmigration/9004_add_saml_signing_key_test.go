@@ -37,7 +37,7 @@ func TestAddSAMLSigningKey(t *testing.T) {
 		broken   = "0195f3a0-0000-7000-8000-000000000003"
 	)
 	saml := func(extra string) string {
-		return `{"enabled":true,"config":{"kind":"saml","spec":{"entityId":"https://idp","location":"https://idp/sso","certificate":"x"` + extra + `}}}`
+		return `{"enabled":true,"unknown":1,"config":{"kind":"saml","spec":{"entityId":"https://idp","location":"https://idp/sso","certificate":"x"` + extra + `}}}`
 	}
 	for id, data := range map[string]string{
 		signed:   saml(""),
@@ -63,6 +63,7 @@ func TestAddSAMLSigningKey(t *testing.T) {
 	_, _, err = domain.SAMLSigningKey().KeyPair()
 	require.NoError(t, err)
 	assert.True(t, domain.Enabled())
+	assert.Contains(t, load(signed).Data, `"unknown":1`)
 
 	before := load(signed).Data
 	require.NoError(t, migration.Up(ctx, db))

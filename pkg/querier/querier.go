@@ -1330,7 +1330,9 @@ func (q *querier) fetchReportingIntervals(ctx context.Context, orgID valuer.UUID
 			continue
 		}
 
-		fetched, err := q.metadataStore.FetchMetricReportingIntervalMulti(ctx, orgID, timeRange.From, timeRange.To, metricNames...)
+		// Rates align the start and read one step before it.
+		readFrom := timeRange.From - 2*usualMin*uint64(time.Second/time.Millisecond)
+		fetched, err := q.metadataStore.FetchMetricReportingIntervalMulti(ctx, orgID, readFrom, timeRange.To, metricNames...)
 		if err != nil {
 			q.logger.WarnContext(ctx, "failed to fetch metric reporting intervals, keeping the usual minimum step", errors.Attr(err), slog.Any("metrics", metricNames))
 			continue

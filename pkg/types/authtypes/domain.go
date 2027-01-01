@@ -117,25 +117,6 @@ func NewAuthDomainFromStorableAuthDomain(storableAuthDomain *StorableAuthDomain)
 	}, nil
 }
 
-// AddMissingSAMLSigningKey returns false when the domain needs no key, or has one.
-func (typ *AuthDomain) AddMissingSAMLSigningKey() (bool, error) {
-	if typ.Kind() != AuthNProviderSAML || typ.storableAuthDomainConfig.SAMLSigningKey != nil {
-		return false, nil
-	}
-
-	if err := typ.storableAuthDomainConfig.ensureSAMLSigningKey(); err != nil || typ.storableAuthDomainConfig.SAMLSigningKey == nil {
-		return false, err
-	}
-
-	data, err := json.Marshal(typ.storableAuthDomainConfig)
-	if err != nil {
-		return false, err
-	}
-
-	typ.storableAuthDomain.Data = string(data)
-	return true, nil
-}
-
 func NewGettableAuthDomainFromAuthDomain(authDomain *AuthDomain, authNProviderInfo *AuthNProviderInfo) *GettableAuthDomain {
 	return &GettableAuthDomain{
 		StorableAuthDomain: *authDomain.StorableAuthDomain(),

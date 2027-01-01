@@ -2,6 +2,7 @@ package sqlmigration
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 
 	"github.com/uptrace/bun"
@@ -11,6 +12,13 @@ import (
 	"github.com/SigNoz/signoz/pkg/factory"
 	"github.com/SigNoz/signoz/pkg/types/authtypes"
 )
+
+type authDomainData struct {
+	bun.BaseModel `bun:"table:auth_domain"`
+
+	ID   string `bun:"id,pk,type:text"`
+	Data string `bun:"data"`
+}
 
 type addSAMLSigningKey struct {
 	logger *slog.Logger
@@ -34,25 +42,22 @@ func (migration *addSAMLSigningKey) Up(ctx context.Context, db *bun.DB) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var rows []*authtypes.StorableAuthDomain
+	var rows []*authDomainData
 	if err := tx.NewSelect().Model(&rows).Scan(ctx); err != nil {
 		return err
 	}
 
 	for _, row := range rows {
-		domain, err := authtypes.NewAuthDomainFromStorableAuthDomain(row)
+		data, err := addSAMLSigningKeyTo(row.Data)
 		if err != nil {
-			migration.logger.WarnContext(ctx, "skipped an auth domain that cannot be read", slog.String("auth_domain_id", row.ID.StringValue()), errors.Attr(err))
+			migration.logger.WarnContext(ctx, "skipped an auth domain that cannot be read", slog.String("auth_domain_id", row.ID), errors.Attr(err))
 			continue
 		}
-		added, err := domain.AddMissingSAMLSigningKey()
-		if err != nil {
-			return err
-		}
-		if !added {
+		if data == row.Data {
 			continue
 		}
-		if _, err := tx.NewUpdate().Model(domain.StorableAuthDomain()).Column("data").WherePK().Exec(ctx); err != nil {
+		row.Data = data
+		if _, err := tx.NewUpdate().Model(row).Column("data").WherePK().Exec(ctx); err != nil {
 			return err
 		}
 	}
@@ -62,4 +67,37 @@ func (migration *addSAMLSigningKey) Up(ctx context.Context, db *bun.DB) error {
 
 func (migration *addSAMLSigningKey) Down(context.Context, *bun.DB) error {
 	return nil
+}
+
+// addSAMLSigningKeyTo returns data as it is when the domain needs no key, or has one.
+func addSAMLSigningKeyTo(data string) (string, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(data), &fields); err != nil {
+		return "", err
+	}
+	var config struct {
+		Kind string `json:"kind"`
+		Spec struct {
+			Unsigned bool `json:"insecureSkipAuthNRequestsSigned"`
+		} `json:"spec"`
+	}
+	if raw, ok := fields["config"]; ok {
+		if err := json.Unmarshal(raw, &config); err != nil {
+			return "", err
+		}
+	}
+	existing, hasKey := fields["samlSigningKey"]
+	if config.Kind != "saml" || config.Spec.Unsigned || hasKey && string(existing) != "null" {
+		return data, nil
+	}
+
+	key, err := authtypes.NewSAMLSigningKey()
+	if err != nil {
+		return "", err
+	}
+	if fields["samlSigningKey"], err = json.Marshal(key); err != nil {
+		return "", err
+	}
+	updated, err := json.Marshal(fields)
+	return string(updated), err
 }

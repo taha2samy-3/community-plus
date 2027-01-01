@@ -197,11 +197,12 @@ func TestReportingIntervals_TimeShift_UsesTheShiftedRange(t *testing.T) {
 	end := uint64(1705311930000)
 	start := end - uint64((15 * time.Minute).Milliseconds())
 	hour := uint64(time.Hour.Milliseconds())
+	lookback := uint64((2 * time.Minute).Milliseconds())
 	q := &querier{
 		logger: instrumentationtest.New().Logger(),
 		metadataStore: rangeRecorder{
 			MockMetadataStore: telemetrytypestest.NewMockMetadataStore(),
-			intervals:         map[uint64]time.Duration{start: 10 * time.Second, start - hour: 30 * time.Second},
+			intervals:         map[uint64]time.Duration{start - lookback: 10 * time.Second, start - lookback - hour: 30 * time.Second},
 		},
 		fl: flaggertest.New(t),
 	}
