@@ -3,5 +3,8 @@ export SIGNOZ_OPAMP_URL="ws${SIGNOZ_URL#http}/api/v1/collectors/opamp"
 export SIGNOZ_COLLECTOR_ROLE="${SIGNOZ_COLLECTOR_ROLE:-standalone}"
 export SIGNOZ_HOST_NAME="${SIGNOZ_HOST_NAME:-$(hostname)}"
 export K8S_NODE_NAME="${K8S_NODE_NAME:-}" K8S_POD_NAME="${K8S_POD_NAME:-}"
+export SIGNOZ_TLS_CA_FILE="${SIGNOZ_TLS_CA_FILE:-}"
+export SIGNOZ_TLS_CERT_FILE="${SIGNOZ_TLS_CERT_FILE:-}"
+export SIGNOZ_TLS_KEY_FILE="${SIGNOZ_TLS_KEY_FILE:-}"
 while sleep 30; do collector refresh-secrets; done &
 exec opampsupervisor --config /etc/signoz-collector/supervisor.yaml

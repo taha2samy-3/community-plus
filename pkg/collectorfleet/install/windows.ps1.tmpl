@@ -59,7 +59,9 @@ capabilities:
 agent:
   executable: '$dirYaml/otelcol-contrib.exe'
   automatic_config_rollback: true
+  bootstrap_timeout: 60s
   config_apply_timeout: 30s
+  passthrough_logs: true
   collector_crash_log_snippet_kib: 1
   env:
     SIGNOZ_STORAGE_DIR: '$stateYaml/queue'
