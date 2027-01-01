@@ -10,7 +10,7 @@ function Page({ isFullscreen }: { isFullscreen: boolean }): JSX.Element {
 	return (
 		<>
 			<nav data-testid="nav" />
-			<div data-testid="toaster-place">
+			<div>
 				<AppToaster />
 			</div>
 			<main data-testid="main">
@@ -25,10 +25,12 @@ describe('useInertOutside', () => {
 	it('leaves the toasts usable', () => {
 		render(<Page isFullscreen />);
 
-		const place = screen.getByTestId('toaster-place');
-		expect(place).toHaveAttribute('inert');
 		const regions = screen.getAllByRole('region', { name: /Notifications/ });
-		regions.forEach((region) => expect(place).not.toContainElement(region));
+		regions.forEach((region) => {
+			// An ancestor that is inert blocks the region, and no query shows that.
+			// oxlint-disable-next-line signoz/no-dom-node-access
+			expect(region.closest('[inert]')).toBeNull();
+		});
 	});
 
 	it('makes only the covered parts of the page inert, and restores them', () => {
