@@ -1,42 +1,43 @@
 <!-- community-bench -->
 ## Performance report
 
-**Before** is the original SigNoz v0.158.0 (`d1c9f2786`), **now** is this fork, branch community-plus (`aadaa0076`). Both ran on the same machine with the same data. [Full run, with interactive flame graphs in the artifacts](https://github.com/taha2samy-3/community-plus/actions/runs/53076416569).
+**Before** is the original SigNoz v0.158.0 (`d1c9f2786`), **now** is this fork, branch community-plus (`c825977ca`). Both ran on the same machine with the same data. [Full run, with interactive flame graphs in the artifacts](https://github.com/taha2samy-3/community-plus/actions/runs/53080279074).
 
 |  | Before | Now | Change |
 | --- | ---: | ---: | ---: |
-| Response time, typical request | 49.9 ms | 42.0 ms | -16% |
-| Server memory per request, typical | 2.8 MB | 984.2 KB | -66% |
+| Response time, typical request | 74.4 ms | 59.5 ms | -20% |
+| Server memory per request, typical | 2.9 MB | 1006.9 KB | -66% |
 | Failed requests | 0 | 0 |  |
-| JavaScript and CSS on every page | 858.5 KB | 859.6 KB | +0% |
-| Page load, typical page | 868 ms | 904 ms | +4% |
+| JavaScript and CSS on every page | 858.5 KB | 859.7 KB | +0% |
+| Page load, typical page | 971 ms | 1004 ms | +3% |
 
 ### Changes
 
-- 🟢 less memory: `alerts: list rules` 1.1 MB → 90.3 KB per request (-92%)
-- 🟢 less memory: `dashboards: list` 1.1 MB → 91.5 KB per request (-92%)
-- 🟢 less memory: `dashboards: panel with 4 queries` 5.4 MB → 4.5 MB per request (-17%)
-- 🟢 faster: `fields: log field names` 31.3 → 12.7 ms (-59%)
-- 🟢 less memory: `fields: log field names` 1.3 MB → 197.2 KB per request (-85%)
-- 🟢 less memory: `fields: metric field names` 1.1 MB → 117.4 KB per request (-90%)
-- 🟢 faster: `fields: trace field names` 48.2 → 14.7 ms (-70%)
-- 🟢 less memory: `fields: trace field names` 1.7 MB → 587.6 KB per request (-66%)
-- 🟢 less memory: `fields: trace values of service.name` 1.2 MB → 126.9 KB per request (-89%)
-- 🟢 less memory: `fields: values of service.name` 1.2 MB → 126.7 KB per request (-89%)
-- 🟢 faster: `logs: attribute filter` 81.3 → 63.4 ms (-22%)
-- 🟢 less memory: `logs: attribute filter` 3.0 MB → 2.0 MB per request (-34%)
-- 🟢 faster: `logs: count over time by service` 125 → 108 ms (-14%)
-- 🟢 less memory: `logs: count over time by service` 2.0 MB → 915.6 KB per request (-55%)
-- 🟢 less memory: `logs: count over time, cached` 1.5 MB → 348.1 KB per request (-77%)
-- 🟢 less memory: `logs: newest 100` 2.7 MB → 1.7 MB per request (-37%)
-- 🟢 faster: `logs: rare text search` 40.6 → 29.7 ms (-27%)
-- 🟢 less memory: `logs: rare text search` 1.4 MB → 374.6 KB per request (-75%)
-- 🟢 less memory: `logs: text search` 3.0 MB → 1.9 MB per request (-35%)
-- 🟢 less memory: `logs: top 100 users` 1.4 MB → 368.2 KB per request (-74%)
-- and 29 more
+- 🟢 less memory: `alerts: list rules` 1.1 MB → 89.2 KB per request (-92%)
+- 🟢 less memory: `dashboards: list` 1.1 MB → 90.2 KB per request (-92%)
+- 🟢 less memory: `dashboards: panel with 4 queries` 5.6 MB → 4.6 MB per request (-19%)
+- 🟢 faster: `fields: log field names` 49.0 → 18.9 ms (-61%)
+- 🟢 less memory: `fields: log field names` 1.3 MB → 201.5 KB per request (-85%)
+- 🟢 less memory: `fields: metric field names` 1.1 MB → 119.8 KB per request (-90%)
+- 🟢 faster: `fields: trace field names` 74.8 → 22.5 ms (-70%)
+- 🟢 less memory: `fields: trace field names` 1.7 MB → 591.1 KB per request (-66%)
+- 🟢 less memory: `fields: trace values of service.name` 1.2 MB → 129.8 KB per request (-89%)
+- 🟢 less memory: `fields: values of service.name` 1.2 MB → 129.0 KB per request (-89%)
+- 🟢 faster: `logs: attribute filter` 126 → 101 ms (-20%)
+- 🟢 less memory: `logs: attribute filter` 3.0 MB → 2.0 MB per request (-33%)
+- 🟢 faster: `logs: count every 5 seconds` 233 → 208 ms (-11%)
+- 🟢 faster: `logs: count over time by service` 189 → 159 ms (-16%)
+- 🟢 less memory: `logs: count over time by service` 2.0 MB → 967.5 KB per request (-53%)
+- 🟢 faster: `logs: count over time, cached` 5.7 → 3.5 ms (-38%)
+- 🟢 less memory: `logs: count over time, cached` 1.5 MB → 349.2 KB per request (-77%)
+- 🟢 less memory: `logs: newest 100` 2.7 MB → 1.8 MB per request (-34%)
+- 🟢 faster: `logs: rare text search` 61.1 → 43.3 ms (-29%)
+- 🟢 less memory: `logs: rare text search` 1.4 MB → 379.7 KB per request (-74%)
+- and 31 more
 
 ### ⚠️ Worth a look
 
+- `services: list` returned different data for the same request, in the same version
 - `traces: flame graph, 5000 spans` returned different data for the same request, in the same version
 - page `home`: HTTP 501: GET /api/v4/licenses/active (also in the baseline)
 - page `services`: HTTP 501: GET /api/v4/licenses/active (also in the baseline)
@@ -59,48 +60,48 @@ Real ClickHouse and server, 4 parallel requests, median of all rounds, slowest f
 
 | Request | p50 before | p50 now | Change | p95 before | p95 now | Memory before | Memory now | Failed |  |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| dashboards: panel with 4 queries | 476 | 465 | -2% | 580 | 549 | 5.4 MB | 4.5 MB | 0 |  |
-| traces: flame graph, 5000 spans | 436 | 428 | -2% | 513 | 487 | 40.9 MB | 40.1 MB | 0 |  |
-| traces: open 5000-span trace | 546 | 414 | -24% | 596 | 460 | 126.1 MB | 110.6 MB | 0 | 🟢 faster |
-| metrics: request rate by route | 245 | 243 | -1% | 322 | 305 | 1.8 MB | 864.7 KB | 0 |  |
-| logs: text search | 175 | 163 | -7% | 210 | 206 | 3.0 MB | 1.9 MB | 0 |  |
-| logs: newest 1000 | 151 | 149 | -1% | 185 | 179 | 16.8 MB | 16.3 MB | 0 |  |
-| logs: count every 5 seconds | 149 | 135 | -9% | 186 | 177 | 9.0 MB | 7.9 MB | 0 |  |
-| logs: count over time by service | 125 | 108 | -14% | 189 | 162 | 2.0 MB | 915.6 KB | 0 | 🟢 faster |
-| logs: newest 100 | 105 | 103 | -2% | 141 | 136 | 2.7 MB | 1.7 MB | 0 |  |
-| traces: attribute filter | 142 | 107 | -25% | 182 | 129 | 6.4 MB | 5.5 MB | 0 | 🟢 faster |
-| logs: top 100 users | 96.5 | 90.7 | -6% | 132 | 127 | 1.4 MB | 368.2 KB | 0 |  |
-| services: list | 108 | 93.0 | -14% | 136 | 115 | 2.4 MB | 1.3 MB | 0 | 🟢 faster |
-| traces: failed spans | 111 | 86.5 | -22% | 137 | 109 | 5.9 MB | 5.0 MB | 0 | 🟢 faster |
-| metrics: average CPU by pod | 90.4 | 79.9 | -12% | 118 | 100 | 11.8 MB | 11.0 MB | 0 | 🟢 faster |
-| traces: newest 100 spans | 103 | 75.8 | -27% | 128 | 100.0 | 5.0 MB | 4.0 MB | 0 | 🟢 faster |
-| services: top operations | 81.6 | 64.3 | -21% | 96.5 | 82.1 | 2.3 MB | 1.2 MB | 0 | 🟢 faster |
-| logs: attribute filter | 81.3 | 63.4 | -22% | 104 | 80.1 | 3.0 MB | 2.0 MB | 0 | 🟢 faster |
-| traces: open small trace | 54.5 | 53.9 | -1% | 68.1 | 73.9 | 1.3 MB | 302.1 KB | 0 |  |
-| traces: p99 over time by service | 60.5 | 50.9 | -16% | 72.1 | 69.5 | 2.3 MB | 1.2 MB | 0 | 🟢 faster |
-| traces: count over time by service | 49.0 | 40.5 | -17% | 61.9 | 54.4 | 2.3 MB | 1.2 MB | 0 | 🟢 faster |
-| logs: rare text search | 40.6 | 29.7 | -27% | 51.8 | 37.3 | 1.4 MB | 374.6 KB | 0 | 🟢 faster |
-| services: dependency graph | 17.1 | 15.8 | -8% | 23.9 | 22.2 | 1.2 MB | 145.1 KB | 0 |  |
-| fields: trace field names | 48.2 | 14.7 | -70% | 62.1 | 21.2 | 1.7 MB | 587.6 KB | 0 | 🟢 faster |
-| metrics: request rate, cached | 16.1 | 14.7 | -9% | 22.6 | 20.7 | 1.4 MB | 341.8 KB | 0 |  |
-| fields: log field names | 31.3 | 12.7 | -59% | 40.9 | 18.5 | 1.3 MB | 197.2 KB | 0 | 🟢 faster |
-| fields: values of service.name | 12.6 | 11.6 | -8% | 18.3 | 16.9 | 1.2 MB | 126.7 KB | 0 |  |
-| fields: trace values of service.name | 12.6 | 11.6 | -8% | 18.9 | 16.6 | 1.2 MB | 126.9 KB | 0 |  |
-| fields: metric field names | 10.6 | 10.0 | -5% | 16.1 | 15.8 | 1.1 MB | 117.4 KB | 0 |  |
-| metrics: list names | 7.3 | 6.4 | -11% | 12.5 | 12.2 | 1.1 MB | 103.7 KB | 0 |  |
-| dashboards: list | 4.2 | 4.7 | +11% | 10.3 | 10.4 | 1.1 MB | 91.5 KB | 0 |  |
-| saved views: list | 3.5 | 4.0 | +13% | 9.5 | 10.4 | 1.1 MB | 82.5 KB | 0 |  |
-| alerts: list rules | 3.8 | 4.1 | +9% | 9.9 | 10.3 | 1.1 MB | 90.3 KB | 0 |  |
-| logs: count over time, cached | 4.0 | 2.8 | -29% | 10.0 | 10.2 | 1.5 MB | 348.1 KB | 0 |  |
+| dashboards: panel with 4 queries | 730 | 694 | -5% | 904 | 874 | 5.6 MB | 4.6 MB | 0 |  |
+| traces: open 5000-span trace | 922 | 679 | -26% | 1146 | 790 | 123.2 MB | 112.7 MB | 0 | 🟢 faster |
+| traces: flame graph, 5000 spans | 632 | 600 | -5% | 764 | 671 | 41.1 MB | 40.7 MB | 0 |  |
+| metrics: request rate by route | 368 | 357 | -3% | 427 | 449 | 1.9 MB | 922.2 KB | 0 |  |
+| logs: newest 1000 | 254 | 255 | +1% | 315 | 309 | 17.4 MB | 16.7 MB | 0 |  |
+| logs: text search | 273 | 252 | -8% | 338 | 306 | 3.0 MB | 2.0 MB | 0 |  |
+| logs: count every 5 seconds | 233 | 208 | -11% | 302 | 271 | 9.1 MB | 8.1 MB | 0 | 🟢 faster |
+| logs: count over time by service | 189 | 159 | -16% | 242 | 248 | 2.0 MB | 967.5 KB | 0 | 🟢 faster |
+| traces: attribute filter | 242 | 190 | -21% | 314 | 231 | 6.4 MB | 5.5 MB | 0 | 🟢 faster |
+| logs: newest 100 | 187 | 178 | -4% | 238 | 230 | 2.7 MB | 1.8 MB | 0 |  |
+| logs: top 100 users | 144 | 134 | -7% | 208 | 207 | 1.4 MB | 406.9 KB | 0 |  |
+| traces: failed spans | 179 | 146 | -18% | 221 | 197 | 5.9 MB | 5.0 MB | 0 | 🟢 faster |
+| services: list | 171 | 144 | -16% | 212 | 180 | 2.4 MB | 1.3 MB | 0 | 🟢 faster |
+| traces: newest 100 spans | 173 | 146 | -16% | 213 | 174 | 5.0 MB | 4.1 MB | 0 |  |
+| metrics: average CPU by pod | 150 | 123 | -18% | 184 | 156 | 12.0 MB | 10.9 MB | 0 | 🟢 faster |
+| services: top operations | 124 | 97.6 | -21% | 155 | 134 | 2.3 MB | 1.2 MB | 0 | 🟢 faster |
+| logs: attribute filter | 126 | 101 | -20% | 157 | 129 | 3.0 MB | 2.0 MB | 0 | 🟢 faster |
+| traces: open small trace | 103 | 91.8 | -11% | 131 | 128 | 1.4 MB | 321.5 KB | 0 |  |
+| traces: p99 over time by service | 98.0 | 81.2 | -17% | 119 | 110 | 2.3 MB | 1.2 MB | 0 | 🟢 faster |
+| traces: count over time by service | 81.3 | 66.3 | -18% | 108 | 86.2 | 2.3 MB | 1.2 MB | 0 | 🟢 faster |
+| logs: rare text search | 61.1 | 43.3 | -29% | 79.0 | 59.1 | 1.4 MB | 379.7 KB | 0 | 🟢 faster |
+| services: dependency graph | 25.2 | 24.6 | -3% | 37.1 | 34.5 | 1.2 MB | 149.1 KB | 0 |  |
+| fields: trace field names | 74.8 | 22.5 | -70% | 98.0 | 31.9 | 1.7 MB | 591.1 KB | 0 | 🟢 faster |
+| metrics: request rate, cached | 24.0 | 21.4 | -11% | 35.6 | 30.8 | 1.4 MB | 350.3 KB | 0 | 🟢 faster |
+| fields: log field names | 49.0 | 18.9 | -61% | 67.6 | 28.0 | 1.3 MB | 201.5 KB | 0 | 🟢 faster |
+| fields: trace values of service.name | 17.6 | 17.1 | -3% | 26.5 | 26.0 | 1.2 MB | 129.8 KB | 0 |  |
+| fields: values of service.name | 17.7 | 16.4 | -7% | 25.7 | 24.1 | 1.2 MB | 129.0 KB | 0 |  |
+| fields: metric field names | 15.8 | 14.3 | -9% | 24.5 | 22.3 | 1.1 MB | 119.8 KB | 0 |  |
+| metrics: list names | 10.1 | 8.9 | -12% | 17.2 | 14.9 | 1.1 MB | 104.0 KB | 0 |  |
+| alerts: list rules | 3.6 | 2.5 | -32% | 11.0 | 11.2 | 1.1 MB | 89.2 KB | 0 |  |
+| dashboards: list | 4.1 | 3.0 | -27% | 11.6 | 11.2 | 1.1 MB | 90.2 KB | 0 |  |
+| saved views: list | 3.3 | 2.3 | -31% | 10.8 | 11.0 | 1.1 MB | 81.5 KB | 0 |  |
+| logs: count over time, cached | 5.7 | 3.5 | -38% | 13.1 | 10.9 | 1.5 MB | 349.2 KB | 0 | 🟢 faster |
 
 | Server | Before | Now | Change |  |
 | --- | ---: | ---: | ---: | ---: |
-| Startup | 115 ms | 117 ms | +2% |  |
-| Peak memory | 442.7 MB | 471.5 MB | +7% |  |
+| Startup | 244 ms | 252 ms | +3% |  |
+| Peak memory | 416.2 MB | 461.3 MB | +11% |  |
 | Goroutines left after load | +0 | +0 |  |  |
-| Stored logs |  | 500,000 (45,293/s) |  |  |
-| Stored metrics |  | 408,000 (236,901/s) |  |  |
-| Stored traces |  | 205,529 (41,641/s) |  |  |
+| Stored logs |  | 500,000 (31,590/s) |  |  |
+| Stored metrics |  | 408,000 (156,886/s) |  |  |
+| Stored traces |  | 225,529 (14,394/s) |  |  |
 
 <details><summary>Errors in the server log (3)</summary>
 
@@ -115,53 +116,53 @@ Real ClickHouse and server, 4 parallel requests, median of all rounds, slowest f
 
 **Server CPU time**
 
-[![Server CPU time](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/server-cpu.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/server-cpu.png)
+[![Server CPU time](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/server-cpu.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/server-cpu.png)
 
 **Change from the baseline: red is more, blue is less**
 
-[![Change from the baseline: red is more, blue is less](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/server-diff.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/server-diff.png)
+[![Change from the baseline: red is more, blue is less](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/server-diff.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/server-diff.png)
 
 **Server allocations**
 
-[![Server allocations](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/server-mem.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/server-mem.png)
+[![Server allocations](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/server-mem.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/server-mem.png)
 
 <details><summary>Functions that use the most CPU</summary>
 
 ```
 File: server-current
-Build ID: 13460ff66272822daafd32f494f573628c815304
+Build ID: 7ffacde14c55f88cb207e650091123094127297d
 Type: cpu
-Time: 2027-01-01 02:46:47 UTC
-Duration: 297.08s, Total samples = 242.19s (81.52%)
-Showing nodes accounting for 76.15s, 31.44% of 242.19s total
-Dropped 3423 nodes (cum <= 1.21s)
-Showing top 25 nodes out of 538
+Time: 2027-01-01 03:20:50 UTC
+Duration: 297.15s, Total samples = 248.42s (83.60%)
+Showing nodes accounting for 75.79s, 30.51% of 248.42s total
+Dropped 3284 nodes (cum <= 1.24s)
+Showing top 25 nodes out of 536
       flat  flat%   sum%        cum   cum%
-    10.55s  4.36%  4.36%     10.55s  4.36%  internal/runtime/syscall/linux.Syscall6
-     6.04s  2.49%  6.85%      9.46s  3.91%  internal/sync.(*Mutex).Unlock (inline)
-     5.63s  2.32%  9.17%      5.63s  2.32%  runtime.memmove
-     5.41s  2.23% 11.41%      7.75s  3.20%  runtime.tryDeferToSpanScan
-     4.59s  1.90% 13.30%     10.17s  4.20%  internal/sync.(*Mutex).lockSlow
-     3.86s  1.59% 14.90%      3.86s  1.59%  runtime.procyieldAsm
-     3.62s  1.49% 16.39%     13.79s  5.69%  internal/sync.(*Mutex).Lock (inline)
-     3.12s  1.29% 17.68%      7.64s  3.15%  runtime.scanObject
-     2.93s  1.21% 18.89%      2.93s  1.21%  runtime.futex
-     2.80s  1.16% 20.05%      5.55s  2.29%  github.com/klauspost/compress/flate.(*fastEncL5).Encode
-     2.79s  1.15% 21.20%     66.22s 27.34%  modernc.org/sqlite/lib._yy_reduce
-     2.67s  1.10% 22.30%      3.51s  1.45%  modernc.org/memory.(*Allocator).UintptrMalloc
-     2.19s   0.9% 23.20%      2.19s   0.9%  runtime.memclrNoHeapPointers
-     2.10s  0.87% 24.07%      2.10s  0.87%  modernc.org/libc.Xmemcpy
-     1.82s  0.75% 24.82%      1.82s  0.75%  internal/runtime/maps.memHashAES
-     1.79s  0.74% 25.56%      3.15s  1.30%  runtime.mallocgcSmallScanNoHeaderSC2
-     1.78s  0.73% 26.30%      2.28s  0.94%  modernc.org/libc.(*TLS).Alloc
-     1.77s  0.73% 27.03%      1.86s  0.77%  internal/runtime/gc/scan.scanSpanPackedAVX512
-     1.73s  0.71% 27.74%      6.93s  2.86%  modernc.org/sqlite/lib._sqlite3VdbeExec
-     1.68s  0.69% 28.44%      2.35s  0.97%  runtime.gcmarknewobject
-     1.57s  0.65% 29.08%      2.66s  1.10%  modernc.org/sqlite/lib._sqlite3GetToken
-     1.47s  0.61% 29.69%      2.43s  1.00%  modernc.org/sqlite/lib._findElementWithHash
-     1.44s  0.59% 30.29%      1.47s  0.61%  encoding/json/internal/jsonwire.ConsumeSimpleString
-     1.41s  0.58% 30.87%      1.62s  0.67%  runtime.step
-     1.39s  0.57% 31.44%      1.39s  0.57%  modernc.org/libc.Int32FromUint16 (inline)
+    13.14s  5.29%  5.29%     13.14s  5.29%  internal/runtime/syscall/linux.Syscall6
+     6.38s  2.57%  7.86%      6.38s  2.57%  runtime.procyieldAsm
+     4.97s  2.00%  9.86%      7.86s  3.16%  runtime.tryDeferToSpanScan
+     4.91s  1.98% 11.83%      4.91s  1.98%  runtime.memmove
+     3.52s  1.42% 13.25%     71.71s 28.87%  modernc.org/sqlite/lib._yy_reduce
+     3.04s  1.22% 14.48%      7.10s  2.86%  runtime.scanObjectsSmall
+     2.84s  1.14% 15.62%         6s  2.42%  github.com/klauspost/compress/flate.(*fastEncL5).Encode
+     2.84s  1.14% 16.76%      4.51s  1.82%  modernc.org/sqlite/lib._sqlite3GetToken
+     2.66s  1.07% 17.83%      2.66s  1.07%  runtime.futex
+     2.61s  1.05% 18.88%      2.98s  1.20%  modernc.org/libc.(*TLS).Alloc
+     2.35s  0.95% 19.83%      8.68s  3.49%  modernc.org/sqlite/lib._sqlite3VdbeExec
+     2.32s  0.93% 20.76%      3.29s  1.32%  modernc.org/memory.(*Allocator).UintptrMalloc
+     2.27s  0.91% 21.68%      2.27s  0.91%  runtime.memclrNoHeapPointers
+     2.20s  0.89% 22.56%      2.20s  0.89%  modernc.org/libc.Xmemcpy
+     2.18s  0.88% 23.44%     18.60s  7.49%  runtime.mallocgc
+     2.15s  0.87% 24.31%     72.46s 29.17%  modernc.org/sqlite/lib._sqlite3Parser
+     1.97s  0.79% 25.10%      7.29s  2.93%  runtime.scanObject
+     1.95s  0.78% 25.88%      8.79s  3.54%  internal/sync.(*Mutex).lockSlow
+     1.92s  0.77% 26.66%      2.53s  1.02%  modernc.org/sqlite/lib._yy_find_shift_action
+     1.72s  0.69% 27.35%      2.25s  0.91%  runtime.typePointers.next
+     1.70s  0.68% 28.03%      2.91s  1.17%  runtime.mallocgcSmallScanNoHeaderSC2
+     1.67s  0.67% 28.71%      1.67s  0.67%  modernc.org/sqlite/lib._keywordCode
+     1.52s  0.61% 29.32%      9.32s  3.75%  modernc.org/sqlite/lib._sqlite3AddColumn
+     1.50s   0.6% 29.92%      2.73s  1.10%  regexp.(*Regexp).tryBacktrack
+     1.46s  0.59% 30.51%      1.47s  0.59%  encoding/json/internal/jsonwire.ConsumeSimpleString
 ```
 
 </details>
@@ -170,38 +171,38 @@ Showing top 25 nodes out of 538
 
 ```
 File: server-current
-Build ID: 13460ff66272822daafd32f494f573628c815304
+Build ID: 7ffacde14c55f88cb207e650091123094127297d
 Type: alloc_space
-Time: 2027-01-01 02:48:35 UTC
-Showing nodes accounting for 30204.11MB, 62.90% of 48022.63MB total
-Dropped 1934 nodes (cum <= 240.11MB)
-Showing top 25 nodes out of 286
+Time: 2027-01-01 03:22:43 UTC
+Showing nodes accounting for 20060.01MB, 60.97% of 32901.55MB total
+Dropped 1905 nodes (cum <= 164.51MB)
+Showing top 25 nodes out of 296
       flat  flat%   sum%        cum   cum%
- 2582.67MB  5.38%  5.38%  4450.77MB  9.27%  github.com/SigNoz/signoz/pkg/querier.readAsTimeSeries
- 2297.21MB  4.78% 10.16%  2297.21MB  4.78%  bytes.Clone (inline)
- 2233.58MB  4.65% 14.81%  4074.44MB  8.48%  encoding/json/jsontext.(*encoderState).reformatObject
- 2215.32MB  4.61% 19.43%  2215.32MB  4.61%  reflect.growslice
- 1830.30MB  3.81% 23.24%  1830.30MB  3.81%  reflect.unsafe_New
- 1651.60MB  3.44% 26.68%  2199.63MB  4.58%  github.com/AfterShip/clickhouse-sql-parser/parser.(*Lexer).consumeToken
- 1622.82MB  3.38% 30.06% 14485.93MB 30.16%  github.com/json-iterator/go.(*frozenConfig).Marshal
- 1565.82MB  3.26% 33.32%  1565.82MB  3.26%  github.com/ClickHouse/ch-go/proto.(*ColStr).DecodeColumn
- 1537.95MB  3.20% 36.52%  4075.45MB  8.49%  encoding/json/jsontext.(*encoderState).reformatValue
- 1500.36MB  3.12% 39.64%  1717.36MB  3.58%  github.com/SigNoz/signoz/pkg/types/telemetrystoretypes.plainObject
- 1060.52MB  2.21% 41.85%  1065.13MB  2.22%  regexp.(*Regexp).replaceAll
-  996.76MB  2.08% 43.93%  2340.21MB  4.87%  github.com/SigNoz/signoz/pkg/types/querybuildertypes/querybuildertypesv5.RawRow.MarshalJSON
-  971.73MB  2.02% 45.95%  1059.73MB  2.21%  github.com/ClickHouse/clickhouse-go/v2/lib/chcol.(*JSON).NestedMap
-  915.81MB  1.91% 47.86%   915.81MB  1.91%  github.com/json-iterator/go.(*Stream).WriteString
-  899.63MB  1.87% 49.73%  2702.86MB  5.63%  github.com/SigNoz/signoz/pkg/querier.readAsRawSkipping
-  858.74MB  1.79% 51.52%   858.74MB  1.79%  github.com/ClickHouse/clickhouse-go/v2/lib/chcol.(*JSON).SetValueAtPath (inline)
-  836.89MB  1.74% 53.26%   895.94MB  1.87%  github.com/SigNoz/signoz/pkg/types/querybuildertypes/querybuildertypesv5.TimeSeries.MarshalJSON
-  674.38MB  1.40% 54.67%   674.38MB  1.40%  github.com/json-iterator/go.(*Stream).Write
-  643.02MB  1.34% 56.01%   979.03MB  2.04%  github.com/ClickHouse/clickhouse-go/v2/lib/column.(*Dynamic).Row
-  635.85MB  1.32% 57.33%   635.85MB  1.32%  github.com/ClickHouse/ch-go/proto.ColStr.Row (inline)
-  588.01MB  1.22% 58.55%   605.12MB  1.26%  runtime/pprof.printStackRecord
-  585.64MB  1.22% 59.77%  1309.28MB  2.73%  github.com/SigNoz/signoz/pkg/types/telemetrystoretypes.JSONValue.Flatten
-  519.52MB  1.08% 60.85%   519.52MB  1.08%  github.com/klauspost/compress/flate.newFastEnc
-  497.37MB  1.04% 61.89%   497.37MB  1.04%  github.com/json-iterator/go.(*Stream).writeByte (inline)
-  482.61MB  1.00% 62.90%   701.12MB  1.46%  github.com/SigNoz/signoz/pkg/types/querybuildertypes/querybuildertypesv5.sanitizeValue
+ 1711.43MB  5.20%  5.20%  2954.54MB  8.98%  github.com/SigNoz/signoz/pkg/querier.readAsTimeSeries
+ 1595.33MB  4.85% 10.05%  1595.33MB  4.85%  bytes.Clone (inline)
+ 1527.01MB  4.64% 14.69%  1527.01MB  4.64%  reflect.growslice
+ 1390.80MB  4.23% 18.92%  2534.50MB  7.70%  encoding/json/jsontext.(*encoderState).reformatObject
+ 1282.21MB  3.90% 22.82%  1282.21MB  3.90%  reflect.unsafe_New
+ 1124.65MB  3.42% 26.23%  9480.32MB 28.81%  github.com/json-iterator/go.(*frozenConfig).Marshal
+ 1056.06MB  3.21% 29.44%  1392.58MB  4.23%  github.com/AfterShip/clickhouse-sql-parser/parser.(*Lexer).consumeToken
+ 1002.81MB  3.05% 32.49%  1002.81MB  3.05%  github.com/ClickHouse/ch-go/proto.(*ColStr).DecodeColumn
+  981.23MB  2.98% 35.47%  1121.74MB  3.41%  github.com/SigNoz/signoz/pkg/types/telemetrystoretypes.plainObject
+  960.08MB  2.92% 38.39%  2534.50MB  7.70%  encoding/json/jsontext.(*encoderState).reformatValue
+  668.92MB  2.03% 40.43%   668.92MB  2.03%  github.com/json-iterator/go.(*Stream).WriteString
+  665.51MB  2.02% 42.45%   670.64MB  2.04%  regexp.(*Regexp).replaceAll
+  637.65MB  1.94% 44.39%   694.16MB  2.11%  github.com/ClickHouse/clickhouse-go/v2/lib/chcol.(*JSON).NestedMap
+  604.66MB  1.84% 46.22%   664.23MB  2.02%  github.com/SigNoz/signoz/pkg/types/querybuildertypes/querybuildertypesv5.TimeSeries.MarshalJSON
+  566.92MB  1.72% 47.95%  1365.20MB  4.15%  github.com/SigNoz/signoz/pkg/types/querybuildertypes/querybuildertypesv5.RawRow.MarshalJSON
+  544.65MB  1.66% 49.60%   544.65MB  1.66%  github.com/ClickHouse/clickhouse-go/v2/lib/chcol.(*JSON).SetValueAtPath
+  501.61MB  1.52% 51.13%  1626.27MB  4.94%  github.com/SigNoz/signoz/pkg/querier.readAsRawSkipping
+  500.01MB  1.52% 52.65%   520.15MB  1.58%  runtime/pprof.printStackRecord
+  472.26MB  1.44% 54.08%   472.26MB  1.44%  github.com/json-iterator/go.(*Stream).Write
+  430.01MB  1.31% 55.39%   652.02MB  1.98%  github.com/ClickHouse/clickhouse-go/v2/lib/column.(*Dynamic).Row
+  424.56MB  1.29% 56.68%   424.56MB  1.29%  github.com/ClickHouse/ch-go/proto.ColStr.Row (inline)
+  369.58MB  1.12% 57.80%   848.67MB  2.58%  github.com/SigNoz/signoz/pkg/types/telemetrystoretypes.JSONValue.Flatten
+  360.66MB  1.10% 58.90%   360.66MB  1.10%  github.com/klauspost/compress/flate.newFastEnc
+  350.37MB  1.06% 59.96%   350.37MB  1.06%  github.com/json-iterator/go.(*Stream).writeByte (inline)
+  331.01MB  1.01% 60.97%   755.56MB  2.30%  github.com/ClickHouse/clickhouse-go/v2/lib/column.(*String).Row (partial-inline)
 ```
 
 </details>
@@ -211,27 +212,27 @@ Showing top 25 nodes out of 286
 
 **ClickHouse CPU time**
 
-[![ClickHouse CPU time](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/clickhouse-cpu.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/clickhouse-cpu.png)
+[![ClickHouse CPU time](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/clickhouse-cpu.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/clickhouse-cpu.png)
 
 <details><summary>Most expensive ClickHouse queries</summary>
 
 | Query | Calls | Avg ms | p95 ms | Share | Rows read | Peak memory |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `SELECT toStartOfInterval(fromUnixTimestamp64Nano(timestamp), INTERVAL ? SECOND) AS ts, toString(multiIf(mapContains(resources_string, ?), resources_string[?], N` | 673 | 111.5 | 267.8 | 14% | 500,000 | 4.3 MB |
-| `WITH __temporal_aggregation_cte AS (SELECT ts, '__GROUP_BY_KEY_0_http.route', multiIf(row_number() OVER rate_window = ?, nan, (per_series_value - lagInFrame(per` | 245 | 253.7 | 427 | 12% | 391,824 | 53.3 MB |
-| `SELECT timestamp, id, trace_id, span_id, trace_flags, severity_text, severity_number, scope_name, scope_version, body, attributes_string, attributes_number, att` | 592 | 85 | 111 | 10% | 569,794 | 12.3 MB |
-| `SELECT DISTINCT ON (span_id) timestamp, duration_nano, span_id, has_error, resource_string_service$$name, name, attributes, resource, scope, if(notEmpty(attribu` | 725 | 59.8 | 146 | 8% | 44,349 | 21.0 MB |
-| `SELECT timestamp, id, trace_id, span_id, trace_flags, severity_text, severity_number, scope_name, scope_version, body, attributes_string, attributes_number, att` | 1385 | 25.2 | 130 | 7% | 92,977 | 8.6 MB |
-| `SELECT span_id, any(parent_span_id) AS parent_span_id, any(timestamp) AS timestamp, any(duration_nano) AS duration_nano, any(has_error) AS has_error, any(name) ` | 90 | 329.1 | 385.5 | 6% | 111,624 | 154.2 MB |
-| `SELECT toStartOfInterval(timestamp, INTERVAL ? SECOND) AS ts, toString(multiIf('?' = true, 'resource_string_service$$name', NULL)) AS '__GROUP_BY_KEY_0_service.` | 779 | 37.6 | 109.1 | 6% | 205,529 | 13.3 MB |
-| `WITH quantilesMergeState(?..)(duration_quantiles_state) AS duration_quantiles_state, finalizeAggregation(duration_quantiles_state) AS result SELECT src as paren` | 2173 | 13.3 | 18 | 6% | 1,045 | 4.0 MB |
-| `SELECT toString(multiIf(mapContains(attributes_string, ?), attributes_string[?], NULL)) AS '__GROUP_BY_KEY_0_user.id', count() AS __result_0 FROM signoz_logs.di` | 383 | 73.3 | 110.9 | 5% | 500,000 | 4.2 MB |
-| `SHOW CREATE TABLE signoz_traces.distributed_signoz_index_v3` | 7848 | 3.3 | 7 | 5% | 1 | 8.8 KB |
-| `SELECT name, field_context, field_data_type, max(priority) as priority FROM (SELECT attr_name as name, attr_type as field_context, attr_datatype as field_data_t` | 3359 | 7.5 | 11 | 5% | 446 | 93.2 KB |
-| `SELECT toStartOfInterval(timestamp, INTERVAL ? SECOND) AS ts, toString(multiIf('?' = true, 'resource_string_service$$name', NULL)) AS '__GROUP_BY_KEY_0_service.` | 930 | 26.4 | 81.5 | 5% | 205,529 | 12.4 MB |
-| `SELECT timestamp AS '__SELECT_KEY_0_timestamp', trace_id AS '__SELECT_KEY_1_trace_id', span_id AS '__SELECT_KEY_2_span_id', trace_state AS '__SELECT_KEY_3_trace` | 463 | 49.6 | 62 | 4% | 239,487 | 12.7 MB |
-| `SELECT timestamp AS '__SELECT_KEY_0_timestamp', trace_id AS '__SELECT_KEY_1_trace_id', span_id AS '__SELECT_KEY_2_span_id', trace_state AS '__SELECT_KEY_3_trace` | 339 | 63.8 | 75 | 4% | 164,775 | 12.2 MB |
-| `SELECT tag_key, tag_type, tag_data_type, max(priority) as priority FROM ( SELECT name AS tag_key, ? AS tag_type, lower(datatype) AS tag_data_type, ? AS priority` | 2698 | 7.8 | 11 | 4% | 7 | 104.6 KB |
+| `SELECT toStartOfInterval(fromUnixTimestamp64Nano(timestamp), INTERVAL ? SECOND) AS ts, toString(multiIf(mapContains(resources_string, ?), resources_string[?], N` | 458 | 162.8 | 377.7 | 14% | 500,000 | 4.3 MB |
+| `WITH __temporal_aggregation_cte AS (SELECT ts, '__GROUP_BY_KEY_0_http.route', multiIf(row_number() OVER rate_window = ?, nan, (per_series_value - lagInFrame(per` | 169 | 376.6 | 683.2 | 12% | 391,824 | 51.2 MB |
+| `SELECT timestamp, id, trace_id, span_id, trace_flags, severity_text, severity_number, scope_name, scope_version, body, attributes_string, attributes_number, att` | 350 | 151.4 | 196.6 | 10% | 598,072 | 20.7 MB |
+| `SELECT DISTINCT ON (span_id) timestamp, duration_nano, span_id, has_error, resource_string_service$$name, name, attributes, resource, scope, if(notEmpty(attribu` | 434 | 105 | 242.7 | 8% | 63,106 | 24.8 MB |
+| `SELECT timestamp, id, trace_id, span_id, trace_flags, severity_text, severity_number, scope_name, scope_version, body, attributes_string, attributes_number, att` | 952 | 38 | 208 | 7% | 91,133 | 16.7 MB |
+| `SELECT toStartOfInterval(timestamp, INTERVAL ? SECOND) AS ts, toString(multiIf('?' = true, 'resource_string_service$$name', NULL)) AS '__GROUP_BY_KEY_0_service.` | 495 | 62.2 | 180 | 6% | 245,529 | 16.2 MB |
+| `SHOW CREATE TABLE signoz_traces.distributed_signoz_index_v3` | 4950 | 6.2 | 12 | 6% | 1 | 8.8 KB |
+| `SELECT span_id, any(parent_span_id) AS parent_span_id, any(timestamp) AS timestamp, any(duration_nano) AS duration_nano, any(has_error) AS has_error, any(name) ` | 65 | 463 | 579.8 | 6% | 129,101 | 153.8 MB |
+| `SELECT toString(multiIf(mapContains(attributes_string, ?), attributes_string[?], NULL)) AS '__GROUP_BY_KEY_0_user.id', count() AS __result_0 FROM signoz_logs.di` | 242 | 120.4 | 189.8 | 5% | 500,000 | 4.1 MB |
+| `WITH quantilesMergeState(?..)(duration_quantiles_state) AS duration_quantiles_state, finalizeAggregation(duration_quantiles_state) AS result SELECT src as paren` | 1404 | 20.4 | 28 | 5% | 1,045 | 4.0 MB |
+| `SELECT name, field_context, field_data_type, max(priority) as priority FROM (SELECT attr_name as name, attr_type as field_context, attr_datatype as field_data_t` | 2357 | 11.3 | 17 | 5% | 446 | 96.6 KB |
+| `SELECT timestamp AS '__SELECT_KEY_0_timestamp', trace_id AS '__SELECT_KEY_1_trace_id', span_id AS '__SELECT_KEY_2_span_id', trace_state AS '__SELECT_KEY_3_trace` | 232 | 111.5 | 159.4 | 5% | 305,506 | 13.7 MB |
+| `SELECT toStartOfInterval(timestamp, INTERVAL ? SECOND) AS ts, toString(multiIf('?' = true, 'resource_string_service$$name', NULL)) AS '__GROUP_BY_KEY_0_service.` | 598 | 43.1 | 130.1 | 5% | 245,529 | 16.8 MB |
+| `SELECT timestamp AS '__SELECT_KEY_0_timestamp', trace_id AS '__SELECT_KEY_1_trace_id', span_id AS '__SELECT_KEY_2_span_id', trace_state AS '__SELECT_KEY_3_trace` | 194 | 122.5 | 150.7 | 4% | 187,624 | 14.0 MB |
+| `SELECT tag_key, tag_type, tag_data_type, max(priority) as priority FROM ( SELECT name AS tag_key, ? AS tag_type, lower(datatype) AS tag_data_type, ? AS priority` | 1795 | 12.1 | 18 | 4% | 7 | 104.1 KB |
 
 </details>
 
@@ -240,9 +241,9 @@ Showing top 25 nodes out of 286
 
 | Size, compressed | Before | Now | Change |
 | --- | ---: | ---: | ---: |
-| Loaded on every page | 858.5 KB | 859.6 KB | +0% |
+| Loaded on every page | 858.5 KB | 859.7 KB | +0% |
 | All JavaScript | 5.8 MB | 5.8 MB | +1% |
-| All CSS | 249.1 KB | 250.8 KB | +1% |
+| All CSS | 249.1 KB | 251.0 KB | +1% |
 
 <details><summary>Largest JavaScript files</summary>
 
@@ -265,45 +266,45 @@ Cold load in Chromium, median of all rounds, slowest first. Times in ms.
 
 | Page | LCP before | LCP now | Blocked before | Blocked now | Memory | DOM nodes | Requests |  |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| traces | 1456 | 1448 | 293 | 387 | 49.2 MB | 2701 | 250 |  |
-| logs-6h | 1320 | 1420 | 217 | 326 | 47.6 MB | 2293 | 250 |  |
-| logs | 1352 | 1328 | 216 | 238 | 46.5 MB | 2245 | 250 |  |
-| metrics | 892 | 1172 | 134 | 128 | 30.1 MB | 1139 | 168 | 🔴 slower |
-| metrics-6h | 880 | 1140 | 136 | 145 | 28.9 MB | 1138 | 168 | 🔴 slower |
-| alerts | 1096 | 1012 | 229 | 296 | 32.4 MB | 1447 | 184 |  |
-| trace-details | 896 | 940 | 285 | 310 | 49.8 MB | 2929 | 208 |  |
-| dashboards | 772 | 900 | 167 | 204 | 27.9 MB | 1025 | 120 | 🔴 slower |
-| exceptions | 852 | 880 | 249 | 255 | 24.8 MB | 1726 | 165 |  |
-| home | 932 | 856 | 153 | 132 | 24.1 MB | 2907 | 115 |  |
-| settings | 712 | 724 | 98 | 103 | 18.2 MB | 910 | 98 |  |
-| service-details | 552 | 552 | 304 | 340 | 35.7 MB | 1674 | 233 |  |
-| services | 520 | 508 | 201 | 199 | 18.0 MB | 951 | 85 |  |
-| service-map | 552 | 508 | 193 | 191 | 17.4 MB | 713 | 73 |  |
+| traces | 1672 | 1656 | 499 | 473 | 48.3 MB | 2696 | 250 |  |
+| logs | 1532 | 1528 | 301 | 274 | 47.0 MB | 2250 | 250 |  |
+| logs-6h | 1488 | 1488 | 321 | 314 | 45.8 MB | 2277 | 250 |  |
+| metrics | 1000 | 1316 | 160 | 200 | 29.3 MB | 1139 | 168 | 🔴 slower |
+| metrics-6h | 1000 | 1316 | 203 | 186 | 28.6 MB | 1121 | 168 | 🔴 slower |
+| alerts | 1284 | 1136 | 319 | 336 | 29.8 MB | 1438 | 184 | 🟢 faster |
+| trace-details | 1044 | 1052 | 387 | 381 | 58.6 MB | 3484 | 208 |  |
+| dashboards | 852 | 988 | 209 | 267 | 17.8 MB | 930 | 120 |  |
+| exceptions | 956 | 976 | 310 | 319 | 25.2 MB | 1726 | 165 |  |
+| home | 1004 | 960 | 203 | 186 | 24.1 MB | 2922 | 115 |  |
+| settings | 788 | 756 | 132 | 126 | 18.2 MB | 910 | 98 |  |
+| service-details | 620 | 600 | 394 | 363 | 30.7 MB | 1677 | 233 |  |
+| services | 568 | 576 | 235 | 248 | 18.3 MB | 951 | 85 |  |
+| service-map | 572 | 564 | 230 | 226 | 17.4 MB | 713 | 73 |  |
 
 LCP is when the main content is visible. Blocked is how long the page could not react to input.
 
 **Browser CPU time of the logs page**
 
-[![Browser CPU time of the logs page](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/browser-logs.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/browser-logs.png)
+[![Browser CPU time of the logs page](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/browser-logs.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/browser-logs.png)
 
 <details><summary>Before / after screenshots</summary>
 
 | Page | Before | After |
 | --- | --- | --- |
-| `alerts` | [![before alerts](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.alerts.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.alerts.png) | [![after alerts](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.alerts.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.alerts.png) |
-| `dashboards` | [![before dashboards](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.dashboards.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.dashboards.png) | [![after dashboards](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.dashboards.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.dashboards.png) |
-| `exceptions` | [![before exceptions](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.exceptions.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.exceptions.png) | [![after exceptions](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.exceptions.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.exceptions.png) |
-| `home` | [![before home](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.home.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.home.png) | [![after home](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.home.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.home.png) |
-| `logs` | [![before logs](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.logs.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.logs.png) | [![after logs](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.logs.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.logs.png) |
-| `logs-6h` | [![before logs-6h](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.logs-6h.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.logs-6h.png) | [![after logs-6h](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.logs-6h.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.logs-6h.png) |
-| `metrics` | [![before metrics](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.metrics.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.metrics.png) | [![after metrics](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.metrics.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.metrics.png) |
-| `metrics-6h` | [![before metrics-6h](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.metrics-6h.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.metrics-6h.png) | [![after metrics-6h](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.metrics-6h.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.metrics-6h.png) |
-| `service-details` | [![before service-details](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.service-details.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.service-details.png) | [![after service-details](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.service-details.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.service-details.png) |
-| `service-map` | [![before service-map](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.service-map.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.service-map.png) | [![after service-map](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.service-map.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.service-map.png) |
-| `services` | [![before services](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.services.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.services.png) | [![after services](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.services.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.services.png) |
-| `settings` | [![before settings](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.settings.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.settings.png) | [![after settings](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.settings.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.settings.png) |
-| `trace-details` | [![before trace-details](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.trace-details.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.trace-details.png) | [![after trace-details](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.trace-details.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.trace-details.png) |
-| `traces` | [![before traces](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.traces.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/before.traces.png) | [![after traces](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.traces.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53076416569/after.traces.png) |
+| `alerts` | [![before alerts](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.alerts.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.alerts.png) | [![after alerts](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.alerts.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.alerts.png) |
+| `dashboards` | [![before dashboards](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.dashboards.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.dashboards.png) | [![after dashboards](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.dashboards.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.dashboards.png) |
+| `exceptions` | [![before exceptions](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.exceptions.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.exceptions.png) | [![after exceptions](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.exceptions.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.exceptions.png) |
+| `home` | [![before home](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.home.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.home.png) | [![after home](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.home.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.home.png) |
+| `logs` | [![before logs](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.logs.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.logs.png) | [![after logs](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.logs.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.logs.png) |
+| `logs-6h` | [![before logs-6h](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.logs-6h.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.logs-6h.png) | [![after logs-6h](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.logs-6h.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.logs-6h.png) |
+| `metrics` | [![before metrics](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.metrics.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.metrics.png) | [![after metrics](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.metrics.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.metrics.png) |
+| `metrics-6h` | [![before metrics-6h](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.metrics-6h.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.metrics-6h.png) | [![after metrics-6h](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.metrics-6h.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.metrics-6h.png) |
+| `service-details` | [![before service-details](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.service-details.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.service-details.png) | [![after service-details](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.service-details.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.service-details.png) |
+| `service-map` | [![before service-map](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.service-map.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.service-map.png) | [![after service-map](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.service-map.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.service-map.png) |
+| `services` | [![before services](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.services.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.services.png) | [![after services](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.services.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.services.png) |
+| `settings` | [![before settings](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.settings.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.settings.png) | [![after settings](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.settings.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.settings.png) |
+| `trace-details` | [![before trace-details](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.trace-details.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.trace-details.png) | [![after trace-details](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.trace-details.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.trace-details.png) |
+| `traces` | [![before traces](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.traces.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/before.traces.png) | [![after traces](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.traces.png)](https://raw.githubusercontent.com/taha2samy-3/community-plus/bench-results/community-plus/53080279074/after.traces.png) |
 
 </details>
 
@@ -318,20 +319,20 @@ LCP is when the main content is visible. Blocked is how long the page could not 
 goos: linux
 goarch: amd64
 pkg: github.com/SigNoz/signoz/pkg/http/middleware
-cpu: AMD EPYC 7763 64-Core Processor                
-                         │    baseline     │              current               │
-                         │     sec/op      │   sec/op     vs base               │
-Compress/300_bytes-4       165113.5n ± 12%   487.0n ± 2%  -99.71% (p=0.002 n=6)
-Compress/20000_bytes-4       245.55µ ±  3%   37.82µ ± 0%  -84.60% (p=0.002 n=6)
-Compress/1000000_bytes-4      3.445m ± 41%   2.015m ± 2%  -41.52% (p=0.002 n=6)
-geomean                       518.8µ         33.35µ       -93.57%
+cpu: AMD EPYC 9V74 80-Core Processor                
+                         │    baseline     │               current               │
+                         │     sec/op      │    sec/op     vs base               │
+Compress/300_bytes-4       146924.5n ± 11%   369.4n ±  2%  -99.75% (p=0.002 n=6)
+Compress/20000_bytes-4       185.11µ ± 10%   25.37µ ± 14%  -86.30% (p=0.002 n=6)
+Compress/1000000_bytes-4      2.238m ± 38%   1.564m ± 22%  -30.13% (p=0.002 n=6)
+geomean                       393.4µ         24.47µ        -93.78%
 
                          │    baseline    │              current              │
                          │      B/op      │    B/op     vs base               │
 Compress/300_bytes-4       1076780.0 ± 0%   464.0 ± 0%  -99.96% (p=0.002 n=6)
-Compress/20000_bytes-4     1076786.0 ± 0%   498.0 ± 0%  -99.95% (p=0.002 n=6)
-Compress/1000000_bytes-4   1076966.0 ± 0%   631.0 ± 1%  -99.94% (p=0.002 n=6)
-geomean                      1.027Mi        526.3       -99.95%
+Compress/20000_bytes-4     1076781.0 ± 0%   497.0 ± 0%  -99.95% (p=0.002 n=6)
+Compress/1000000_bytes-4   1076922.0 ± 0%   602.5 ± 3%  -99.94% (p=0.002 n=6)
+geomean                      1.027Mi        517.9       -99.95%
 
                          │  baseline   │              current              │
                          │  allocs/op  │ allocs/op   vs base               │
@@ -341,49 +342,49 @@ Compress/1000000_bytes-4   32.000 ± 0%   8.000 ± 0%  -75.00% (p=0.002 n=6)
 geomean                     32.00        7.268       -77.29%
 
 pkg: github.com/SigNoz/signoz/pkg/querier
-                                                                      │   baseline    │               current               │
-                                                                      │    sec/op     │    sec/op     vs base               │
-BucketCache_GetMissRanges/full_cache_hit-4                               512.4µ ± 24%   471.5µ ±  0%   -7.98% (p=0.002 n=6)
-BucketCache_GetMissRanges/full_cache_miss-4                              2.424µ ±  1%   2.449µ ±  2%        ~ (p=0.065 n=6)
-BucketCache_GetMissRanges/partial_cache_hit-4                            515.5µ ±  1%   478.6µ ±  1%   -7.17% (p=0.002 n=6)
-BucketCache_Put/small_result_1_series_100_values-4                      117.16µ ±  1%   45.10µ ± 17%  -61.51% (p=0.002 n=6)
-BucketCache_Put/medium_result_10_series_100_values-4                    1219.7µ ± 11%   347.2µ ±  1%  -71.53% (p=0.002 n=6)
-BucketCache_Put/large_result_100_series_100_values-4                    11.308m ±  2%   3.384m ±  1%  -70.08% (p=0.002 n=6)
-BucketCache_Put/huge_result_1000_series_100_values-4                    117.70m ±  3%   37.61m ±  3%  -68.05% (p=0.002 n=6)
-BucketCache_Put/many_values_10_series_1000_values-4                     10.817m ±  1%   2.569m ±  2%  -76.25% (p=0.002 n=6)
-BucketCache_MergeTimeSeriesValues/small_2_buckets_10_series-4            1.093m ±  2%   1.024m ± 12%        ~ (p=0.065 n=6)
-BucketCache_MergeTimeSeriesValues/medium_5_buckets_50_series-4           16.79m ±  4%   15.68m ±  9%   -6.60% (p=0.041 n=6)
-BucketCache_MergeTimeSeriesValues/large_10_buckets_100_series-4          88.65m ±  2%   83.49m ±  3%   -5.82% (p=0.002 n=6)
-BucketCache_MergeTimeSeriesValues/many_buckets_20_buckets_50_series-4    127.1m ±  1%   123.0m ±  1%   -3.23% (p=0.002 n=6)
-BucketCache_FindMissingRangesWithStep/no_gaps_10_buckets-4               107.6n ±  2%   107.7n ±  1%        ~ (p=0.729 n=6)
-BucketCache_FindMissingRangesWithStep/uniform_gaps_10_buckets-4          115.5n ±  1%   116.7n ±  1%   +1.04% (p=0.013 n=6)
-BucketCache_FindMissingRangesWithStep/random_gaps_20_buckets-4           166.4n ±  2%   169.0n ±  1%        ~ (p=0.093 n=6)
-BucketCache_FindMissingRangesWithStep/many_buckets_100-4                 925.6n ±  4%   932.4n ±  1%        ~ (p=0.240 n=6)
-GetUniqueSeriesKey/1_label-4                                             103.2n ±  1%   107.9n ±  1%   +4.50% (p=0.002 n=6)
-GetUniqueSeriesKey/5_labels-4                                            366.1n ±  1%   357.6n ±  1%   -2.32% (p=0.002 n=6)
-GetUniqueSeriesKey/10_labels-4                                           989.6n ±  2%   990.5n ±  1%        ~ (p=1.000 n=6)
-GetUniqueSeriesKey/20_labels-4                                           2.539µ ± 17%   2.414µ ±  2%        ~ (p=0.180 n=6)
-GetUniqueSeriesKey/50_labels-4                                           6.679µ ±  1%   6.724µ ±  1%        ~ (p=0.065 n=6)
-BucketCache_ConcurrentOperations-4                                       350.0µ ±  3%   209.8µ ±  3%  -40.05% (p=0.002 n=6)
-BucketCache_FilterResultToTimeRange/small_10_series_100_values-4         3.117µ ±  1%   3.076µ ±  3%        ~ (p=0.069 n=6)
-BucketCache_FilterResultToTimeRange/medium_50_series_500_values-4        73.90µ ±  3%   73.51µ ±  0%        ~ (p=0.310 n=6)
-BucketCache_FilterResultToTimeRange/large_100_series_1000_values-4       301.6µ ±  4%   301.9µ ±  1%        ~ (p=1.000 n=6)
-geomean                                                                  68.58µ         52.07µ        -24.08%
+                                                                      │   baseline   │               current               │
+                                                                      │    sec/op    │    sec/op     vs base               │
+BucketCache_GetMissRanges/full_cache_hit-4                              334.1µ ± 11%   343.9µ ±  1%        ~ (p=0.065 n=6)
+BucketCache_GetMissRanges/full_cache_miss-4                             2.001µ ±  1%   1.945µ ±  2%   -2.82% (p=0.002 n=6)
+BucketCache_GetMissRanges/partial_cache_hit-4                           342.2µ ±  2%   346.9µ ±  1%        ~ (p=0.093 n=6)
+BucketCache_Put/small_result_1_series_100_values-4                      87.32µ ±  1%   32.21µ ± 20%  -63.11% (p=0.002 n=6)
+BucketCache_Put/medium_result_10_series_100_values-4                    909.4µ ± 20%   273.1µ ±  1%  -69.97% (p=0.002 n=6)
+BucketCache_Put/large_result_100_series_100_values-4                    8.347m ±  1%   2.623m ±  1%  -68.57% (p=0.002 n=6)
+BucketCache_Put/huge_result_1000_series_100_values-4                    86.86m ±  3%   28.90m ±  1%  -66.73% (p=0.002 n=6)
+BucketCache_Put/many_values_10_series_1000_values-4                     7.949m ±  1%   1.961m ±  1%  -75.33% (p=0.002 n=6)
+BucketCache_MergeTimeSeriesValues/small_2_buckets_10_series-4           706.8µ ±  6%   727.5µ ±  1%        ~ (p=0.065 n=6)
+BucketCache_MergeTimeSeriesValues/medium_5_buckets_50_series-4          11.13m ±  2%   11.33m ±  1%   +1.78% (p=0.015 n=6)
+BucketCache_MergeTimeSeriesValues/large_10_buckets_100_series-4         60.98m ±  2%   61.55m ±  2%        ~ (p=0.310 n=6)
+BucketCache_MergeTimeSeriesValues/many_buckets_20_buckets_50_series-4   89.24m ±  1%   89.49m ±  2%        ~ (p=0.394 n=6)
+BucketCache_FindMissingRangesWithStep/no_gaps_10_buckets-4              83.96n ±  1%   81.69n ±  2%   -2.70% (p=0.002 n=6)
+BucketCache_FindMissingRangesWithStep/uniform_gaps_10_buckets-4         90.83n ±  1%   86.66n ±  3%   -4.59% (p=0.002 n=6)
+BucketCache_FindMissingRangesWithStep/random_gaps_20_buckets-4          129.3n ±  1%   128.5n ± 11%        ~ (p=0.132 n=6)
+BucketCache_FindMissingRangesWithStep/many_buckets_100-4                716.0n ±  3%   709.9n ±  2%        ~ (p=0.310 n=6)
+GetUniqueSeriesKey/1_label-4                                            76.09n ±  1%   78.33n ±  1%   +2.93% (p=0.002 n=6)
+GetUniqueSeriesKey/5_labels-4                                           262.2n ±  1%   263.1n ±  0%        ~ (p=0.420 n=6)
+GetUniqueSeriesKey/10_labels-4                                          740.0n ±  1%   738.5n ±  1%        ~ (p=0.162 n=6)
+GetUniqueSeriesKey/20_labels-4                                          1.866µ ±  1%   1.859µ ±  1%        ~ (p=0.894 n=6)
+GetUniqueSeriesKey/50_labels-4                                          5.101µ ±  1%   5.069µ ±  1%   -0.62% (p=0.030 n=6)
+BucketCache_ConcurrentOperations-4                                      241.1µ ±  4%   147.3µ ±  7%  -38.89% (p=0.002 n=6)
+BucketCache_FilterResultToTimeRange/small_10_series_100_values-4        2.985µ ±  1%   2.907µ ±  2%   -2.63% (p=0.002 n=6)
+BucketCache_FilterResultToTimeRange/medium_50_series_500_values-4       65.98µ ±  1%   63.55µ ±  1%   -3.68% (p=0.002 n=6)
+BucketCache_FilterResultToTimeRange/large_100_series_1000_values-4      273.3µ ±  1%   265.2µ ±  2%   -2.98% (p=0.002 n=6)
+geomean                                                                 51.34µ         39.68µ        -22.71%
 
                                                                       │   baseline   │                current                │
                                                                       │     B/op     │     B/op      vs base                 │
-BucketCache_GetMissRanges/full_cache_hit-4                              127.4Ki ± 0%   127.4Ki ± 0%        ~ (p=0.723 n=6)
+BucketCache_GetMissRanges/full_cache_hit-4                              127.4Ki ± 0%   127.4Ki ± 0%        ~ (p=0.121 n=6)
 BucketCache_GetMissRanges/full_cache_miss-4                             1.227Ki ± 0%   1.227Ki ± 0%        ~ (p=1.000 n=6) ¹
-BucketCache_GetMissRanges/partial_cache_hit-4                           128.5Ki ± 0%   128.5Ki ± 0%        ~ (p=0.732 n=6)
-BucketCache_Put/small_result_1_series_100_values-4                      30.40Ki ± 0%   21.07Ki ± 0%  -30.70% (p=0.002 n=6)
-BucketCache_Put/medium_result_10_series_100_values-4                    380.9Ki ± 0%   287.6Ki ± 0%  -24.50% (p=0.002 n=6)
-BucketCache_Put/large_result_100_series_100_values-4                    3.712Mi ± 1%   2.854Mi ± 0%  -23.11% (p=0.002 n=6)
-BucketCache_Put/huge_result_1000_series_100_values-4                    40.48Mi ± 3%   31.79Mi ± 7%  -21.47% (p=0.002 n=6)
-BucketCache_Put/many_values_10_series_1000_values-4                     3.590Mi ± 1%   2.618Mi ± 1%  -27.07% (p=0.002 n=6)
-BucketCache_MergeTimeSeriesValues/small_2_buckets_10_series-4           213.1Ki ± 0%   213.1Ki ± 0%        ~ (p=0.405 n=6)
-BucketCache_MergeTimeSeriesValues/medium_5_buckets_50_series-4          4.870Mi ± 0%   4.870Mi ± 0%   -0.01% (p=0.026 n=6)
-BucketCache_MergeTimeSeriesValues/large_10_buckets_100_series-4         37.97Mi ± 0%   37.97Mi ± 0%        ~ (p=0.093 n=6)
-BucketCache_MergeTimeSeriesValues/many_buckets_20_buckets_50_series-4   69.90Mi ± 0%   69.91Mi ± 0%        ~ (p=0.818 n=6)
+BucketCache_GetMissRanges/partial_cache_hit-4                           128.5Ki ± 0%   128.5Ki ± 0%   -0.02% (p=0.017 n=6)
+BucketCache_Put/small_result_1_series_100_values-4                      30.40Ki ± 0%   21.07Ki ± 0%  -30.71% (p=0.002 n=6)
+BucketCache_Put/medium_result_10_series_100_values-4                    380.6Ki ± 0%   287.7Ki ± 0%  -24.41% (p=0.002 n=6)
+BucketCache_Put/large_result_100_series_100_values-4                    3.728Mi ± 1%   2.853Mi ± 1%  -23.47% (p=0.002 n=6)
+BucketCache_Put/huge_result_1000_series_100_values-4                    40.48Mi ± 5%   32.45Mi ± 5%  -19.82% (p=0.002 n=6)
+BucketCache_Put/many_values_10_series_1000_values-4                     3.587Mi ± 1%   2.610Mi ± 1%  -27.25% (p=0.002 n=6)
+BucketCache_MergeTimeSeriesValues/small_2_buckets_10_series-4           213.1Ki ± 0%   213.1Ki ± 0%        ~ (p=0.671 n=6)
+BucketCache_MergeTimeSeriesValues/medium_5_buckets_50_series-4          4.870Mi ± 0%   4.870Mi ± 0%        ~ (p=0.513 n=6)
+BucketCache_MergeTimeSeriesValues/large_10_buckets_100_series-4         37.97Mi ± 0%   37.97Mi ± 0%        ~ (p=1.000 n=6)
+BucketCache_MergeTimeSeriesValues/many_buckets_20_buckets_50_series-4   69.89Mi ± 0%   69.89Mi ± 0%        ~ (p=0.485 n=6)
 BucketCache_FindMissingRangesWithStep/no_gaps_10_buckets-4                112.0 ± 0%     112.0 ± 0%        ~ (p=1.000 n=6) ¹
 BucketCache_FindMissingRangesWithStep/uniform_gaps_10_buckets-4           128.0 ± 0%     128.0 ± 0%        ~ (p=1.000 n=6) ¹
 BucketCache_FindMissingRangesWithStep/random_gaps_20_buckets-4            192.0 ± 0%     192.0 ± 0%        ~ (p=1.000 n=6) ¹
@@ -393,11 +394,11 @@ GetUniqueSeriesKey/5_labels-4                                             160.0 
 GetUniqueSeriesKey/10_labels-4                                            936.0 ± 0%     936.0 ± 0%        ~ (p=1.000 n=6) ¹
 GetUniqueSeriesKey/20_labels-4                                          1.820Ki ± 0%   1.820Ki ± 0%        ~ (p=1.000 n=6) ¹
 GetUniqueSeriesKey/50_labels-4                                          4.039Ki ± 0%   4.039Ki ± 0%        ~ (p=1.000 n=6) ¹
-BucketCache_ConcurrentOperations-4                                      244.6Ki ± 0%   210.4Ki ± 0%  -13.97% (p=0.002 n=6)
+BucketCache_ConcurrentOperations-4                                      245.4Ki ± 0%   210.1Ki ± 0%  -14.41% (p=0.002 n=6)
 BucketCache_FilterResultToTimeRange/small_10_series_100_values-4        9.648Ki ± 0%   9.648Ki ± 0%        ~ (p=1.000 n=6) ¹
 BucketCache_FilterResultToTimeRange/medium_50_series_500_values-4       203.1Ki ± 0%   203.1Ki ± 0%        ~ (p=1.000 n=6) ¹
 BucketCache_FilterResultToTimeRange/large_100_series_1000_values-4      805.9Ki ± 0%   805.9Ki ± 0%        ~ (p=1.000 n=6) ¹
-geomean                                                                 40.37Ki        37.84Ki        -6.27%
+geomean                                                                 40.38Ki        37.86Ki        -6.23%
 ¹ all samples are equal
 
                                                                       │   baseline   │               current                │
@@ -407,13 +408,13 @@ BucketCache_GetMissRanges/full_cache_miss-4                               23.00 
 BucketCache_GetMissRanges/partial_cache_hit-4                            1.355k ± 0%   1.355k ± 0%        ~ (p=1.000 n=6) ¹
 BucketCache_Put/small_result_1_series_100_values-4                        702.0 ± 0%    112.0 ± 0%  -84.05% (p=0.002 n=6)
 BucketCache_Put/medium_result_10_series_100_values-4                     6541.0 ± 0%    623.0 ± 0%  -90.48% (p=0.002 n=6)
-BucketCache_Put/large_result_100_series_100_values-4                    64.618k ± 0%   5.420k ± 0%  -91.61% (p=0.002 n=6)
+BucketCache_Put/large_result_100_series_100_values-4                    64.618k ± 0%   5.421k ± 0%  -91.61% (p=0.002 n=6)
 BucketCache_Put/huge_result_1000_series_100_values-4                    645.15k ± 0%   53.17k ± 0%  -91.76% (p=0.002 n=6)
-BucketCache_Put/many_values_10_series_1000_values-4                     60594.5 ± 0%    674.5 ± 0%  -98.89% (p=0.002 n=6)
+BucketCache_Put/many_values_10_series_1000_values-4                     60594.0 ± 0%    674.5 ± 0%  -98.89% (p=0.002 n=6)
 BucketCache_MergeTimeSeriesValues/small_2_buckets_10_series-4            2.650k ± 0%   2.650k ± 0%        ~ (p=1.000 n=6) ¹
-BucketCache_MergeTimeSeriesValues/medium_5_buckets_50_series-4           34.08k ± 0%   34.08k ± 0%        ~ (p=0.152 n=6)
-BucketCache_MergeTimeSeriesValues/large_10_buckets_100_series-4          139.7k ± 0%   139.7k ± 0%        ~ (p=0.069 n=6)
-BucketCache_MergeTimeSeriesValues/many_buckets_20_buckets_50_series-4    144.3k ± 0%   144.3k ± 0%        ~ (p=0.372 n=6)
+BucketCache_MergeTimeSeriesValues/medium_5_buckets_50_series-4           34.08k ± 0%   34.08k ± 0%        ~ (p=0.801 n=6)
+BucketCache_MergeTimeSeriesValues/large_10_buckets_100_series-4          139.7k ± 0%   139.7k ± 0%        ~ (p=0.818 n=6)
+BucketCache_MergeTimeSeriesValues/many_buckets_20_buckets_50_series-4    144.3k ± 0%   144.3k ± 0%        ~ (p=0.258 n=6)
 BucketCache_FindMissingRangesWithStep/no_gaps_10_buckets-4                2.000 ± 0%    2.000 ± 0%        ~ (p=1.000 n=6) ¹
 BucketCache_FindMissingRangesWithStep/uniform_gaps_10_buckets-4           5.000 ± 0%    5.000 ± 0%        ~ (p=1.000 n=6) ¹
 BucketCache_FindMissingRangesWithStep/random_gaps_20_buckets-4            5.000 ± 0%    5.000 ± 0%        ~ (p=1.000 n=6) ¹
@@ -423,23 +424,23 @@ GetUniqueSeriesKey/5_labels-4                                             2.000 
 GetUniqueSeriesKey/10_labels-4                                            5.000 ± 0%    5.000 ± 0%        ~ (p=1.000 n=6) ¹
 GetUniqueSeriesKey/20_labels-4                                            5.000 ± 0%    5.000 ± 0%        ~ (p=1.000 n=6) ¹
 GetUniqueSeriesKey/50_labels-4                                            5.000 ± 0%    5.000 ± 0%        ~ (p=1.000 n=6) ¹
-BucketCache_ConcurrentOperations-4                                       3.364k ± 0%   1.380k ± 0%  -58.98% (p=0.002 n=6)
+BucketCache_ConcurrentOperations-4                                       3.368k ± 0%   1.379k ± 0%  -59.05% (p=0.002 n=6)
 BucketCache_FilterResultToTimeRange/small_10_series_100_values-4          25.00 ± 0%    25.00 ± 0%        ~ (p=1.000 n=6) ¹
 BucketCache_FilterResultToTimeRange/medium_50_series_500_values-4         105.0 ± 0%    105.0 ± 0%        ~ (p=1.000 n=6) ¹
 BucketCache_FilterResultToTimeRange/large_100_series_1000_values-4        205.0 ± 0%    205.0 ± 0%        ~ (p=1.000 n=6) ¹
-geomean                                                                   335.6         187.5       -44.12%
+geomean                                                                   335.6         187.5       -44.13%
 ¹ all samples are equal
 
 pkg: github.com/SigNoz/signoz/pkg/querybuilder
                                            │   current    │
                                            │    sec/op    │
-QueryStringToKeysSelectors/simple-4          3.347µ ±  1%
-QueryStringToKeysSelectors/complex-4         8.708µ ±  1%
-AddLogsCursorCondition-4                     1.281µ ± 18%
-StepIntervalForMetric/recommended_1h-4       57.97n ±  1%
-StepIntervalForMetric/recommended_24h-4      69.28n ±  8%
-StepIntervalForMetric/min_allowed_1h_30s-4   109.1n ±  0%
-geomean                                      503.8n
+QueryStringToKeysSelectors/simple-4          2.549µ ± 37%
+QueryStringToKeysSelectors/complex-4         7.138µ ± 17%
+AddLogsCursorCondition-4                     763.5n ±  2%
+StepIntervalForMetric/recommended_1h-4       45.28n ±  1%
+StepIntervalForMetric/recommended_24h-4      54.37n ±  1%
+StepIntervalForMetric/min_allowed_1h_30s-4   80.23n ±  0%
+geomean                                      374.1n
 
                                            │    current     │
                                            │      B/op      │
@@ -464,12 +465,12 @@ geomean                                                 ¹
 ¹ summaries must be >0 to compute geomean
 
 pkg: github.com/SigNoz/signoz/pkg/sqlstore/postgressqlstore
-                                        │   current    │
-                                        │    sec/op    │
-PostgresFormatter/JSONExtractString-4     501.0n ±  1%
-PostgresFormatter/JSONExtractMapValue-4   280.4n ±  8%
-PostgresFormatter/EscapeLikePattern-4     2.151µ ± 18%
-geomean                                   671.1n
+                                        │   current   │
+                                        │   sec/op    │
+PostgresFormatter/JSONExtractString-4     361.1n ± 1%
+PostgresFormatter/JSONExtractMapValue-4   160.7n ± 1%
+PostgresFormatter/EscapeLikePattern-4     1.403µ ± 2%
+geomean                                   433.4n
 
                                         │   current    │
                                         │     B/op     │
@@ -486,12 +487,12 @@ PostgresFormatter/EscapeLikePattern-4     8.000 ± 0%
 geomean                                   8.545
 
 pkg: github.com/SigNoz/signoz/pkg/sqlstore/sqlitesqlstore
-                                      │   baseline   │              current              │
-                                      │    sec/op    │   sec/op     vs base              │
-SQLiteFormatter/JSONExtractString-4     174.4n ±  1%   162.0n ± 1%  -7.08% (p=0.002 n=6)
-SQLiteFormatter/JSONExtractMapValue-4   2.124µ ± 40%   2.117µ ± 4%       ~ (p=0.394 n=6)
-SQLiteFormatter/EscapeLikePattern-4     1.913µ ±  1%   1.908µ ± 2%       ~ (p=0.699 n=6)
-geomean                                 891.5n         868.2n       -2.61%
+                                      │   baseline   │              current               │
+                                      │    sec/op    │    sec/op     vs base              │
+SQLiteFormatter/JSONExtractString-4     128.8n ±  0%   126.9n ± 31%       ~ (p=0.383 n=6)
+SQLiteFormatter/JSONExtractMapValue-4   1.618µ ±  4%   1.581µ ±  2%       ~ (p=0.132 n=6)
+SQLiteFormatter/EscapeLikePattern-4     1.566µ ± 42%   1.514µ ±  5%       ~ (p=0.240 n=6)
+geomean                                 688.4n         672.1n        -2.36%
 
                                       │   baseline   │               current                │
                                       │     B/op     │     B/op      vs base                │
@@ -512,11 +513,11 @@ geomean                                 7.268        7.268       +0.00%
 pkg: github.com/SigNoz/signoz/pkg/telemetrymetadata
                                      │   current    │
                                      │    sec/op    │
-EvolutionCache_Get/hit-4               2.489µ ±  1%
-EvolutionCache_Get/full_miss-4         8.779µ ± 12%
-EvolutionCache_Get/expired_refetch-4   5.201µ ±  1%
-EvolutionCache_Get/concurrent_hit-4    2.999µ ±  1%
-geomean                                4.297µ
+EvolutionCache_Get/hit-4               2.034µ ±  1%
+EvolutionCache_Get/full_miss-4         5.637µ ±  4%
+EvolutionCache_Get/expired_refetch-4   3.924µ ± 16%
+EvolutionCache_Get/concurrent_hit-4    2.404µ ±  3%
+geomean                                3.225µ
 
                                      │   current    │
                                      │     B/op     │
@@ -535,67 +536,67 @@ EvolutionCache_Get/concurrent_hit-4    20.00 ± 0%
 geomean                                29.33
 
 pkg: github.com/SigNoz/signoz/pkg/types/querybuildertypes/querybuildertypesv5
-                                                       │   baseline   │               current               │
-                                                       │    sec/op    │    sec/op     vs base               │
-CachedData_JSONMarshal_10kbuckets-4                      34.02m ± 10%   33.63m ±  7%        ~ (p=0.394 n=6)
-CachedData_Clone_10kbuckets-4                            1.970m ±  3%   1.891m ±  3%   -3.98% (p=0.026 n=6)
-FormulaEvaluator_10k_Series_300_Points-4                  6.635 ±  1%    6.668 ±  3%        ~ (p=0.485 n=6)
-FormulaEvaluator_1k_Series_300_Points-4                  151.5m ±  4%   149.6m ±  3%        ~ (p=0.699 n=6)
-FormulaEvaluator_5k_Series_300_Points-4                   1.858 ±  3%    1.879 ±  3%        ~ (p=0.485 n=6)
-FormulaEvaluator_10k_Series_Complex-4                     7.101 ±  3%    7.187 ±  3%        ~ (p=0.132 n=6)
-FormulaEvaluator_Memory_Reuse-4                          78.02m ±  3%   77.75m ±  4%        ~ (p=0.394 n=6)
-FormulaEvaluator_LookupBuilding-4                        347.4m ± 16%   349.9m ± 19%        ~ (p=0.394 n=6)
-FormulaEvaluator_EvaluationOnly-4                         9.512 ±  3%    9.501 ±  2%        ~ (p=0.818 n=6)
-QueryRangeResponse_JSONMarshal/10_series_60_points-4     922.8µ ±  8%   275.2µ ±  1%  -70.18% (p=0.002 n=6)
-QueryRangeResponse_JSONMarshal/100_series_300_points-4   44.87m ±  5%   12.78m ±  3%  -71.51% (p=0.002 n=6)
-QueryRangeResponse_JSONMarshal/100_log_rows-4            831.5µ ±  1%   811.3µ ±  2%   -2.44% (p=0.009 n=6)
-geomean                                                  118.8m         96.25m        -18.97%
-
                                                        │   baseline    │               current               │
-                                                       │     B/op      │     B/op      vs base               │
-CachedData_JSONMarshal_10kbuckets-4                      38.28Mi ± 17%   38.28Mi ± 0%        ~ (p=0.699 n=6)
-CachedData_Clone_10kbuckets-4                            5.877Mi ±  0%   5.877Mi ± 0%        ~ (p=0.965 n=6)
-FormulaEvaluator_10k_Series_300_Points-4                 674.3Mi ±  0%   674.3Mi ± 0%        ~ (p=0.394 n=6)
-FormulaEvaluator_1k_Series_300_Points-4                  67.35Mi ±  0%   67.36Mi ± 0%        ~ (p=0.485 n=6)
-FormulaEvaluator_5k_Series_300_Points-4                  336.8Mi ±  0%   336.8Mi ± 0%        ~ (p=0.180 n=6)
-FormulaEvaluator_10k_Series_Complex-4                    834.5Mi ±  0%   834.5Mi ± 0%        ~ (p=0.132 n=6)
-FormulaEvaluator_Memory_Reuse-4                          19.62Mi ±  0%   19.61Mi ± 0%   -0.01% (p=0.041 n=6)
-FormulaEvaluator_LookupBuilding-4                        190.5Mi ±  0%   190.5Mi ± 0%        ~ (p=0.515 n=6)
-FormulaEvaluator_EvaluationOnly-4                        476.8Mi ±  0%   476.8Mi ± 0%        ~ (p=0.777 n=6)
-QueryRangeResponse_JSONMarshal/10_series_60_points-4     269.0Ki ±  1%   197.8Ki ± 0%  -26.49% (p=0.002 n=6)
-QueryRangeResponse_JSONMarshal/100_series_300_points-4   13.51Mi ± 10%   10.08Mi ± 6%  -25.40% (p=0.002 n=6)
-QueryRangeResponse_JSONMarshal/100_log_rows-4            419.2Ki ±  0%   418.3Ki ± 0%        ~ (p=0.093 n=6)
-geomean                                                  37.38Mi         35.55Mi        -4.90%
+                                                       │    sec/op     │    sec/op     vs base               │
+CachedData_JSONMarshal_10kbuckets-4                       24.43m ±  6%   23.96m ±  7%        ~ (p=0.310 n=6)
+CachedData_Clone_10kbuckets-4                             2.260m ± 12%   1.895m ±  4%  -16.13% (p=0.002 n=6)
+FormulaEvaluator_10k_Series_300_Points-4                   5.084 ±  2%    4.925 ±  3%   -3.12% (p=0.026 n=6)
+FormulaEvaluator_1k_Series_300_Points-4                   109.0m ±  5%   109.9m ±  7%        ~ (p=0.818 n=6)
+FormulaEvaluator_5k_Series_300_Points-4                    1.313 ±  3%    1.306 ±  2%        ~ (p=0.589 n=6)
+FormulaEvaluator_10k_Series_Complex-4                      5.308 ±  2%    5.171 ±  5%        ~ (p=0.093 n=6)
+FormulaEvaluator_Memory_Reuse-4                           55.98m ±  3%   56.09m ±  1%        ~ (p=0.818 n=6)
+FormulaEvaluator_LookupBuilding-4                         285.2m ±  8%   277.8m ± 12%        ~ (p=0.240 n=6)
+FormulaEvaluator_EvaluationOnly-4                          6.571 ±  2%    6.200 ±  1%   -5.64% (p=0.002 n=6)
+QueryRangeResponse_JSONMarshal/10_series_60_points-4      676.8µ ±  2%   201.2µ ±  5%  -70.28% (p=0.002 n=6)
+QueryRangeResponse_JSONMarshal/100_series_300_points-4   31.924m ±  2%   9.659m ±  2%  -69.75% (p=0.002 n=6)
+QueryRangeResponse_JSONMarshal/100_log_rows-4             624.6µ ±  1%   600.5µ ±  1%   -3.86% (p=0.002 n=6)
+geomean                                                   90.50m         71.78m        -20.68%
+
+                                                       │    baseline    │               current               │
+                                                       │      B/op      │     B/op      vs base               │
+CachedData_JSONMarshal_10kbuckets-4                       38.28Mi ±  6%   37.15Mi ± 4%        ~ (p=0.065 n=6)
+CachedData_Clone_10kbuckets-4                             5.877Mi ±  0%   5.877Mi ± 0%        ~ (p=0.348 n=6)
+FormulaEvaluator_10k_Series_300_Points-4                  674.3Mi ±  0%   674.3Mi ± 0%        ~ (p=0.180 n=6)
+FormulaEvaluator_1k_Series_300_Points-4                   67.35Mi ±  0%   67.35Mi ± 0%        ~ (p=0.818 n=6)
+FormulaEvaluator_5k_Series_300_Points-4                   336.8Mi ±  0%   336.8Mi ± 0%        ~ (p=0.589 n=6)
+FormulaEvaluator_10k_Series_Complex-4                     834.5Mi ±  0%   834.5Mi ± 0%   -0.00% (p=0.041 n=6)
+FormulaEvaluator_Memory_Reuse-4                           19.61Mi ±  0%   19.61Mi ± 0%        ~ (p=0.310 n=6)
+FormulaEvaluator_LookupBuilding-4                         190.5Mi ±  0%   190.5Mi ± 0%        ~ (p=0.736 n=6)
+FormulaEvaluator_EvaluationOnly-4                         476.8Mi ±  0%   476.8Mi ± 0%        ~ (p=0.390 n=6)
+QueryRangeResponse_JSONMarshal/10_series_60_points-4      268.6Ki ±  0%   198.1Ki ± 0%  -26.25% (p=0.002 n=6)
+QueryRangeResponse_JSONMarshal/100_series_300_points-4   12.636Mi ± 10%   9.940Mi ± 3%  -21.34% (p=0.002 n=6)
+QueryRangeResponse_JSONMarshal/100_log_rows-4             418.8Ki ±  0%   418.0Ki ± 0%   -0.20% (p=0.015 n=6)
+geomean                                                   37.16Mi         35.42Mi        -4.69%
 
                                                        │   baseline    │               current                │
                                                        │   allocs/op   │  allocs/op   vs base                 │
-CachedData_JSONMarshal_10kbuckets-4                        30.05k ± 0%   30.06k ± 0%        ~ (p=0.470 n=6)
+CachedData_JSONMarshal_10kbuckets-4                        30.06k ± 0%   30.05k ± 0%        ~ (p=0.134 n=6)
 CachedData_Clone_10kbuckets-4                              20.00k ± 0%   20.00k ± 0%        ~ (p=1.000 n=6) ¹
-FormulaEvaluator_10k_Series_300_Points-4                   12.41M ± 0%   12.41M ± 0%        ~ (p=0.288 n=6)
-FormulaEvaluator_1k_Series_300_Points-4                    1.241M ± 0%   1.241M ± 0%        ~ (p=1.000 n=6)
-FormulaEvaluator_5k_Series_300_Points-4                    6.205M ± 0%   6.205M ± 0%        ~ (p=0.781 n=6)
-FormulaEvaluator_10k_Series_Complex-4                      30.41M ± 0%   30.41M ± 0%        ~ (p=0.290 n=6)
-FormulaEvaluator_Memory_Reuse-4                            437.0k ± 0%   436.9k ± 0%        ~ (p=0.123 n=6)
-FormulaEvaluator_LookupBuilding-4                          220.1k ± 0%   220.1k ± 0%        ~ (p=0.918 n=6)
-FormulaEvaluator_EvaluationOnly-4                          12.17M ± 0%   12.17M ± 0%        ~ (p=0.907 n=6)
+FormulaEvaluator_10k_Series_300_Points-4                   12.41M ± 0%   12.41M ± 0%        ~ (p=0.253 n=6)
+FormulaEvaluator_1k_Series_300_Points-4                    1.241M ± 0%   1.241M ± 0%        ~ (p=0.816 n=6)
+FormulaEvaluator_5k_Series_300_Points-4                    6.205M ± 0%   6.205M ± 0%        ~ (p=0.563 n=6)
+FormulaEvaluator_10k_Series_Complex-4                      30.41M ± 0%   30.41M ± 0%        ~ (p=0.554 n=6)
+FormulaEvaluator_Memory_Reuse-4                            436.9k ± 0%   437.0k ± 0%        ~ (p=0.448 n=6)
+FormulaEvaluator_LookupBuilding-4                          220.1k ± 0%   220.1k ± 0%        ~ (p=0.911 n=6)
+FormulaEvaluator_EvaluationOnly-4                          12.17M ± 0%   12.17M ± 0%        ~ (p=0.413 n=6)
 QueryRangeResponse_JSONMarshal/10_series_60_points-4       4260.0 ± 0%    140.0 ± 0%  -96.71% (p=0.002 n=6)
-QueryRangeResponse_JSONMarshal/100_series_300_points-4   210.263k ± 0%   1.170k ± 0%  -99.44% (p=0.002 n=6)
-QueryRangeResponse_JSONMarshal/100_log_rows-4              3.432k ± 0%   3.333k ± 0%   -2.90% (p=0.002 n=6)
+QueryRangeResponse_JSONMarshal/100_series_300_points-4   210.258k ± 0%   1.169k ± 0%  -99.44% (p=0.002 n=6)
+QueryRangeResponse_JSONMarshal/100_log_rows-4              3.433k ± 0%   3.332k ± 0%   -2.94% (p=0.002 n=6)
 geomean                                                    368.6k        179.5k       -51.31%
 ¹ all samples are equal
 
 pkg: github.com/SigNoz/signoz/pkg/types/spantypes
-                             │   baseline    │              current               │
-                             │    sec/op     │   sec/op     vs base               │
-WaterfallFromStorableSpans-4   227.93m ± 17%   61.90m ± 1%  -72.84% (p=0.002 n=6)
+                             │   baseline   │              current               │
+                             │    sec/op    │   sec/op     vs base               │
+WaterfallFromStorableSpans-4   158.08m ± 4%   44.43m ± 1%  -71.89% (p=0.002 n=6)
 
                              │   baseline   │               current               │
                              │     B/op     │     B/op      vs base               │
-WaterfallFromStorableSpans-4   74.02Mi ± 0%   54.46Mi ± 0%  -26.43% (p=0.002 n=6)
+WaterfallFromStorableSpans-4   74.00Mi ± 0%   54.46Mi ± 0%  -26.42% (p=0.002 n=6)
 
                              │   baseline   │              current               │
                              │  allocs/op   │  allocs/op   vs base               │
-WaterfallFromStorableSpans-4   1516.1k ± 0%   510.1k ± 0%  -66.35% (p=0.002 n=6)
+WaterfallFromStorableSpans-4   1516.0k ± 0%   510.1k ± 0%  -66.35% (p=0.002 n=6)
 ```
 
 </details>
