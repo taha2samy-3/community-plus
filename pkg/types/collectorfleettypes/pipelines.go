@@ -177,12 +177,14 @@ func (p CollectorPipeline) Revision() string {
 }
 
 // SnapshotPipelines is stored with a config version. It maps the ID of each pipeline that
-// runs in the cluster to "<position>:<revision>".
+// runs in the cluster to "<rank>:<revision>", with a rank among those of the same signal.
 func SnapshotPipelines(pipelines []CollectorPipeline, clusterID valuer.UUID) map[string]string {
 	snapshot := make(map[string]string, len(pipelines))
-	for i, pipeline := range pipelines {
+	ranks := map[string]int{}
+	for _, pipeline := range pipelines {
 		if pipeline.RunsIn(clusterID) {
-			snapshot[pipeline.ID.StringValue()] = strconv.Itoa(i) + ":" + pipeline.Revision()
+			snapshot[pipeline.ID.StringValue()] = strconv.Itoa(ranks[pipeline.Signal]) + ":" + pipeline.Revision()
+			ranks[pipeline.Signal]++
 		}
 	}
 	return snapshot
