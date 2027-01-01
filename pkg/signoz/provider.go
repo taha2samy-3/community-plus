@@ -298,6 +298,7 @@ func NewSQLMigrationProviderFactories(
 		sqlmigration.NewAddAuditMeterFieldTuplesFactory(sqlstore),
 		sqlmigration.NewAddFactorTOTPFactory(sqlstore, sqlschema),
 		sqlmigration.NewAddCollectorFleetFactory(sqlstore, sqlschema),
+		sqlmigration.NewAddSAMLSigningKeyFactory(),
 	)
 }
 

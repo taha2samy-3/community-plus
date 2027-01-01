@@ -32,8 +32,8 @@ func TestFetchMetricReportingIntervalMulti(t *testing.T) {
 			telemetryStore := telemetrystoretest.New(telemetrystore.Config{}, &regexMatcher{})
 			metadata := NewTelemetryMetaStore(instrumentationtest.New().ToProviderSettings(), telemetryStore, flaggertest.New(t))
 			telemetryStore.Mock().
-				ExpectQuery(regexp.QuoteMeta("SELECT metric_name, toInt64(max(series_interval)) AS reporting_interval FROM (SELECT metric_name, arrayReduce('quantileExact(0.5)', arrayPopFront(arrayDifference(arraySort(groupUniqArray(unix_milli))))) AS series_interval FROM signoz_metrics.distributed_samples_v4 WHERE metric_name IN (?) AND unix_milli >= ? AND unix_milli < ? GROUP BY metric_name, fingerprint HAVING uniqExact(unix_milli) > 1) AS series GROUP BY metric_name")).
-				WithArgs([]string{"requests", "errors"}, testCase.expectedStart, end).
+				ExpectQuery(regexp.QuoteMeta("SELECT metric_name, toInt64(max(series_interval)) AS reporting_interval FROM (SELECT metric_name, if(uniqExact(unix_milli) > 1, arrayReduce('quantileExact(0.5)', arrayPopFront(arrayDifference(arraySort(groupUniqArray(unix_milli))))), toInt64(?)) AS series_interval FROM signoz_metrics.distributed_samples_v4 WHERE metric_name IN (?) AND unix_milli >= ? AND unix_milli < ? GROUP BY metric_name, fingerprint) AS series GROUP BY metric_name")).
+				WithArgs(end-testCase.expectedStart, []string{"requests", "errors"}, testCase.expectedStart, end).
 				WillReturnRows(cmock.NewRows(
 					[]cmock.ColumnType{{Name: "metric_name", Type: "String"}, {Name: "reporting_interval", Type: "Int64"}},
 					[][]any{{"requests", int64(10_000)}},

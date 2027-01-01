@@ -140,7 +140,7 @@ func (config *SamlConfig) validate() error {
 	return nil
 }
 
-func newSAMLSigningKey() (*SAMLSigningKey, error) {
+func NewSAMLSigningKey() (*SAMLSigningKey, error) {
 	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		return nil, errors.Wrapf(err, errors.TypeInternal, errors.CodeInternal, "failed to generate the saml signing key")

@@ -298,14 +298,16 @@ func readAsTimeSeries(rows driver.Rows, queryWindow *qbtypes.TimeRange, step qbt
 }
 
 // joinLabels identifies the group of a row. It includes the names, because a
-// null number leaves its label out and the values alone would be ambiguous.
+// null number leaves its label out and the values alone would be ambiguous, and
+// the lengths, because a value can contain any byte.
 func joinLabels(labels []*qbtypes.Label, values []string) string {
 	var key strings.Builder
 	for i, label := range labels {
-		key.WriteString(label.Key.Name)
-		key.WriteByte(0)
-		key.WriteString(values[i])
-		key.WriteByte(0)
+		for _, part := range [2]string{label.Key.Name, values[i]} {
+			key.WriteString(strconv.Itoa(len(part)))
+			key.WriteByte(':')
+			key.WriteString(part)
+		}
 	}
 	return key.String()
 }

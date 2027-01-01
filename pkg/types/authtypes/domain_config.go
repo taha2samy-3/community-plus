@@ -196,6 +196,6 @@ func (config *StorableAuthDomainConfig) ensureSAMLSigningKey() error {
 		return nil
 	}
 
-	config.SAMLSigningKey, err = newSAMLSigningKey()
+	config.SAMLSigningKey, err = NewSAMLSigningKey()
 	return err
 }

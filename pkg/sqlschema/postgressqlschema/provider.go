@@ -239,22 +239,22 @@ func (provider *provider) GetIndices(ctx context.Context, tableName sqlschema.Ta
 				idx_cls.relname AS index_name,
 				pg_get_expr(i.indpred, i.indrelid) AS predicate,
 				ARRAY(
-					SELECT pg_get_indexdef(i.indexrelid, k.ord::int, true)
+					SELECT pg_get_indexdef(i.indexrelid, k.ord::int + 1, true)
 					FROM generate_subscripts(i.indkey, 1) AS k(ord)
-					WHERE k.ord <= i.indnkeyatts
+					WHERE k.ord < i.indnkeyatts
 					ORDER BY k.ord
 				) AS expressions,
 				ARRAY(
 					SELECT a.attname
 					FROM generate_subscripts(i.indkey, 1) AS k(ord)
 					JOIN pg_attribute AS a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[k.ord]
-					WHERE k.ord <= i.indnkeyatts AND i.indkey[k.ord] > 0
+					WHERE k.ord < i.indnkeyatts AND i.indkey[k.ord] > 0
 					ORDER BY k.ord
 				) AS columns,
 				EXISTS (
 					SELECT 1
 					FROM generate_subscripts(i.indkey, 1) AS k(ord)
-					WHERE k.ord <= i.indnkeyatts AND i.indkey[k.ord] = 0
+					WHERE k.ord < i.indnkeyatts AND i.indkey[k.ord] = 0
 				) AS has_expr
 			FROM pg_index AS i
 			JOIN pg_class AS tbl_cls ON tbl_cls.oid = i.indrelid
