@@ -447,7 +447,7 @@ func (r *previewRun) sample(step *compiledStep, event PreviewStep, count *Previe
 		for i, member := range groups[rule] {
 			keep := math.Floor(float64(i+1)*percent/100) > math.Floor(float64(i)*percent/100)
 			if trace(member[0]) != "" {
-				keep = percent == 100 || percent > 0 && inTraceSample(member[0].cur.TraceID, percent)
+				keep = percent == 100 || percent > 0 && inTraceSample(step.salt, member[0].cur.TraceID, percent)
 			}
 			for _, state := range member {
 				total += state.weight
@@ -587,11 +587,18 @@ func (s *compiledStep) editRecord(r *Record) {
 	text := valueText(value)
 	switch s.Type {
 	case StepParse:
-		if _, isText := value.(string); !isText {
+		_, isText := value.(string)
+		if _, isMap := value.(map[string]any); !isText && !isMap {
 			return
 		}
 		for key, read := range s.parse(text) {
-			if _, exists := r.Attributes[key]; !exists || !s.KeepExisting {
+			if _, exists := r.Attributes[key]; exists && s.KeepExisting {
+				continue
+			}
+			// A null replaces the value with nothing.
+			if read == nil {
+				delete(r.Attributes, key)
+			} else {
 				r.Attributes[key] = read
 			}
 		}
@@ -698,13 +705,13 @@ func sameValue(a, b any) bool {
 }
 
 // inTraceSample decides like the probabilistic policy of the tail_sampling processor.
-func inTraceSample(traceID string, percent float64) bool {
+func inTraceSample(salt, traceID string, percent float64) bool {
 	id, err := hex.DecodeString(traceID)
 	if err != nil {
 		id = []byte(traceID)
 	}
 	h := fnv.New64a()
-	_, _ = h.Write([]byte("default-hash-seed"))
+	_, _ = h.Write([]byte(salt))
 	_, _ = h.Write(id)
 	threshold, _ := new(big.Float).Mul(new(big.Float).SetUint64(math.MaxUint64), big.NewFloat(percent/100)).Uint64()
 	return h.Sum64() <= threshold

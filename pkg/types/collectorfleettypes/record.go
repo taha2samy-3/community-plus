@@ -317,7 +317,7 @@ func (f FieldRef) ottlPath(signal, prefix string) string {
 		}
 		return ""
 	case placeBody:
-		path := "ParseJSON(" + prefix + "body)"
+		path := prefix + bodyObject
 		for part := range strings.SplitSeq(f.Name, ".") {
 			path += fmt.Sprintf("[%q]", part)
 		}
@@ -325,6 +325,31 @@ func (f FieldRef) ottlPath(signal, prefix string) string {
 	default:
 		return fmt.Sprintf("%sattributes[%q]", prefix, f.Name)
 	}
+}
+
+// bodyObject is where bodyStatements put the fields of the body.
+const bodyObject = `cache["body"]`
+
+// bodyStatements must run before an OTTL condition or value reads a field of the body. A text
+// that is not valid JSON fails to parse, which must not stop the statement with the condition.
+func bodyStatements(prefix string) []string {
+	return []string{
+		fmt.Sprintf("set(%[1]s%[2]s, ParseJSON(%[1]sbody)) where IsString(%[1]sbody) and IsMatch(%[1]sbody, %[3]q)", prefix, bodyObject, jsonObjectPattern),
+		fmt.Sprintf("set(%[1]s%[2]s, %[1]sbody) where IsMap(%[1]sbody)", prefix, bodyObject),
+	}
+}
+
+// ottlParents are the conditions for reading a field of the body. Reading a field of a text
+// or a number is an error.
+func (f FieldRef) ottlParents(prefix string) []string {
+	path := prefix + bodyObject
+	parts := strings.Split(f.Name, ".")
+	out := []string{fmt.Sprintf("IsMap(%s)", path)}
+	for _, part := range parts[:len(parts)-1] {
+		path += fmt.Sprintf("[%q]", part)
+		out = append(out, fmt.Sprintf("IsMap(%s)", path))
+	}
+	return out
 }
 
 var resourceFieldPrefixes = []string{"service.", "k8s.", "host.", "container.", "cloud.", "os.", "process.", "telemetry.", "deployment."}

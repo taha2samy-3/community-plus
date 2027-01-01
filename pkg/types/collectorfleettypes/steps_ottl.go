@@ -17,6 +17,8 @@ import (
 type NamedProcessor struct {
 	Name   string
 	Config map[string]any
+	// RemovesLabels tells that the labels of the cluster can be missing after this processor.
+	RemovesLabels bool
 	// CountBefore asks for a count of the spans that reach this processor.
 	CountBefore bool
 }
@@ -25,6 +27,7 @@ type NamedProcessor struct {
 const stepErrorMode = "ignore"
 
 const (
+	dropMarker     = clusterMarkerPrefix + "drop"
 	maskStash      = "signoz.unmasked"
 	maskCluster    = "signoz.unmasked.cluster"
 	combineStash   = "signoz.labels"
@@ -82,9 +85,13 @@ func (p *compiledPipeline) processors() []NamedProcessor {
 	target := ottlTargets[p.signal]
 	var out []NamedProcessor
 	if p.marked {
-		mark := []statementGroup{{target.context, []string{
+		var statements []string
+		if p.filter.readsBody() {
+			statements = bodyStatements(target.prefix)
+		}
+		mark := []statementGroup{{target.context, append(statements,
 			ruleStatement(fmt.Sprintf("set(%sattributes[%q], true)", target.prefix, p.marker()), p.filter.ottl(p.signal, target.prefix)),
-		}}}
+		)}}
 		if p.filter.readsOnly(FieldRef.isResource) {
 			mark = append(mark, statementGroup{"resource", []string{
 				ruleStatement(fmt.Sprintf("set(resource.attributes[%q], true)", p.marker()), p.filter.onResource().ottl(p.signal, "resource.")),
@@ -131,6 +138,17 @@ func (p *compiledPipeline) resourceCondition(step *compiledStep) string {
 func (p *compiledPipeline) stepProcessors(step *compiledStep, target ottlTarget, name string) []NamedProcessor {
 	switch step.Type {
 	case StepDrop, StepKeep:
+		if step.readsBody() {
+			where := step.where.ottl(p.signal, target.prefix)
+			if step.Type == StepKeep {
+				where = notOTTL(where)
+			}
+			mark := ruleStatement(fmt.Sprintf("set(%sattributes[%q], true)", target.prefix, dropMarker), p.chosen(target.prefix), where)
+			return slices.Concat(
+				target.transform(name+"_find", statementGroup{target.context, append(bodyStatements(target.prefix), mark)}),
+				target.filter(name, fmt.Sprintf("attributes[%q] == true", dropMarker)),
+			)
+		}
 		// The filter processor names fields without the prefix of their context.
 		where := step.where.ottl(p.signal, "")
 		if step.Type == StepKeep {
@@ -163,6 +181,9 @@ func (p *compiledPipeline) stepProcessors(step *compiledStep, target ottlTarget,
 func (p *compiledPipeline) edits(step *compiledStep, target ottlTarget, name string) []NamedProcessor {
 	record := ottlEdit{ottlTarget: target}
 	resource := ottlEdit{ottlTarget: ottlTarget{signal: p.signal, context: "resource", prefix: "resource.", key: target.key}}
+	if step.readsBody() {
+		record.statements = bodyStatements(target.prefix)
+	}
 	record.begin(p.condition(step, target.prefix))
 	if step.resourceOnly {
 		resource.begin(p.resourceCondition(step))
@@ -204,6 +225,9 @@ func (p *compiledPipeline) edits(step *compiledStep, target ottlTarget, name str
 		}
 	}
 	out := target.transform(name, groups...)
+	for i := range out {
+		out[i].RemovesLabels = step.OnlyListed && step.IncludeResource
+	}
 	if len(moved) == 0 {
 		return out
 	}
@@ -231,7 +255,7 @@ func (e *ottlEdit) begin(where string) {
 	if where == "" {
 		return
 	}
-	e.statements = []string{ruleStatement(fmt.Sprintf("set(%s, true)", e.cache("on")), where)}
+	e.statements = append(e.statements, ruleStatement(fmt.Sprintf("set(%s, true)", e.cache("on")), where))
 	e.where = e.cache("on") + " == true"
 }
 
@@ -262,7 +286,7 @@ func (e *ottlEdit) read(field FieldRef, key string) {
 		path = resource.ottlPath(e.signal, e.prefix)
 		from(path, cache+" == nil", path+" != nil")
 	case placeBody:
-		from(field.ottlPath(e.signal, e.prefix), fmt.Sprintf("IsString(%sbody)", e.prefix), fmt.Sprintf("IsMatch(%sbody, %q)", e.prefix, jsonObjectPattern))
+		from(field.ottlPath(e.signal, e.prefix), field.ottlParents(e.prefix)...)
 	case placeTop:
 		switch field.Name {
 		case "has_error", "status_code_string":
@@ -468,6 +492,11 @@ func (e *ottlEdit) parse(step *compiledStep) {
 	}
 	// flatten works on a whole map, so what was read gets one of its own.
 	parsed := e.cache("parsed")
+	if step.Format == ParseFormatJSON {
+		e.add(fmt.Sprintf("set(%s, %s)", parsed, in), fmt.Sprintf("IsMap(%s)", in))
+	} else {
+		e.add(fmt.Sprintf("set(%[1]s, String(%[1]s))", in), fmt.Sprintf("IsMap(%s)", in))
+	}
 	e.add(fmt.Sprintf("set(%s, %s)", parsed, text), fmt.Sprintf("IsString(%s)", in), fmt.Sprintf("IsMatch(%s, %q)", in, pattern))
 	isMap := fmt.Sprintf("IsMap(%s)", parsed)
 	if step.Prefix != "" {
@@ -544,19 +573,31 @@ func (p *compiledPipeline) maskProcessors(step *compiledStep, target ottlTarget,
 	}
 	where := p.condition(step, target.prefix)
 	if where == "" {
+		hide := []statementGroup{{"resource", []string{saveCluster}}}
+		if p.signal == PipelineSignalTraces {
+			hide = append(hide, statementGroup{target.context, step.maskTexts("")})
+		}
 		return slices.Concat(
-			target.transform(name+"_hide", statementGroup{"resource", []string{saveCluster}}),
+			target.transform(name+"_hide", hide...),
 			[]NamedProcessor{redaction},
 			target.transform(name+"_show", statementGroup{"resource", restoreCluster}),
 		)
 	}
 	attributes, cache := target.prefix+"attributes", target.prefix+"cache"
-	hide := []string{
-		ruleStatement(fmt.Sprintf(`set(%s["skip"], true)`, cache), notOTTL(where)),
+	var hide []string
+	if step.readsBody() {
+		hide = bodyStatements(target.prefix)
+	}
+	hide = append(hide,
+		ruleStatement(fmt.Sprintf(`set(%s["skip"], true)`, cache), notOTTL(where)))
+	if p.signal == PipelineSignalTraces {
+		hide = append(hide, step.maskTexts(cache+`["skip"] == nil`)...)
+	}
+	hide = append(hide,
 		fmt.Sprintf(`set(%[2]s["all"], %[1]s) where %[2]s["skip"] == true`, attributes, cache),
 		fmt.Sprintf(`delete_matching_keys(%s, ".*") where %s["skip"] == true`, attributes, cache),
 		fmt.Sprintf(`set(%s[%q], %s["all"]) where %[3]s["skip"] == true`, attributes, maskStash, cache),
-	}
+	)
 	show := []string{
 		fmt.Sprintf(`set(%s["all"], %s[%q])`, cache, attributes, maskStash),
 		fmt.Sprintf(`merge_maps(%s, %s["all"], "upsert") where IsMap(%[2]s["all"])`, attributes, cache),
@@ -599,6 +640,17 @@ func (p *compiledPipeline) maskProcessors(step *compiledStep, target ottlTarget,
 	return slices.Concat(records, before, []NamedProcessor{redaction}, after)
 }
 
+// maskTexts hides data in the texts of a span that the redaction processor does not read.
+func (s *compiledStep) maskTexts(where string) []string {
+	var out []string
+	for _, path := range []string{"span.name", "span.status.message"} {
+		for _, re := range s.maskRe {
+			out = append(out, ruleStatement(fmt.Sprintf("replace_pattern(%s, %q, %q)", path, re.String(), maskText), where))
+		}
+	}
+	return out
+}
+
 const (
 	logSampleID      = "signoz.sampling.id"
 	logSampleSaved   = "signoz.sampling.saved."
@@ -614,6 +666,9 @@ var logSampleKeys = []string{logSampleID, logSamplePercent, "sampling.randomness
 func (p *compiledPipeline) logSampler(step *compiledStep, target ottlTarget, name string) []NamedProcessor {
 	percent := `log.cache["percent"]`
 	var mark []string
+	if step.readsBody() {
+		mark = bodyStatements(target.prefix)
+	}
 	for _, rule := range step.rules {
 		mark = append(mark, ruleStatement(fmt.Sprintf("set(%s, Double(%q))", percent, numberText(rule.percent)), percent+" == nil", p.chosen("log."), rule.where.ottl(p.signal, "log.")))
 	}
@@ -694,7 +749,7 @@ func (p *compiledPipeline) tracePolicies(step *compiledStep) []tracePolicy {
 	add := func(name string, percent float64, conditions ...tracePolicy) {
 		conditions = slices.Clone(conditions)
 		if percent < 100 {
-			conditions = append(conditions, tracePolicy{"type": "probabilistic", "probabilistic": map[string]any{"sampling_percentage": percent}})
+			conditions = append(conditions, tracePolicy{"type": "probabilistic", "probabilistic": map[string]any{"sampling_percentage": percent, "hash_salt": step.salt}})
 		}
 		if step.MaxSpansPerSecond > 0 {
 			conditions = append(conditions, tracePolicy{"type": "rate_limiting", "rate_limiting": map[string]any{"spans_per_second": step.MaxSpansPerSecond}})

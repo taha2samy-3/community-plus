@@ -96,7 +96,7 @@ func TestPreview_MatchesTheCollector(t *testing.T) {
 	for i, tc := range pipelineCases {
 		url := fmt.Sprintf("http://127.0.0.1:%d/v1/%s", collectorCasePort+i, tc.signal)
 		require.Eventually(t, func() bool {
-			resp, err := http.Post(url, "application/x-protobuf", bytes.NewReader(otlpRequest(t, tc.signal, tc.records)))
+			resp, err := http.Post(url, "application/x-protobuf", bytes.NewReader(otlpRequest(t, tc)))
 			if err != nil {
 				return false
 			}
@@ -110,7 +110,7 @@ func TestPreview_MatchesTheCollector(t *testing.T) {
 	defer mu.Unlock()
 	for i, tc := range pipelineCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, run, err := simulate(tc.signal, PreviewData{Records: tc.records}, []PreviewPipeline{{Draft: true, Spec: tc.spec}}, 100)
+			_, run, err := simulate(tc.signal, PreviewData{Records: tc.records}, []PreviewPipeline{{ID: "case" + strconv.Itoa(i), Draft: true, Spec: tc.spec}}, 100)
 			require.NoError(t, err)
 			var want []Record
 			for _, state := range run.states {
@@ -118,7 +118,14 @@ func TestPreview_MatchesTheCollector(t *testing.T) {
 					want = append(want, state.cur)
 				}
 			}
-			assert.Equal(t, recordLines(want), recordLines(got[strconv.Itoa(i)]))
+			records := got[strconv.Itoa(i)]
+			if tc.objects {
+				// A masked object keeps the name of the field, which the preview of the text hides too.
+				for j := range records {
+					records[j].Body = strings.ReplaceAll(records[j].Body, `"password":"****"`, "****")
+				}
+			}
+			assert.Equal(t, recordLines(want), recordLines(records))
 		})
 	}
 	if t.Failed() {
@@ -206,7 +213,8 @@ var spanKinds = map[string]ptrace.SpanKind{"": ptrace.SpanKindUnspecified, "Serv
 
 var spanStatusCodes = map[string]ptrace.StatusCode{"Unset": ptrace.StatusCodeUnset, "Ok": ptrace.StatusCodeOk, "Error": ptrace.StatusCodeError}
 
-func otlpRequest(t *testing.T, signal string, records []Record) []byte {
+func otlpRequest(t *testing.T, tc pipelineCase) []byte {
+	signal, records := tc.signal, tc.records
 	var body []byte
 	var err error
 	switch signal {
@@ -219,7 +227,10 @@ func otlpRequest(t *testing.T, signal string, records []Record) []byte {
 			for _, record := range group {
 				log := scope.LogRecords().AppendEmpty()
 				log.SetTimestamp(pcommon.NewTimestampFromTime(record.Timestamp))
-				if record.Body != "" {
+				var object map[string]any
+				if tc.objects && json.Unmarshal([]byte(record.Body), &object) == nil {
+					setAny(log.Body().SetEmptyMap(), object)
+				} else if record.Body != "" {
 					log.Body().SetStr(record.Body)
 				}
 				log.SetSeverityText(record.SeverityText)

@@ -40,7 +40,7 @@ var logSeverities = map[string]int{"TRACE": 1, "DEBUG": 5, "INFO": 9, "WARN": 13
 var severityNames = []string{"TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"}
 
 // A value up to its closing quote, which JSON inside of a text escapes, or up to a separator.
-const secretValuePattern = `\\*["']?\s*[:=]\s*(?:"(?:[^"\\]|\\[\s\S])*"?|'(?:[^'\\]|\\[\s\S])*'?|\\+"[^"]*"?|(?:(?:basic|bearer|digest|token)\s+)?[^\s"',;&]+)`
+const secretValuePattern = `\\*["']?\s*(?:=>|[:=])\s*(?:\[[^\]]*\]?|\{[^}]*\}?|"(?:[^"\\]|\\[\s\S])*"?|'(?:[^'\\]|\\[\s\S])*'?|\\+"[^"]*"?|(?:(?:basic|bearer|digest|token)\s+)?[^\s"',;&]+)`
 
 var maskPatterns = map[string][]string{
 	LogDataEmail: {`[\w.+-]+@[\w-]+(?:\.[\w-]+)+`},
@@ -56,11 +56,14 @@ var maskPatterns = map[string][]string{
 		`\beyJ[\w-]+\.[\w-]+\.[\w-]*`,
 		`(?i)\bbearer\s+[\w.~+/=-]+`,
 		`(?i)["']?[\w.-]*(?:password|passwd|pwd|secret|token|authorization|(?:api|access|private)[_-]?key)` + secretValuePattern,
+		`(?i)\b(?:set-)?cookie\\*["']?\s*[:=]\s*\\*["']?[^\s=;,"']+=[^\s;"']*(?:;\s*[^\s=;"']+(?:=[^\s;"']*)?)*`,
+		// The login of an address.
+		`://[^\s:/?#@]*:[^\s/?#@]+@`,
 	},
 }
 
 // In structured data the name of a secret is a key, which the patterns for text do not see.
-const secretKeyPattern = `(?i)(?:^|[._-])(?:[a-z]*(?:password|passwd|pwd|secret|token|(?:api|access|private|secret)[_-]?key)|(?:proxy-)?authorization|credentials?)$`
+const secretKeyPattern = `(?i)(?:^|[._-])(?:[a-z]*(?:password|passwd|pwd|secret|token|(?:api|access|private|secret)[_-]?key)|(?:proxy-)?authorization|credentials?|(?:set-)?cookie)(?:[.]\d+)*$`
 
 func (s *compiledStep) compileMask(signal string) error {
 	for _, data := range s.Data {
@@ -129,6 +132,10 @@ func (s *compiledStep) hide(key, text string) string {
 
 func (s *compiledStep) mask(r *Record) {
 	r.Body = s.hide("", r.Body)
+	// The name of a span cannot be a hash in collectors.
+	for _, re := range s.maskRe {
+		r.Name = re.ReplaceAllString(r.Name, maskText)
+	}
 	for key, text := range r.Attributes {
 		value := valueText(text)
 		if hidden := s.hide(key, value); hidden != value {
@@ -229,9 +236,16 @@ func flattenInto(out map[string]any, prefix string, value any) {
 		}
 	case []any:
 		for i, child := range value {
-			flattenInto(out, join(strconv.Itoa(i)), child)
+			name := join(strconv.Itoa(i))
+			// The items of a list in a list have both numbers without a dot.
+			if nested, ok := child.([]any); ok {
+				for j, item := range nested {
+					flattenInto(out, name+strconv.Itoa(j), item)
+				}
+				continue
+			}
+			flattenInto(out, name, child)
 		}
-	case nil:
 	default:
 		out[prefix] = value
 	}

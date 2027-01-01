@@ -66,13 +66,16 @@ func upgradeRules(signal string, rules []byte) (PipelineSpec, error) {
 		switch rule.Type {
 		case "sample_log":
 			// Rules that followed each other were one decision.
-			rest := 100.0
+			rest, decided := 100.0, false
 			step := PipelineStep{Type: StepSample, Percent: &rest}
 			for ; i < len(legacy) && legacy[i].Type == "sample_log"; i++ {
 				where := legacy[i].where(signal)
-				if where == "" {
+				if decided {
+					continue
+				}
+				if decided = where == ""; decided {
 					rest = legacy[i].SamplePercent
-				} else if rest == 100 {
+				} else {
 					step.Rules = append(step.Rules, SampleRule{Where: where, Percent: legacy[i].SamplePercent})
 				}
 			}
@@ -128,22 +131,35 @@ func (r legacyRule) where(signal string) string {
 		parts = append(parts, "metric_name REGEXP "+QuoteFilterValue(r.Match))
 	}
 	if r.Attribute != "" {
-		own := []string{}
-		if r.AttributeMatch != "" {
-			own = append(own, r.Attribute+" REGEXP "+QuoteFilterValue(r.AttributeMatch))
-		}
-		if r.AttributeMin != nil {
-			own = append(own, r.Attribute+" >= "+numberText(*r.AttributeMin))
-		}
-		if r.AttributeMax != nil {
-			own = append(own, r.Attribute+" <= "+numberText(*r.AttributeMax))
-		}
-		if len(own) == 0 {
-			own = append(own, r.Attribute+" EXISTS")
-		}
-		parts = append(parts, own...)
+		parts = append(parts, r.attributeWhere(signal))
 	}
 	return strings.Join(parts, " AND ")
+}
+
+// attributeWhere names the places when a plain name would read something else, such as the
+// trace_id of a log. Rules always read the attribute or the resource.
+func (r legacyRule) attributeWhere(signal string) string {
+	at := func(name string) string {
+		var parts []string
+		if r.AttributeMatch != "" {
+			parts = append(parts, name+" REGEXP "+QuoteFilterValue(r.AttributeMatch))
+		}
+		if r.AttributeMin != nil {
+			parts = append(parts, name+" >= "+numberText(*r.AttributeMin))
+		}
+		if r.AttributeMax != nil {
+			parts = append(parts, name+" <= "+numberText(*r.AttributeMax))
+		}
+		if len(parts) == 0 {
+			parts = append(parts, name+" EXISTS")
+		}
+		return strings.Join(parts, " AND ")
+	}
+	plain := at(r.Attribute)
+	if filter, err := ParseFilter(signal, plain); err == nil && filter.readsOnly(func(field FieldRef) bool { return field == FieldRef{Name: r.Attribute} }) {
+		return plain
+	}
+	return "((" + at(placeAttribute+"."+r.Attribute) + ") OR (" + at(placeResource+"."+r.Attribute) + "))"
 }
 
 func (r legacyRule) step(signal string) (*PipelineStep, error) {
@@ -200,6 +216,10 @@ func (r legacyRule) step(signal string) (*PipelineStep, error) {
 		step.Type = StepRename
 		for _, label := range labels {
 			place, _, _ := strings.Cut(label, ".")
+			if place == placeResource && r.Target == clusterNameAttribute {
+				// The name of the cluster was set again after the rules.
+				continue
+			}
 			step.Fields = append(step.Fields, StepField{From: label, To: place + "." + r.Target})
 		}
 	case "set_label":

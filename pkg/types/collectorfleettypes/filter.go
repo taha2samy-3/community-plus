@@ -2,6 +2,7 @@ package collectorfleettypes
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -130,10 +131,17 @@ func (p filterParser) comparison(ctx grammar.IComparisonContext) (*Filter, error
 	if err != nil {
 		return nil, err
 	}
-	var values []string
+	// other has the values that are written differently in the data, such as 200 for 200.0.
+	var values, other []string
 	add := func(list ...grammar.IValueContext) {
 		for _, value := range list {
-			values = append(values, unquoteFilter(value.GetText()))
+			text := unquoteFilter(value.GetText())
+			values = append(values, text)
+			if value.BOOL() != nil {
+				other = append(other, strings.ToLower(text))
+			} else if number, err := strconv.ParseFloat(text, 64); value.NUMBER() != nil && err == nil && math.Abs(number) <= maxExactNumber {
+				other = append(other, numberText(number))
+			}
 		}
 	}
 	add(ctx.AllValue()...)
@@ -158,6 +166,9 @@ func (p filterParser) comparison(ctx grammar.IComparisonContext) (*Filter, error
 		number, err := strconv.ParseFloat(value, 64)
 		if err != nil || !numberRe.MatchString(value) {
 			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "%s %s needs a number, not %q", field, op, value)
+		}
+		if err := field.checkNumber(number); err != nil {
+			return nil, err
 		}
 		return &Filter{op: op, field: field, number: number}, nil
 	}
@@ -201,9 +212,30 @@ func (p filterParser) comparison(ctx grammar.IComparisonContext) (*Filter, error
 	if out == nil {
 		return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "collectors cannot check %q", ctx.GetText())
 	}
+	if out.op == opIn {
+		if field.Name == "has_error" && field.Place == placeTop {
+			for i, value := range values {
+				values[i] = strings.ToLower(value)
+			}
+		}
+		for _, value := range other {
+			if !slices.Contains(out.values, value) {
+				out.values = append(out.values, value)
+			}
+		}
+	}
 	if field.isNumber() && (out.op == opIn || out.op == opRegex) {
 		if out.op == opRegex || slices.ContainsFunc(values, func(v string) bool { return !numberRe.MatchString(v) }) {
 			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "%s needs a number", field)
+		}
+		for _, value := range values {
+			number, err := strconv.ParseFloat(value, 64)
+			if err != nil {
+				number = math.Inf(1)
+			}
+			if err := field.checkNumber(number); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if field.Name == "has_error" && field.Place == placeTop && (out.op != opIn || slices.ContainsFunc(values, func(v string) bool { return v != "true" && v != "false" })) {
@@ -213,6 +245,18 @@ func (p filterParser) comparison(ctx grammar.IComparisonContext) (*Filter, error
 		out = notFilter(out)
 	}
 	return out, nil
+}
+
+// checkNumber refuses whole numbers that do not fit in 64 bits, which collectors cannot read.
+func (f FieldRef) checkNumber(number float64) error {
+	largest := float64(1 << 62)
+	if f.Place == placeTop && f.Name == "duration_ms" {
+		largest /= 1e6
+	}
+	if math.Abs(number) > largest {
+		return errors.NewInvalidInputf(errors.CodeInvalidInput, "the number for %s is too large", f)
+	}
+	return nil
 }
 
 func regexFilter(field FieldRef, pattern string) (*Filter, error) {
@@ -266,6 +310,10 @@ func (f *Filter) fields() []FieldRef {
 		out = append(out, child.fields()...)
 	}
 	return out
+}
+
+func (f *Filter) readsBody() bool {
+	return slices.ContainsFunc(f.fields(), func(field FieldRef) bool { return field.Place == placeBody })
 }
 
 func (f *Filter) readsOnly(accepts func(FieldRef) bool) bool {
@@ -366,7 +414,7 @@ func (f *Filter) ottl(signal, prefix string) string {
 		attribute.Place, resource.Place = placeAttribute, placeResource
 		return "(" + f.ottlAt(attribute.ottlPath(signal, prefix)) + " or " + f.ottlAt(resource.ottlPath(signal, prefix)) + ")"
 	case placeBody:
-		return fmt.Sprintf("(IsString(%[1]sbody) and IsMatch(%[1]sbody, %[2]q) and %[3]s)", prefix, jsonObjectPattern, f.ottlAt(f.field.ottlPath(signal, prefix)))
+		return "(" + joinOTTL(append(f.field.ottlParents(prefix), f.ottlAt(f.field.ottlPath(signal, prefix)))...) + ")"
 	case placeTop:
 		return f.ottlTop(signal, prefix)
 	}

@@ -1,7 +1,11 @@
 package collectorfleettypes
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -10,6 +14,8 @@ type pipelineCase struct {
 	signal  string
 	spec    PipelineSpec
 	records []Record
+	// objects sends bodies that are JSON as objects instead of text.
+	objects bool
 }
 
 var caseTime = time.Date(2026, 5, 4, 3, 2, 1, 0, time.UTC)
@@ -46,7 +52,10 @@ var caseSpans = append([]Record{
 }, func() []Record {
 	var out []Record
 	for i := range 40 {
-		out = append(out, caseSpan(100+i, 100+i, "bulk", "Unset", 0, 1, nil))
+		span := caseSpan(100+i, 100+i, "bulk", "Unset", 0, 1, nil)
+		sum := sha256.Sum256([]byte(span.TraceID))
+		span.TraceID = hex.EncodeToString(sum[:16])
+		out = append(out, span)
 	}
 	return out
 }()...)
@@ -131,7 +140,64 @@ func clusterCase(name, filter string) pipelineCase {
 	}
 }
 
-var pipelineCases = append(conditionCases(),
+var bodyLogs = []Record{
+	caseLog("pay", 9, `{"env":"dev","level":"info","msg":"cut","password":"hunter2`, map[string]any{"env": "dev"}),
+	caseLog("pay", 9, `{"error":"boom","level":"error","password":"hunter2"}`, nil),
+	caseLog("pay", 9, `{"error":{"code":1},"level":"error","mail":"a@b.com","none":null,"tags":["x",["y","z",{"d":1}],{"k":[1,[2,[3,4]]]}]}`, map[string]any{"none": "was here", "env": "dev"}),
+	caseLog("web", 9, `{"error":[1],"level":"debug","ok":true}`, map[string]any{"env": "prod"}),
+	caseLog("web", 9, `{} tail`, nil),
+	caseLog("web", 9, "", nil),
+}
+
+// bodyCases read fields of bodies that are broken, or have another type than the condition expects.
+func bodyCases() []pipelineCase {
+	set := PipelineStep{Type: StepSet, Fields: []StepField{fixed("x", "1")}}
+	mask := PipelineStep{Type: StepMask, Data: []string{LogDataEmail, LogDataSecret}}
+	var out []pipelineCase
+	for _, objects := range []bool{false, true} {
+		for name, spec := range map[string]PipelineSpec{
+			"mask by a filter":     stepsOf("NOT body.level = 'debug'", mask, set),
+			"mask by a deep field": stepsOf("NOT body.error.code = 1", mask),
+			"mask by a condition":  stepsOf("", PipelineStep{Type: StepMask, Where: "NOT body.error.code = 1", Data: mask.Data}),
+			"drop by a field or":   stepsOf("", PipelineStep{Type: StepDrop, Where: "body.level = 'debug' OR env = 'dev'"}),
+			"drop by a filter":     stepsOf("body.level = 'error'", PipelineStep{Type: StepDrop}),
+			"keep by a field":      stepsOf("", PipelineStep{Type: StepKeep, Where: "body.level = 'error'"}),
+			"keep in a filter":     stepsOf("body.level EXISTS", PipelineStep{Type: StepKeep, Where: "NOT body.error.code EXISTS"}),
+			"sample by a field":    stepsOf("", PipelineStep{Type: StepSample, Percent: new(0.0), Rules: []SampleRule{{Where: "NOT body.error.code = 1", Percent: 100}}}),
+			"set from fields":      stepsOf("", PipelineStep{Type: StepSet, Where: "NOT body.error.code = 2", Fields: []StepField{field("body.error.code", "code"), field("body.level", "level")}}),
+			"parse":                stepsOf("", PipelineStep{Type: StepParse, Format: ParseFormatJSON}),
+			"parse a part":         stepsOf("", PipelineStep{Type: StepSet, Fields: []StepField{field("body.error", "error")}}, PipelineStep{Type: StepParse, Format: ParseFormatJSON, From: "error", Prefix: "e"}),
+			"parse by a regex":     stepsOf("", PipelineStep{Type: StepParse, Format: ParseFormatRegex, Pattern: `"level":"(?P<level>\w+)"`}),
+			"compare":              stepsOf("", PipelineStep{Type: StepDrop, Where: "body.ok = TRUE OR body.error.code = 1.0"}),
+		} {
+			if objects {
+				name += " of objects"
+			}
+			out = append(out, pipelineCase{name: "logs " + name, signal: PipelineSignalLogs, spec: spec, records: bodyLogs, objects: objects})
+		}
+	}
+	slices.SortFunc(out, func(a, b pipelineCase) int { return strings.Compare(a.name, b.name) })
+	return out
+}
+
+var secretLogs = []Record{
+	caseLog("pay", 9, `{"password":["hunter2","b"],"a":1}`, map[string]any{"password.0": "hunter2", "cookie": "a=b"}),
+	caseLog("pay", 9, `password => hunter2, next`, map[string]any{"http.request.header.set-cookie.0": "a=b"}),
+	caseLog("pay", 9, `dial postgres://u:hunter2@db:5432/x failed`, map[string]any{"url": "redis://:hunter2@r"}),
+	caseLog("pay", 9, `cookie: session=abc; theme=dark next https://a.com:80/x@y`, nil),
+}
+
+var pipelineCases = append(slices.Concat(conditionCases(), bodyCases()),
+	pipelineCase{name: "logs mask forms of secrets", signal: PipelineSignalLogs, spec: stepsOf("", PipelineStep{Type: StepMask, Data: []string{LogDataSecret}}), records: secretLogs},
+	oldRulesCase(PipelineSignalLogs, `[{"type":"drop_log","attribute":"trace_id","attributeMatch":"x"},{"type":"drop_log","attribute":"search","attributeMin":5}]`, []Record{
+		caseLog("a", 9, "1", map[string]any{"trace_id": "x"}), caseLog("a", 9, "2", map[string]any{"search": 7.0}), {Timestamp: caseTime, Body: "x", TraceID: "5b8efff798038103d269b633813fc60c"},
+	}),
+	oldRulesCase(PipelineSignalTraces, `[{"type":"drop_span","attribute":"kind","attributeMatch":"a"},{"type":"drop_span","attribute":"duration_ms"}]`, []Record{
+		caseSpan(1, 1, "a", "Ok", 0, 1, map[string]any{"kind": "a"}), caseSpan(2, 2, "a", "Ok", 0, 1, map[string]any{"duration_ms": 1.0}), caseSpan(3, 3, "a", "Ok", 0, 1, nil),
+	}),
+	oldRulesCase(PipelineSignalMetrics, `[{"type":"rename_label","label":"pod","target":"k8s.cluster.name"}]`, casePoints),
+	spanCase("mask names", "", PipelineStep{Type: StepMask, Patterns: []string{"GET|query"}}),
+	spanCase("sample twice", "", PipelineStep{Type: StepSample, Percent: new(50.0)}, PipelineStep{Type: StepSample, Percent: new(50.0)}),
 	oldRulesCase(PipelineSignalLogs, `[{"type":"drop_log","bodyMatch":"health"},{"type":"keep_log","service":"pay"},{"type":"parse_json"},{"type":"rename_attribute","key":"status","target":"code"},{"type":"redact_attribute","key":"k"},{"type":"hide_data","data":"email"},{"type":"drop_log","attribute":"card","attributeMin":5}]`, caseLogs),
 	oldRulesCase(PipelineSignalTraces, `[{"type":"drop_span","nameMatch":"^bulk"},{"type":"set_attribute","key":"a","value":"b"},{"type":"tail_sample","keepErrors":true,"minDurationMs":499.5}]`, caseSpans),
 	oldRulesCase(PipelineSignalMetrics, `[{"type":"drop_metric","match":"^x"},{"type":"drop_label","label":"pod"},{"type":"set_label","label":"tier","value":"a"},{"type":"rename_label","label":"service.name","target":"app"},{"type":"keep_label","label":"^(app|path|tier|team)$"}]`, casePoints),

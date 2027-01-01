@@ -140,8 +140,8 @@ type compiledPipeline struct {
 	signal string
 	filter *Filter
 	steps  []compiledStep
-	// marked tells that a step can change what the filter reads, so that its result is put on
-	// the data before the first step.
+	// marked tells that the result of the filter is put on the data before the first step,
+	// because a step can change what the filter reads.
 	marked bool
 }
 
@@ -149,7 +149,9 @@ type compiledStep struct {
 	PipelineStep
 	// number counts from 1, with the steps that are turned off.
 	number int
-	where  *Filter
+	// salt differs between steps. With the same one, all samplers would keep the same traces.
+	salt  string
+	where *Filter
 
 	from   FieldRef
 	fields []compiledField
@@ -196,7 +198,8 @@ func compilePipeline(signal, id string, spec PipelineSpec) (*compiledPipeline, e
 	if err := refuseTraceDuration(filter); err != nil {
 		return nil, err
 	}
-	out := &compiledPipeline{id: id, signal: signal, filter: filter}
+	// Only a transform can read the fields of the body, so its result is needed for all steps.
+	out := &compiledPipeline{id: id, signal: signal, filter: filter, marked: filter.readsBody()}
 	var written []FieldRef
 	for i, step := range spec.Steps {
 		compiled, err := compileStep(signal, step, filter)
@@ -207,6 +210,7 @@ func compilePipeline(signal, id string, spec PipelineSpec) (*compiledPipeline, e
 			continue
 		}
 		compiled.number = i + 1
+		compiled.salt = fmt.Sprintf("%s_%d", out.shortID(), compiled.number)
 		if step.Type == StepRenameMetric && filter.reads(written) {
 			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "step %d: an earlier step changes what the filter of the pipeline reads, so rename the metric before it", i+1)
 		}
@@ -547,6 +551,13 @@ func (s *compiledStep) compileSample(signal string) error {
 		return invalid("maxSpansPerSecond cannot be negative")
 	}
 	return nil
+}
+
+// readsBody tells whether the OTTL of the step needs bodyStatements.
+func (s *compiledStep) readsBody() bool {
+	return s.where.readsBody() || s.from.Place == placeBody ||
+		slices.ContainsFunc(s.fields, func(field compiledField) bool { return field.from.Place == placeBody }) ||
+		slices.ContainsFunc(s.rules, func(rule compiledSample) bool { return rule.where.readsBody() })
 }
 
 // writes are the fields that the step can change, besides those that it only knows when it runs.

@@ -23,6 +23,9 @@ func TestCompilePipeline(t *testing.T) {
 		"function in a filter":         {PipelineSignalLogs, stepsOf("has(body.a, 1)", PipelineStep{Type: StepDrop}), "cannot check"},
 		"text for a number":            {PipelineSignalLogs, stepsOf("severity_number = 'x'", PipelineStep{Type: StepDrop}), "needs a number"},
 		"order of text":                {PipelineSignalLogs, stepsOf("a > 'x'", PipelineStep{Type: StepDrop}), "needs a number"},
+		"number without end":           {PipelineSignalLogs, stepsOf("a < 99999999999999999999", PipelineStep{Type: StepDrop}), "too large"},
+		"number above all":             {PipelineSignalLogs, stepsOf("severity_number = 1e999", PipelineStep{Type: StepDrop}), "too large"},
+		"duration above all":           {PipelineSignalTraces, stepsOf("duration_ms > 1e13", PipelineStep{Type: StepDrop}), "too large"},
 		"broken regex":                 {PipelineSignalLogs, stepsOf("a REGEXP '('", PipelineStep{Type: StepDrop}), "invalid regex"},
 		"expansion in a filter":        {PipelineSignalLogs, stepsOf("a = '${env:HOME}'", PipelineStep{Type: StepDrop}), "not allowed"},
 		"expansion in a value":         {PipelineSignalLogs, stepsOf("", PipelineStep{Type: StepSet, Fields: []StepField{fixed("a", "${env:HOME}")}}), "not allowed"},
@@ -67,6 +70,7 @@ func TestUpgradeRules(t *testing.T) {
 			{"type":"sample_log","service":"a","samplePercent":10},
 			{"type":"sample_log","samplePercent":50},
 			{"type":"sample_log","service":"b","samplePercent":5},
+			{"type":"sample_log","samplePercent":70},
 			{"type":"redact_attribute","key":"k"},
 			{"type":"parse_regex","pattern":"(?P<a>x)","key":"line"},
 			{"type":"rename_attribute","key":"k","target":"k"}]`, `[
@@ -233,10 +237,10 @@ func TestSimulatePreview_CombinesSeries(t *testing.T) {
 
 func TestTraceSample_ChoosesTheSameTracesAsTheCollector(t *testing.T) {
 	// What tail_sampling of collector 0.167.0 kept at 12.5%.
-	assert.True(t, inTraceSample("d23f0824128b2f330c5c7fd0a6a3a450", 12.5))
-	assert.False(t, inTraceSample("6513270e269e0d37f2a74de452e6b438", 12.5))
-	assert.False(t, inTraceSample("9531985d5d9dc9f81818e811892f902b", 12.5))
-	assert.True(t, inTraceSample("6513270e269e0d37f2a74de452e6b438", 100))
+	assert.True(t, inTraceSample("default-hash-seed", "d23f0824128b2f330c5c7fd0a6a3a450", 12.5))
+	assert.False(t, inTraceSample("default-hash-seed", "6513270e269e0d37f2a74de452e6b438", 12.5))
+	assert.False(t, inTraceSample("default-hash-seed", "9531985d5d9dc9f81818e811892f902b", 12.5))
+	assert.True(t, inTraceSample("default-hash-seed", "6513270e269e0d37f2a74de452e6b438", 100))
 }
 
 func TestStoredFilter(t *testing.T) {
