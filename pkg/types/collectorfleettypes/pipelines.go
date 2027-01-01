@@ -26,6 +26,9 @@ const (
 	// PipelineStateRemoving means that the cluster still has rules that were turned off,
 	// or that were moved to other clusters.
 	PipelineStateRemoving = "removing"
+	// PipelineStateRemovalFailed means that the collectors refused the settings without the
+	// rules, and went back to the ones that have them.
+	PipelineStateRemovalFailed = "removal_failed"
 
 	maxPipelineNameLength = 128
 	maxPipelineRules      = 100
@@ -66,7 +69,7 @@ type UpdatablePipeline struct {
 }
 
 type PipelineSwitch struct {
-	Enabled bool `json:"enabled"`
+	Enabled *bool `json:"enabled" required:"true" nullable:"false"`
 }
 
 type PostablePipeline struct {
@@ -261,6 +264,9 @@ func (p CollectorPipeline) StatusIn(rollout PipelineRollout) (PipelineClusterSta
 		_, _, running := snapshotEntry(rollout.Running, p.ID)
 		_, _, latest := snapshotEntry(rollout.Latest, p.ID)
 		status.State = PipelineStateRemoving
+		if running && !latest && rollout.State == VersionStateFailed {
+			status.State, status.Error = PipelineStateRemovalFailed, rollout.Error
+		}
 		return status, running || latest && rollout.State != VersionStateFailed
 	}
 	switch {

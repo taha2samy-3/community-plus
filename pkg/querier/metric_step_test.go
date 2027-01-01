@@ -114,7 +114,7 @@ func TestMetricStepInterval(t *testing.T) {
 			start := end - uint64(testCase.timeRange.Milliseconds())
 			orgID := valuer.GenerateUUID()
 
-			intervals := q.fetchReportingIntervals(context.Background(), orgID, queries, start, end)
+			intervals := q.fetchReportingIntervals(context.Background(), orgID, queries, start, end, qbtypes.RequestTypeTimeSeries)
 			warnings := q.adjustStepInterval(queries, start, end, intervals)
 			_, _, err := q.resolveMetricMetadata(context.Background(), orgID, queries, start, end, qbtypes.RequestTypeTimeSeries)
 
@@ -182,4 +182,47 @@ func TestPromQLStepInterval(t *testing.T) {
 			assert.Len(t, warnings, testCase.expectedWarnings)
 		})
 	}
+}
+
+type rangeRecorder struct {
+	*telemetrytypestest.MockMetadataStore
+	intervals map[uint64]time.Duration
+}
+
+func (store rangeRecorder) FetchMetricReportingIntervalMulti(_ context.Context, _ valuer.UUID, start, _ uint64, metricNames ...string) (map[string]time.Duration, error) {
+	return map[string]time.Duration{metricNames[0]: store.intervals[start]}, nil
+}
+
+func TestReportingIntervals_TimeShift_UsesTheShiftedRange(t *testing.T) {
+	end := uint64(1705311930000)
+	start := end - uint64((15 * time.Minute).Milliseconds())
+	hour := uint64(time.Hour.Milliseconds())
+	lookback := uint64((2 * time.Minute).Milliseconds())
+	q := &querier{
+		logger: instrumentationtest.New().Logger(),
+		metadataStore: rangeRecorder{
+			MockMetadataStore: telemetrytypestest.NewMockMetadataStore(),
+			intervals:         map[uint64]time.Duration{start - lookback: 10 * time.Second, start - lookback - hour: 30 * time.Second},
+		},
+		fl: flaggertest.New(t),
+	}
+	query := func(name string, functions ...qbtypes.Function) qbtypes.QueryEnvelope {
+		return qbtypes.QueryEnvelope{Type: qbtypes.QueryTypeBuilder, Spec: qbtypes.QueryBuilderQuery[qbtypes.MetricAggregation]{
+			Name:         name,
+			Signal:       telemetrytypes.SignalMetrics,
+			StepInterval: qbtypes.Step{Duration: 10 * time.Second},
+			Aggregations: []qbtypes.MetricAggregation{{MetricName: "requests"}},
+			Functions:    functions,
+		}}
+	}
+	queries := []qbtypes.QueryEnvelope{
+		query("now"),
+		query("hour_ago", qbtypes.Function{Name: qbtypes.FunctionNameTimeShift, Args: []qbtypes.FunctionArg{{Value: float64(3600)}}}),
+	}
+
+	intervals := q.fetchReportingIntervals(context.Background(), valuer.GenerateUUID(), queries, start, end, qbtypes.RequestTypeTimeSeries)
+	q.adjustStepInterval(queries, start, end, intervals)
+
+	assert.Equal(t, 10*time.Second, queries[0].GetStepInterval().Duration)
+	assert.Equal(t, 30*time.Second, queries[1].GetStepInterval().Duration)
 }

@@ -59,6 +59,10 @@ function PipelineEditor({
 				: values.clusterIds.filter((item) => item !== id),
 		});
 
+	const targets = values.allClusters
+		? []
+		: clusters.filter(({ id }) => values.clusterIds.includes(id));
+
 	let title = pipeline ? `Edit ${pipeline.name}` : `New ${signal} pipeline`;
 	if (!isAdmin) {
 		title = pipeline?.name ?? 'Try rules';
@@ -146,7 +150,10 @@ function PipelineEditor({
 						drafts={metricDrafts}
 						{...section}
 					/>
-					<MetricsPreview rules={metricDrafts.rules.map(toMetricRule)} />
+					<MetricsPreview
+						clusters={targets}
+						rules={metricDrafts.rules.map(toMetricRule)}
+					/>
 				</>
 			)}
 			{signal === 'traces' && (
@@ -157,7 +164,10 @@ function PipelineEditor({
 						drafts={traceDrafts}
 						{...section}
 					/>
-					<TracesPreview rules={traceDrafts.rules.map(toTraceRule)} />
+					<TracesPreview
+						clusters={targets}
+						rules={traceDrafts.rules.map(toTraceRule)}
+					/>
 				</>
 			)}
 			{signal === 'logs' && (
@@ -168,7 +178,7 @@ function PipelineEditor({
 						drafts={logDrafts}
 						{...section}
 					/>
-					<LogsPreview rules={logDrafts.rules.map(toLogRule)} />
+					<LogsPreview clusters={targets} rules={logDrafts.rules.map(toLogRule)} />
 				</>
 			)}
 		</div>

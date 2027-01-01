@@ -132,6 +132,12 @@ func (i CollectorInstance) SettingsState() string {
 	return VersionStateFailed
 }
 
+// RejectedConfig tells whether the collector failed to run its last config. Unlike
+// SettingsState, it still knows after the collector disconnects.
+func (i CollectorInstance) RejectedConfig() bool {
+	return i.ConfigState == VersionStateFailed || i.ConfigState == VersionStateApplied && i.LastError != ""
+}
+
 // RolloutState derives what became of a version from the connected collectors: failed if
 // one refused it, applied once all of them run it.
 func (v CollectorConfigVersion) RolloutState(instances []CollectorInstance, now time.Time, staleAfter time.Duration) string {

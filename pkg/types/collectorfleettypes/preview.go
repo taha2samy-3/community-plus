@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"math"
 	"math/big"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 
 const (
 	MaxPreviewSamples     = 50
+	maxSlowTraceMs        = 24 * 60 * 60 * 1000
 	DefaultPreviewSamples = 20
 
 	SampleSourceLive     = "live"
@@ -55,13 +57,15 @@ type MetricProcessingRule struct {
 }
 
 type MetricPreviewRequest struct {
-	Window      string                 `json:"window,omitempty"`
-	Limit       int                    `json:"limit,omitempty"`
-	MetricName  string                 `json:"metricName,omitempty"`
-	JobName     string                 `json:"jobName,omitempty"`
-	ClusterName string                 `json:"clusterName,omitempty"`
-	Samples     []MetricSample         `json:"samples,omitempty"`
-	Rules       []MetricProcessingRule `json:"rules"`
+	Window      string `json:"window,omitempty"`
+	Limit       int    `json:"limit,omitempty"`
+	MetricName  string `json:"metricName,omitempty"`
+	JobName     string `json:"jobName,omitempty"`
+	ClusterName string `json:"clusterName,omitempty"`
+	// ClusterIDs limits the samples to these clusters. All when it is empty.
+	ClusterIDs []string               `json:"clusterIds,omitempty"`
+	Samples    []MetricSample         `json:"samples,omitempty"`
+	Rules      []MetricProcessingRule `json:"rules"`
 }
 
 type MetricSampleDiff struct {
@@ -112,12 +116,14 @@ type TraceProcessingRule struct {
 }
 
 type TracePreviewRequest struct {
-	Window  string                `json:"window,omitempty"`
-	Limit   int                   `json:"limit,omitempty"`
-	Service string                `json:"service,omitempty"`
-	Filter  string                `json:"filter,omitempty"`
-	Spans   []TraceSampleSpan     `json:"spans,omitempty"`
-	Rules   []TraceProcessingRule `json:"rules"`
+	Window  string `json:"window,omitempty"`
+	Limit   int    `json:"limit,omitempty"`
+	Service string `json:"service,omitempty"`
+	Filter  string `json:"filter,omitempty"`
+	// ClusterIDs limits the samples to these clusters. All when it is empty.
+	ClusterIDs []string              `json:"clusterIds,omitempty"`
+	Spans      []TraceSampleSpan     `json:"spans,omitempty"`
+	Rules      []TraceProcessingRule `json:"rules"`
 }
 
 // FilterExpression chooses the stored spans that the preview reads.
@@ -247,7 +253,34 @@ func compileMetricRules(rules []MetricProcessingRule) ([]compiledMetricRule, err
 	return out, nil
 }
 
-func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule, sampleSource string) (*MetricPreviewResponse, error) {
+// restoreClusterLabels does what a collector does after the rules: it sets the labels of
+// its cluster again. Only those that the sample had are known to come from there.
+func restoreClusterLabels(before MetricSample, after *MetricSample, clusters []CollectorCluster) []string {
+	index := slices.IndexFunc(clusters, func(c CollectorCluster) bool { return c.Name == before.Labels[clusterNameAttribute] })
+	if index < 0 {
+		return nil
+	}
+	labels := maps.Clone(clusters[index].Labels)
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	labels[clusterNameAttribute] = clusters[index].Name
+	var changes []string
+	for _, key := range slices.Sorted(maps.Keys(labels)) {
+		if _, ok := before.Labels[key]; !ok || after.Labels[key] == labels[key] {
+			continue
+		}
+		if after.Labels == nil {
+			after.Labels = map[string]string{}
+		}
+		after.Labels[key] = labels[key]
+		changes = append(changes, fmt.Sprintf("%s stays, it is a label of the cluster", key))
+	}
+	return changes
+}
+
+// SimulateMetricsPreview needs the clusters to keep their labels, as collectors do.
+func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule, sampleSource string, clusters ...CollectorCluster) (*MetricPreviewResponse, error) {
 	compiled, err := compileMetricRules(rules)
 	if err != nil {
 		return nil, err
@@ -339,6 +372,9 @@ func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule
 			}
 		}
 
+		if !dropped {
+			changes = append(changes, restoreClusterLabels(beforeCopy, &cur, clusters)...)
+		}
 		if len(cur.Labels) == 0 {
 			cur.Labels = nil
 		}
@@ -555,6 +591,9 @@ func compileTraceRules(rules []TraceProcessingRule) ([]compiledTraceRule, error)
 			}
 			if r.MinDurationMs < 0 {
 				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "rule %d (tail_sample): minDurationMs cannot be negative", i+1)
+			}
+			if r.MinDurationMs > maxSlowTraceMs {
+				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "rule %d (tail_sample): minDurationMs can be at most 24 hours", i+1)
 			}
 			if r.SamplePercent < 0 || r.SamplePercent > 100 {
 				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "rule %d (tail_sample): samplePercent must be between 0 and 100", i+1)

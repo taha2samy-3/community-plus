@@ -3,6 +3,8 @@ package collectorfleet
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,13 +21,17 @@ func (s *service) PreviewMetricsRules(ctx context.Context, orgID valuer.UUID, re
 		return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "request body is required")
 	}
 	limit := collectorfleettypes.NormalizePreviewLimit(req.Limit)
+	clusters, err := s.store.ListClusters(ctx, orgID)
+	if err != nil {
+		return nil, err
+	}
 
 	if len(req.Samples) > 0 {
 		samples := req.Samples
 		if len(samples) > limit {
 			samples = samples[:limit]
 		}
-		return collectorfleettypes.SimulateMetricsPreview(samples, req.Rules, collectorfleettypes.SampleSourceProvided)
+		return collectorfleettypes.SimulateMetricsPreview(samples, req.Rules, collectorfleettypes.SampleSourceProvided, clusters...)
 	}
 
 	_, duration, err := collectorfleettypes.ParseStatusWindow(req.Window)
@@ -59,6 +65,16 @@ func (s *service) PreviewMetricsRules(ctx context.Context, orgID valuer.UUID, re
 	}
 	if c := strings.TrimSpace(req.ClusterName); c != "" {
 		matchers = append(matchers, `"k8s.cluster.name"=`+strconv.Quote(c))
+	}
+	names, err := chosenClusters(clusters, req.ClusterIDs)
+	if err != nil {
+		return nil, err
+	}
+	if len(names) > 0 {
+		for i, name := range names {
+			names[i] = regexp.QuoteMeta(name)
+		}
+		matchers = append(matchers, `"k8s.cluster.name"=~`+strconv.Quote(strings.Join(names, "|")))
 	}
 	if len(matchers) == 0 {
 		matchers = append(matchers, `__name__!=""`)
@@ -107,7 +123,43 @@ func (s *service) PreviewMetricsRules(ctx context.Context, orgID valuer.UUID, re
 			break
 		}
 	}
-	return collectorfleettypes.SimulateMetricsPreview(samples, req.Rules, collectorfleettypes.SampleSourceLive)
+	return collectorfleettypes.SimulateMetricsPreview(samples, req.Rules, collectorfleettypes.SampleSourceLive, clusters...)
+}
+
+// chosenClusters returns the names of the clusters with these IDs.
+func chosenClusters(clusters []collectorfleettypes.CollectorCluster, ids []string) ([]string, error) {
+	names := make([]string, 0, len(ids))
+	for _, id := range ids {
+		index := slices.IndexFunc(clusters, func(c collectorfleettypes.CollectorCluster) bool { return c.ID.StringValue() == id })
+		if index < 0 {
+			return nil, errors.NewNotFoundf(errors.CodeNotFound, "collector cluster %q not found", id)
+		}
+		names = append(names, clusters[index].Name)
+	}
+	return names, nil
+}
+
+// inClusters limits a filter for logs or traces to these clusters. No IDs mean all of them.
+func (s *service) inClusters(ctx context.Context, orgID valuer.UUID, ids []string, filter string) (string, error) {
+	if len(ids) == 0 {
+		return filter, nil
+	}
+	clusters, err := s.store.ListClusters(ctx, orgID)
+	if err != nil {
+		return "", err
+	}
+	names, err := chosenClusters(clusters, ids)
+	if err != nil {
+		return "", err
+	}
+	for i, name := range names {
+		names[i] = collectorfleettypes.QuoteFilterValue(name)
+	}
+	chosen := "resource.k8s.cluster.name IN (" + strings.Join(names, ", ") + ")"
+	if filter == "" {
+		return chosen, nil
+	}
+	return filter + " AND " + chosen, nil
 }
 
 func (s *service) PreviewTracesRules(ctx context.Context, orgID valuer.UUID, req *collectorfleettypes.TracePreviewRequest) (*collectorfleettypes.TracePreviewResponse, error) {
@@ -146,6 +198,11 @@ func (s *service) PreviewTracesRules(ctx context.Context, orgID valuer.UUID, req
 		return resp, nil
 	}
 
+	filter, err := s.inClusters(ctx, orgID, req.ClusterIDs, req.FilterExpression())
+	if err != nil {
+		return nil, err
+	}
+
 	now := s.now()
 	res, err := q.QueryRange(ctx, orgID, &qbtypes.QueryRangeRequest{
 		SchemaVersion: "v1",
@@ -159,7 +216,7 @@ func (s *service) PreviewTracesRules(ctx context.Context, orgID valuer.UUID, req
 				Spec: qbtypes.QueryBuilderQuery[qbtypes.TraceAggregation]{
 					Name:   "A",
 					Signal: telemetrytypes.SignalTraces,
-					Filter: &qbtypes.Filter{Expression: req.FilterExpression()},
+					Filter: &qbtypes.Filter{Expression: filter},
 					// Without selected fields, a span comes with its IDs and all attributes.
 					Limit: limit,
 				},
