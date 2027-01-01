@@ -83,12 +83,12 @@ func (provider *provider) addCollectorFleetRoutes(router *mux.Router) error {
 	}
 
 	if err := router.Handle("/api/v1/collectors/clusters/{id}", handler.New(
-		provider.authzMiddleware.ViewAccess(provider.collectorFleetHandler.GetCluster),
+		provider.authzMiddleware.ViewAccess(provider.withCollectorYAMLVisibility(provider.collectorFleetHandler.GetCluster)),
 		handler.OpenAPIDef{
 			ID:                  "GetCollectorCluster",
 			Tags:                []string{"collectors"},
 			Summary:             "Get collector cluster",
-			Description:         "Returns one collector cluster and its collector instances.",
+			Description:         "Returns one collector cluster and its collector instances. Effective YAML is omitted for viewers.",
 			Response:            new(collectorfleettypes.GettableCluster),
 			ResponseContentType: "application/json",
 			SuccessStatusCode:   http.StatusOK,
@@ -125,6 +125,21 @@ func (provider *provider) addCollectorFleetRoutes(router *mux.Router) error {
 			Tags:              []string{"collectors"},
 			Summary:           "Delete collector cluster",
 			Description:       "Deletes a collector cluster and disconnects its active collectors.",
+			SuccessStatusCode: http.StatusNoContent,
+			ErrorStatusCodes:  []int{http.StatusBadRequest, http.StatusNotFound, http.StatusForbidden},
+			SecuritySchemes:   []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+		},
+	)).Methods(http.MethodDelete).GetError(); err != nil {
+		return err
+	}
+
+	if err := router.Handle("/api/v1/collectors/clusters/{id}/collectors/{uid}", handler.New(
+		provider.authzMiddleware.AdminAccess(provider.collectorFleetHandler.DeleteCollectorInstance),
+		handler.OpenAPIDef{
+			ID:                "DeleteCollectorInstance",
+			Tags:              []string{"collectors"},
+			Summary:           "Remove a disconnected collector instance",
+			Description:       "Deletes a disconnected collector record from the cluster before automatic retention expires.",
 			SuccessStatusCode: http.StatusNoContent,
 			ErrorStatusCodes:  []int{http.StatusBadRequest, http.StatusNotFound, http.StatusForbidden},
 			SecuritySchemes:   []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},

@@ -1,5 +1,11 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronRight, Pencil, Trash2 } from '@signozhq/icons';
+import {
+	ChevronDown,
+	ChevronRight,
+	Copy,
+	Pencil,
+	Trash2,
+} from '@signozhq/icons';
 import { Button } from '@signozhq/ui/button';
 import { Switch } from '@signozhq/ui/switch';
 import { toast } from '@signozhq/ui/toast';
@@ -29,6 +35,7 @@ interface SourceRowProps {
 	clusters: CollectorCluster[];
 	isAdmin: boolean;
 	onEdit: (source: CollectorSource) => void;
+	onDuplicate: (source: CollectorSource) => void;
 	onDelete: (source: CollectorSource) => void;
 }
 
@@ -37,6 +44,7 @@ function SourceRow({
 	clusters,
 	isAdmin,
 	onEdit,
+	onDuplicate,
 	onDelete,
 }: SourceRowProps): JSX.Element {
 	const [isOpen, setIsOpen] = useState(false);
@@ -128,6 +136,17 @@ function SourceRow({
 								color="secondary"
 								size="sm"
 								icon
+								aria-label={`Duplicate ${source.name}`}
+								onClick={(): void => onDuplicate(source)}
+								testId={`duplicate-source-${source.name}`}
+							>
+								<Copy size={14} />
+							</Button>
+							<Button
+								variant="ghost"
+								color="secondary"
+								size="sm"
+								icon
 								aria-label={`Edit ${source.name}`}
 								onClick={(): void => onEdit(source)}
 								testId={`edit-source-${source.name}`}
@@ -155,7 +174,12 @@ function SourceRow({
 						{isPrometheus ? (
 							<SourceDetails source={source} clusters={sourceClusters} />
 						) : (
-							<SourceCounts source={source} counts={counts} check={check} />
+							<SourceCounts
+								source={source}
+								clusters={sourceClusters}
+								counts={counts}
+								check={check}
+							/>
 						)}
 					</td>
 				</tr>

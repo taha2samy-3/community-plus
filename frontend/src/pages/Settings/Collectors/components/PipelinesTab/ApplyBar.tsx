@@ -6,19 +6,32 @@ import { AppLink } from 'lib/router/AppLink';
 
 import { useApply } from '../../hooks/useApply';
 import { addCollectorsLink, reviewLink } from '../../links';
+import type { CollectorsTab } from '../../types';
 
 import styles from '../../Collectors.module.scss';
 
 interface ApplyBarProps {
 	clusters: CollectorCluster[];
 	isAdmin: boolean;
+	fromTab?: CollectorsTab;
+	showNoClustersNotice?: boolean;
+	showPendingChanges?: boolean;
 }
 
 /** The clusters that do not run the saved settings, each with a way to review them. */
-function ApplyBar({ clusters, isAdmin }: ApplyBarProps): JSX.Element | null {
+function ApplyBar({
+	clusters,
+	isAdmin,
+	fromTab,
+	showNoClustersNotice = true,
+	showPendingChanges = true,
+}: ApplyBarProps): JSX.Element | null {
 	const { apply, isApplying } = useApply();
 
 	if (clusters.length === 0) {
+		if (!showNoClustersNotice) {
+			return null;
+		}
 		return (
 			<Callout
 				color="info"
@@ -36,6 +49,10 @@ function ApplyBar({ clusters, isAdmin }: ApplyBarProps): JSX.Element | null {
 				)}
 			</Callout>
 		);
+	}
+
+	if (!showPendingChanges) {
+		return null;
 	}
 
 	const targets = clusters.filter(
@@ -66,7 +83,7 @@ function ApplyBar({ clusters, isAdmin }: ApplyBarProps): JSX.Element | null {
 								: 'the last settings failed.'
 						} `}
 						<AppLink
-							to={reviewLink(id)}
+							to={reviewLink(id, undefined, fromTab)}
 							className={styles.link}
 							data-testid={`pipelines-review-${name}`}
 						>

@@ -140,7 +140,7 @@ func buildRoleConfig(role collectorRole, cluster CollectorCluster, sources []Clu
 		processors: map[string]any{
 			"memory_limiter":     map[string]any{"check_interval": "1s", "limit_percentage": 80, "spike_limit_percentage": 20},
 			clusterProcessorName: map[string]any{"attributes": clusterAttributes(cluster)},
-			"batch":              map[string]any{},
+			"batch":              map[string]any{"send_batch_size": 8192, "send_batch_max_size": 10000, "timeout": "5s"},
 		},
 		connectors: map[string]any{},
 		exporters:  map[string]any{},

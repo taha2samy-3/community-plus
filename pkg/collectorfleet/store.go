@@ -29,6 +29,7 @@ type Store interface {
 	ListInstancesByClusters(ctx context.Context, clusterIDs []valuer.UUID) ([]collectorfleettypes.CollectorInstance, error)
 	UpsertInstance(ctx context.Context, update InstanceHeartbeat) error
 	MarkInstanceDisconnected(ctx context.Context, clusterID valuer.UUID, instanceUID string, at time.Time) error
+	DeleteInstance(ctx context.Context, clusterID valuer.UUID, instanceUID string) error
 
 	CreateSource(ctx context.Context, source *collectorfleettypes.CollectorSource, clusterIDs []valuer.UUID) error
 	GetSource(ctx context.Context, orgID, id valuer.UUID) (*collectorfleettypes.CollectorSource, []valuer.UUID, error)
@@ -320,6 +321,21 @@ func (s *sqlStore) MarkInstanceDisconnected(ctx context.Context, clusterID value
 		Where("last_seen_at <= ?", at).
 		Exec(ctx)
 	return err
+}
+
+func (s *sqlStore) DeleteInstance(ctx context.Context, clusterID valuer.UUID, instanceUID string) error {
+	res, err := s.sqlstore.BunDBCtx(ctx).NewDelete().
+		Model((*collectorfleettypes.CollectorInstance)(nil)).
+		Where("cluster_id = ?", clusterID).
+		Where("instance_uid = ?", instanceUID).
+		Exec(ctx)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return errors.NewNotFoundf(errors.CodeNotFound, "collector %q not found", instanceUID)
+	}
+	return nil
 }
 
 func (s *sqlStore) CreateSource(ctx context.Context, source *collectorfleettypes.CollectorSource, clusterIDs []valuer.UUID) error {

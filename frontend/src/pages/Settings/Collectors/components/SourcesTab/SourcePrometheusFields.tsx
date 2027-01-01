@@ -89,6 +89,16 @@ function SourcePrometheusFields({
 					/>
 				</div>
 			)}
+			<div className={styles.formRow}>
+				<InputField
+					label="Scrape timeout"
+					description="Optional. Must be shorter than the interval (e.g. 10s)."
+					value={values.scrapeTimeout}
+					placeholder="10s"
+					onChange={(e): void => change({ scrapeTimeout: e.target.value })}
+					testId="source-timeout"
+				/>
+			</div>
 			<SourceAuthFields values={values} change={change} secrets={secrets} />
 			<InputField.TextArea
 				enterKeyHint="enter"

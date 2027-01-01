@@ -3,6 +3,8 @@ import { Select } from '@signozhq/ui/select';
 import { Skeleton } from '@signozhq/ui/skeleton';
 import { ToggleGroup } from '@signozhq/ui/toggle-group';
 import type { CollectorCluster, CollectorSource } from 'api/collectors';
+import ROUTES from 'constants/routes';
+import { AppLink } from 'lib/router/AppLink';
 
 import { STATUS_WINDOWS } from '../../constants';
 import { useSourceStatus } from '../../hooks/useCollectors';
@@ -15,7 +17,7 @@ import TargetsTable from './TargetsTable';
 
 import styles from '../../Collectors.module.scss';
 
-const ALL_CLUSTERS = '';
+const ALL_CLUSTERS = '__all__';
 const WINDOW_ITEMS = STATUS_WINDOWS.map((value) => ({ value, label: value }));
 
 interface SourceDetailsProps {
@@ -29,7 +31,7 @@ function SourceDetails({ source, clusters }: SourceDetailsProps): JSX.Element {
 	const { data: status, error } = useSourceStatus(
 		source.id,
 		window,
-		cluster || undefined,
+		cluster === ALL_CLUSTERS ? undefined : cluster,
 		true,
 	);
 	const clusterItems = useMemo(
@@ -75,7 +77,16 @@ function SourceDetails({ source, clusters }: SourceDetailsProps): JSX.Element {
 						/>
 					)}
 				</div>
-				<SourceYaml source={source} />
+				<div className={styles.actions}>
+					<AppLink
+						to={ROUTES.METRICS_EXPLORER}
+						className={styles.link}
+						data-testid="source-view-data"
+					>
+						View data
+					</AppLink>
+					<SourceYaml source={source} />
+				</div>
 			</div>
 
 			<ErrorCallout

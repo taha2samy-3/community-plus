@@ -31,6 +31,7 @@ export interface SourceFormValues {
 	metricsPath: string;
 	scheme: NonNullable<SourceSpec['scheme']>;
 	scrapeInterval: string;
+	scrapeTimeout: string;
 	labels: string;
 	targetLabels: string;
 	authKind: PrometheusAuthKind;
@@ -63,6 +64,8 @@ export type SourceFormChange = (patch: Partial<SourceFormValues>) => void;
 
 export interface UseSourceFormArgs {
 	source: CollectorSource | null;
+	duplicateFrom?: CollectorSource | null;
+	takenNames?: string[];
 	clusters: CollectorCluster[];
 	onSaved: () => void;
 }

@@ -306,6 +306,7 @@ type GettableCollectorInstance struct {
 	ConfigVersion int              `json:"configVersion"`
 	ConfigState   string           `json:"configState"`
 	ConfigError   string           `json:"configError"`
+	EffectiveYAML string           `json:"effectiveYaml,omitempty"`
 	Details       CollectorDetails `json:"details"`
 	FirstSeenAt   time.Time        `json:"firstSeenAt"`
 }

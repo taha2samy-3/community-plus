@@ -142,16 +142,17 @@ type UpdatableSecret struct {
 }
 
 type GettableSecret struct {
-	ID        valuer.UUID `json:"id"`
-	OrgID     valuer.UUID `json:"orgId"`
-	Name      string      `json:"name"`
-	Kind      string      `json:"kind"`
-	FileName  string      `json:"fileName"`
-	FilePath  string      `json:"filePath"`
-	HasValue  bool        `json:"hasValue"`
-	UsedBy    []string    `json:"usedBy"`
-	CreatedAt time.Time   `json:"createdAt"`
-	UpdatedAt time.Time   `json:"updatedAt"`
+	ID         valuer.UUID `json:"id"`
+	OrgID      valuer.UUID `json:"orgId"`
+	Name       string      `json:"name"`
+	Kind       string      `json:"kind"`
+	FileName   string      `json:"fileName"`
+	FilePath   string      `json:"filePath"`
+	HasValue   bool        `json:"hasValue"`
+	UsedBy     []string    `json:"usedBy"`
+	DeployedBy []string    `json:"deployedBy,omitempty"`
+	CreatedAt  time.Time   `json:"createdAt"`
+	UpdatedAt  time.Time   `json:"updatedAt"`
 }
 
 type ClusterSecretBundle struct {

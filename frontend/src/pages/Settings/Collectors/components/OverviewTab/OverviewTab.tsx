@@ -11,14 +11,16 @@ import { useSafeNavigate } from 'hooks/useSafeNavigate';
 
 import { STATUS_WINDOWS } from '../../constants';
 import { usePipelines, useTelemetry } from '../../hooks/useCollectors';
-import { addCollectorsLink } from '../../links';
+import { addCollectorsLink, reviewLink, tabLink } from '../../links';
 import { getErrorMessage } from '../../utils';
 import Choice from '../Choice';
 import EmptyState from '../EmptyState';
 import ErrorCallout from '../ErrorCallout';
-import ApplyBar from '../PipelinesTab/ApplyBar';
+import StatusBadge from '../StatusBadge';
+import Text from '../Text';
 import OverviewPipelines from './OverviewPipelines';
 import SignalFlow from './SignalFlow';
+import { AppLink } from 'lib/router/AppLink';
 
 import shared from '../../Collectors.module.scss';
 import styles from './OverviewTab.module.scss';
@@ -79,9 +81,97 @@ function OverviewTab({ clusters, isAdmin }: OverviewTabProps): JSX.Element {
 		);
 	}
 
+	const fleetHealth = useMemo(() => {
+		if (!clusters) {
+			return null;
+		}
+		const totalCollectors = clusters.reduce(
+			(sum, item) => sum + item.collectorCount,
+			0,
+		);
+		const connectedCollectors = clusters.reduce(
+			(sum, item) => sum + item.connectedCount,
+			0,
+		);
+		const disconnectedCollectors = Math.max(
+			0,
+			totalCollectors - connectedCollectors,
+		);
+		const failedRollouts = clusters.filter(
+			({ configState }) => configState === 'failed',
+		);
+		const queuePressured = (telemetry?.collectors ?? []).filter(
+			({ queueBytes, queueCapacity }) =>
+				queueCapacity > 0 && queueBytes / queueCapacity >= 0.8,
+		).length;
+		const failedExports = (telemetry?.signals ?? []).reduce(
+			(sum, item) => sum + item.failed,
+			0,
+		);
+
+		let tone: 'success' | 'warning' | 'danger' = 'success';
+		let label = 'Healthy';
+		if (
+			failedRollouts.length > 0 ||
+			(totalCollectors > 0 && connectedCollectors === 0) ||
+			failedExports > 0
+		) {
+			tone = 'danger';
+			label = 'Action needed';
+		} else if (disconnectedCollectors > 0 || queuePressured > 0) {
+			tone = 'warning';
+			label = 'Degraded';
+		}
+
+		return {
+			tone,
+			label,
+			totalCollectors,
+			connectedCollectors,
+			disconnectedCollectors,
+			failedRollouts,
+			queuePressured,
+			failedExports,
+		};
+	}, [clusters, telemetry]);
+
 	return (
 		<section className={shared.tab} data-testid="overview-tab">
-			<ApplyBar clusters={clusters} isAdmin={isAdmin} />
+			{fleetHealth && (
+				<div className={shared.healthStrip} data-testid="fleet-health-strip">
+					<div className={shared.healthItems}>
+						<StatusBadge
+							status={{ label: fleetHealth.label, color: fleetHealth.tone }}
+							testId="fleet-health-badge"
+						/>
+						<Text>
+							{`${fleetHealth.connectedCollectors}/${fleetHealth.totalCollectors} collectors connected`}
+						</Text>
+						{fleetHealth.failedRollouts.length > 0 && (
+							<AppLink
+								to={reviewLink(fleetHealth.failedRollouts[0].id, undefined, 'overview')}
+								className={shared.link}
+								data-testid="fleet-health-failed-rollout"
+							>
+								{`${fleetHealth.failedRollouts.length} rollout failed`}
+							</AppLink>
+						)}
+						{fleetHealth.queuePressured > 0 && (
+							<Text color="danger">
+								{`${fleetHealth.queuePressured} collector queue ≥80% full`}
+							</Text>
+						)}
+						{fleetHealth.failedExports > 0 && (
+							<Text color="danger">
+								{`${fleetHealth.failedExports} export failures in ${window}`}
+							</Text>
+						)}
+					</div>
+					<AppLink to={tabLink('clusters')} className={shared.link}>
+						View collectors
+					</AppLink>
+				</div>
+			)}
 			<div className={shared.actions}>
 				{clusters.length > 1 && (
 					<div className={shared.picker}>

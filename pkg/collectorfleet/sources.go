@@ -556,6 +556,7 @@ func (s *service) ListSecrets(ctx context.Context, orgID valuer.UUID) ([]collect
 		return nil, err
 	}
 	usedBy := sourcesBySecretFile(sources, secrets)
+	deployedBy := s.deployedClustersBySecretFile(ctx, orgID, secrets)
 	out := make([]collectorfleettypes.GettableSecret, len(secrets))
 	for i, sec := range secrets {
 		refs := usedBy[sec.FileName]
@@ -563,19 +564,51 @@ func (s *service) ListSecrets(ctx context.Context, orgID valuer.UUID) ([]collect
 			refs = []string{}
 		}
 		out[i] = collectorfleettypes.GettableSecret{
-			ID:        sec.ID,
-			OrgID:     sec.OrgID,
-			Name:      sec.Name,
-			Kind:      sec.Kind,
-			FileName:  sec.FileName,
-			FilePath:  collectorfleettypes.FormatSecretFilePath(sec.FileName),
-			HasValue:  sec.Ciphertext != "",
-			UsedBy:    refs,
-			CreatedAt: sec.CreatedAt,
-			UpdatedAt: sec.UpdatedAt,
+			ID:         sec.ID,
+			OrgID:      sec.OrgID,
+			Name:       sec.Name,
+			Kind:       sec.Kind,
+			FileName:   sec.FileName,
+			FilePath:   collectorfleettypes.FormatSecretFilePath(sec.FileName),
+			HasValue:   sec.Ciphertext != "",
+			UsedBy:     refs,
+			DeployedBy: deployedBy[sec.FileName],
+			CreatedAt:  sec.CreatedAt,
+			UpdatedAt:  sec.UpdatedAt,
 		}
 	}
 	return out, nil
+}
+
+func (s *service) deployedClustersBySecretFile(ctx context.Context, orgID valuer.UUID, secrets []collectorfleettypes.CollectorSecret) map[string][]string {
+	if len(secrets) == 0 {
+		return nil
+	}
+	clusters, err := s.store.ListClusters(ctx, orgID)
+	if err != nil {
+		return nil
+	}
+	out := make(map[string][]string, len(secrets))
+	for _, cluster := range clusters {
+		latest, err := s.store.GetLatestConfigVersion(ctx, cluster.ID)
+		if err != nil || latest == nil {
+			continue
+		}
+		configs := latest.Configs()
+		for _, sec := range secrets {
+			path := collectorfleettypes.FormatSecretFilePath(sec.FileName)
+			for _, cfg := range configs {
+				if strings.Contains(cfg, path) {
+					out[sec.FileName] = append(out[sec.FileName], cluster.Name)
+					break
+				}
+			}
+		}
+	}
+	for k := range out {
+		sort.Strings(out[k])
+	}
+	return out
 }
 
 func (s *service) CreateSecret(ctx context.Context, orgID valuer.UUID, req *collectorfleettypes.PostableSecret) (*collectorfleettypes.GettableSecret, error) {

@@ -23,18 +23,24 @@ export function parseList(raw: string): string[] {
 		.filter(Boolean);
 }
 
+export function defaultScrapeInterval(kind: SourceKind): string {
+	return kind === 'prometheus' ? '30s' : '60s';
+}
+
 export function toSourceFormValues(
 	source: CollectorSource | null,
 	defaultClusterIds: string[],
 ): SourceFormValues {
+	const kind = source?.kind ?? 'prometheus';
 	const spec = source?.spec ?? {};
 	return {
-		kind: source?.kind ?? 'prometheus',
+		kind,
 		name: source?.name ?? '',
 		targets: spec.targets?.join('\n') ?? '',
 		metricsPath: spec.metricsPath ?? '/metrics',
 		scheme: spec.scheme ?? 'http',
-		scrapeInterval: spec.scrapeInterval ?? '30s',
+		scrapeInterval: spec.scrapeInterval ?? defaultScrapeInterval(kind),
+		scrapeTimeout: spec.scrapeTimeout ?? '',
 		labels: toLabelsInput(spec.labels),
 		targetLabels: toTargetLabelsInput(spec.targetLabels),
 		authKind: spec.authKind ?? 'none',
@@ -64,15 +70,30 @@ export function toSourceFormValues(
 	};
 }
 
-function toPrometheusSpec(
-	values: SourceFormValues,
-	saved?: SourceSpec,
-): SourceSpec {
+/** Resets kind-specific fields when switching kind on a new source. */
+export function resetSourceValuesForKind(
+	prev: SourceFormValues,
+	nextKind: SourceKind,
+): SourceFormValues {
+	if (prev.kind === nextKind) {
+		return prev;
+	}
+	const fresh = toSourceFormValues(null, prev.clusterIds);
+	return {
+		...fresh,
+		kind: nextKind,
+		name: prev.name,
+		scrapeInterval: defaultScrapeInterval(nextKind),
+	};
+}
+
+function toPrometheusSpec(values: SourceFormValues): SourceSpec {
+	const scrapeTimeout = values.scrapeTimeout.trim() || undefined;
 	const spec: SourceSpec = {
 		metricsPath: values.metricsPath,
 		scheme: values.scheme,
 		scrapeInterval: values.scrapeInterval,
-		scrapeTimeout: saved?.scrapeTimeout,
+		scrapeTimeout,
 		authKind: values.authKind,
 		labels: parseLabelsInput(values.labels),
 	};
@@ -124,7 +145,7 @@ export function toSourceSpec(
 	const { kind } = values;
 	const { address, login, hasInterval } = sourceKindOf(kind);
 	if (kind === 'prometheus') {
-		return toPrometheusSpec(values, saved);
+		return toPrometheusSpec(values);
 	}
 	const spec: SourceSpec = {};
 	if (hasInterval) {

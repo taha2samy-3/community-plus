@@ -25,6 +25,7 @@ export interface CollectorInstance {
 	configVersion: number;
 	configState: ConfigVersionState | '';
 	configError: string;
+	effectiveYaml?: string;
 	details: CollectorDetails;
 	firstSeenAt: string;
 }
@@ -282,6 +283,7 @@ export interface CollectorSecret {
 	filePath: string;
 	hasValue: boolean;
 	usedBy: string[];
+	deployedBy?: string[];
 	createdAt: string;
 	updatedAt: string;
 }
@@ -335,6 +337,15 @@ export const rotateClusterToken = async (
 
 export const deleteCluster = async (id: string): Promise<void> => {
 	await axios.delete(`/collectors/clusters/${id}`);
+};
+
+export const deleteCollectorInstance = async (
+	clusterId: string,
+	uid: string,
+): Promise<void> => {
+	await axios.delete(
+		`/collectors/clusters/${clusterId}/collectors/${encodeURIComponent(uid)}`,
+	);
 };
 
 export const listSources = async (): Promise<CollectorSource[]> =>

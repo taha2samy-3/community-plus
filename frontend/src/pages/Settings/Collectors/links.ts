@@ -18,11 +18,16 @@ export function tabLink(tab: CollectorsTab): string {
 }
 
 /** Without a version, the changes that are saved and not applied. */
-export function reviewLink(clusterId: string, version?: number): string {
+export function reviewLink(
+	clusterId: string,
+	version?: number,
+	from?: CollectorsTab,
+): string {
 	return collectorsLink({
 		view: 'review',
 		cluster: clusterId,
 		...(version ? { version: String(version) } : {}),
+		...(from ? { from } : {}),
 	});
 }
 

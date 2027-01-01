@@ -31,6 +31,8 @@ const KIND_ITEMS = SOURCE_KINDS.map(({ kind, label }) => ({
 
 interface SourceFormDialogProps {
 	source: CollectorSource | null;
+	duplicateFrom?: CollectorSource | null;
+	takenNames?: string[];
 	clusters: CollectorCluster[];
 	secrets: CollectorSecret[];
 	onClose: () => void;
@@ -38,11 +40,19 @@ interface SourceFormDialogProps {
 
 function SourceFormDialog({
 	source,
+	duplicateFrom,
+	takenNames,
 	clusters,
 	secrets,
 	onClose,
 }: SourceFormDialogProps): JSX.Element {
-	const form = useSourceForm({ source, clusters, onSaved: onClose });
+	const form = useSourceForm({
+		source,
+		duplicateFrom,
+		takenNames,
+		clusters,
+		onSaved: onClose,
+	});
 	const { values, change } = form;
 	const definition = sourceKindOf(values.kind);
 	const passwords = useMemo(
@@ -62,10 +72,17 @@ function SourceFormDialog({
 				: values.clusterIds.filter((item) => item !== id),
 		});
 
+	let dialogTitle = 'Add source';
+	if (source) {
+		dialogTitle = `Edit ${source.name}`;
+	} else if (duplicateFrom) {
+		dialogTitle = `Duplicate ${duplicateFrom.name}`;
+	}
+
 	return (
 		<Dialog
 			open
-			title={source ? `Edit ${source.name}` : 'Add source'}
+			title={dialogTitle}
 			width="wide"
 			onClose={onClose}
 			testId="source-form"

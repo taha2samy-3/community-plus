@@ -1,6 +1,7 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Plus } from '@signozhq/icons';
 import { Button } from '@signozhq/ui/button';
+import { Input } from '@signozhq/ui/input';
 import { Skeleton } from '@signozhq/ui/skeleton';
 import {
 	CollectorCluster,
@@ -10,6 +11,7 @@ import {
 } from 'api/collectors';
 
 import { useCollectorMutation } from '../../hooks/useCollectors';
+import { matchesSourceFilter } from '../../sources/filter';
 import ConfirmDialog from '../ConfirmDialog';
 import EmptyState from '../EmptyState';
 import Text from '../Text';
@@ -31,8 +33,10 @@ function SourcesTab({
 	secrets,
 	isAdmin,
 }: SourcesTabProps): JSX.Element {
+	const [search, setSearch] = useState('');
 	const [isAdding, setIsAdding] = useState(false);
 	const [editing, setEditing] = useState<CollectorSource | null>(null);
+	const [duplicating, setDuplicating] = useState<CollectorSource | null>(null);
 	const [deleting, setDeleting] = useState<CollectorSource | null>(null);
 	const { mutateAsync: remove } = useCollectorMutation(deleteSource);
 
@@ -40,7 +44,24 @@ function SourcesTab({
 	const closeForm = useCallback((): void => {
 		setIsAdding(false);
 		setEditing(null);
+		setDuplicating(null);
 	}, []);
+
+	const takenNames = useMemo(
+		() => (sources ?? []).map(({ name }) => name),
+		[sources],
+	);
+	const filteredSources = useMemo(() => {
+		if (!sources || !clusters) {
+			return [];
+		}
+		if (!search.trim()) {
+			return sources;
+		}
+		return sources.filter((source) =>
+			matchesSourceFilter(source, clusters, search),
+		);
+	}, [clusters, search, sources]);
 
 	if (!sources || !clusters) {
 		return (
@@ -75,43 +96,59 @@ function SourcesTab({
 				<>
 					<div className={styles.toolbar}>
 						<Text>Open a source to see what arrives from it.</Text>
-						{addButton}
+						<div className={styles.actions}>
+							<Input
+								aria-label="Filter sources"
+								placeholder="Name, cluster:prod, kind:postgresql, state:on"
+								value={search}
+								onChange={(event): void => setSearch(event.target.value)}
+								testId="search-sources"
+							/>
+							{addButton}
+						</div>
 					</div>
-					<div className={styles.tableWrap}>
-						<table className={styles.table} data-testid="sources-table">
-							<thead>
-								<tr>
-									<th>Source</th>
-									<th>Clusters</th>
-									<th>Kind</th>
-									<th>Reads</th>
-									<th>State</th>
-									<th>Records</th>
-									<th>Read time</th>
-									<th>Last data</th>
-									<th aria-label="Actions" />
-								</tr>
-							</thead>
-							<tbody>
-								{sources.map((source) => (
-									<SourceRow
-										key={source.id}
-										source={source}
-										clusters={clusters}
-										isAdmin={isAdmin}
-										onEdit={setEditing}
-										onDelete={setDeleting}
-									/>
-								))}
-							</tbody>
-						</table>
-					</div>
+					{filteredSources.length === 0 ? (
+						<Text testId="sources-filter-empty">No sources match that filter.</Text>
+					) : (
+						<div className={styles.tableWrap}>
+							<table className={styles.table} data-testid="sources-table">
+								<thead>
+									<tr>
+										<th>Source</th>
+										<th>Clusters</th>
+										<th>Kind</th>
+										<th>Reads</th>
+										<th>State</th>
+										<th>Records</th>
+										<th>Read time</th>
+										<th>Last data</th>
+										<th aria-label="Actions" />
+									</tr>
+								</thead>
+								<tbody>
+									{filteredSources.map((source) => (
+										<SourceRow
+											key={source.id}
+											source={source}
+											clusters={clusters}
+											isAdmin={isAdmin}
+											onEdit={setEditing}
+											onDuplicate={setDuplicating}
+											onDelete={setDeleting}
+										/>
+									))}
+								</tbody>
+							</table>
+						</div>
+					)}
 				</>
 			)}
 
-			{(isAdding || editing) && (
+			{(isAdding || editing || duplicating) && (
 				<SourceFormDialog
 					source={editing}
+					duplicateFrom={duplicating}
+					takenNames={takenNames}
 					clusters={clusters}
 					secrets={secrets ?? []}
 					onClose={closeForm}

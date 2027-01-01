@@ -14,7 +14,11 @@ const SIGNALS = SIGNAL_KEYS.map((value) => ({
 	label: SIGNAL_TITLES[value],
 }));
 
-function PipelinesTab(): JSX.Element {
+interface PipelinesTabProps {
+	hideApplyBar?: boolean;
+}
+
+function PipelinesTab({ hideApplyBar }: PipelinesTabProps): JSX.Element {
 	const [{ signal }, setParams] = usePageParams();
 
 	return (
@@ -33,20 +37,22 @@ function PipelinesTab(): JSX.Element {
 					}
 					testId="pipelines-signal"
 				/>
-				<AppLink to={ROUTES.LOGS_PIPELINES} data-testid="open-log-pipelines">
-					<Typography
-						as="span"
-						variant="paragraph"
-						size="base"
-						weight="regular"
-						color="primary"
-						textOverflow="wrap"
-					>
-						Pipelines in SigNoz, for every log
-					</Typography>
-				</AppLink>
+				{signal === 'logs' && (
+					<AppLink to={ROUTES.LOGS_PIPELINES} data-testid="open-log-pipelines">
+						<Typography
+							as="span"
+							variant="paragraph"
+							size="base"
+							weight="regular"
+							color="primary"
+							textOverflow="wrap"
+						>
+							Pipelines in SigNoz, for every log
+						</Typography>
+					</AppLink>
+				)}
 			</div>
-			<SignalPipelines key={signal} signal={signal} />
+			<SignalPipelines key={signal} signal={signal} hideApplyBar={hideApplyBar} />
 		</section>
 	);
 }

@@ -13,6 +13,7 @@ import EmptyState from '../EmptyState';
 import Text from '../Text';
 import ClusterFormDialog from './ClusterFormDialog';
 import ClusterRows from './ClusterRows';
+import RotateTokenDialog from './RotateTokenDialog';
 
 import styles from '../../Collectors.module.scss';
 
@@ -25,12 +26,13 @@ function ClustersTab({ clusters, isAdmin }: ClustersTabProps): JSX.Element {
 	const { safeNavigate } = useSafeNavigate();
 	const [search, setSearch] = useState('');
 	const [editing, setEditing] = useState<CollectorCluster | null>(null);
+	const [rotating, setRotating] = useState<CollectorCluster | null>(null);
 	const [deleting, setDeleting] = useState<CollectorCluster | null>(null);
 	const { mutateAsync: remove } = useCollectorMutation(deleteCluster);
 	const { data: telemetry } = useTelemetry('1h');
 	const handleRotate = useCallback(
-		({ id }: CollectorCluster): void => safeNavigate(addCollectorsLink(id)),
-		[safeNavigate],
+		(target: CollectorCluster): void => setRotating(target),
+		[],
 	);
 
 	if (!clusters) {
@@ -120,6 +122,12 @@ function ClustersTab({ clusters, isAdmin }: ClustersTabProps): JSX.Element {
 				<ClusterFormDialog
 					cluster={editing}
 					onClose={(): void => setEditing(null)}
+				/>
+			)}
+			{rotating && (
+				<RotateTokenDialog
+					cluster={rotating}
+					onClose={(): void => setRotating(null)}
 				/>
 			)}
 			{deleting && (
