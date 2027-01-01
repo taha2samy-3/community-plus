@@ -247,6 +247,7 @@ export interface MetricPreviewRequest {
 	metricName?: string;
 	jobName?: string;
 	clusterName?: string;
+	clusterIds?: string[];
 	samples?: MetricSample[];
 	rules: MetricProcessingRule[];
 }
@@ -321,6 +322,7 @@ export interface TracePreviewRequest {
 	limit?: number;
 	service?: string;
 	filter?: string;
+	clusterIds?: string[];
 	spans?: TraceSampleSpan[];
 	rules: TraceProcessingRule[];
 }
@@ -378,6 +380,7 @@ export interface LogPreviewRequest {
 	limit?: number;
 	service?: string;
 	filter?: string;
+	clusterIds?: string[];
 	logs?: LogSample[];
 	rules: LogProcessingRule[];
 }
@@ -414,9 +417,14 @@ export type PipelineSignal = 'metrics' | 'traces' | 'logs';
 
 /**
  * `not_applied` means that the cluster does not have the current rules yet, and `removing`
- * that it still has rules which were turned off or moved.
+ * that it still has rules which were turned off or moved. `removal_failed` means that the
+ * collectors refused the settings without them.
  */
-export type PipelineState = ConfigVersionState | 'not_applied' | 'removing';
+export type PipelineState =
+	| ConfigVersionState
+	| 'not_applied'
+	| 'removing'
+	| 'removal_failed';
 
 export interface PipelineClusterStatus {
 	clusterId: string;

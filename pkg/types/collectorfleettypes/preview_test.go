@@ -172,3 +172,22 @@ func TestCompileTraceRules_TailSampleCannotUseAnAttribute(t *testing.T) {
 	_, err := compileTraceRules([]TraceProcessingRule{{Type: TraceRuleTailSample, KeepErrors: true, AttributeCondition: AttributeCondition{Attribute: "a"}}})
 	assert.ErrorContains(t, err, "whole traces cannot be chosen by an attribute")
 }
+
+func TestMetricsPreview_KeepsTheLabelsOfTheCluster(t *testing.T) {
+	clusters := []CollectorCluster{{Name: "prod", Labels: map[string]string{"env": "live", "team": "core"}}}
+	samples := []MetricSample{
+		{Name: "up", Labels: map[string]string{"k8s.cluster.name": "prod", "env": "live", "pod": "a"}},
+		{Name: "up", Labels: map[string]string{"k8s.cluster.name": "elsewhere", "env": "live", "pod": "a"}},
+	}
+	resp, err := SimulateMetricsPreview(samples, []MetricProcessingRule{{Type: MetricRuleKeepLabel, Label: "^pod$"}}, SampleSourceProvided, clusters...)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"k8s.cluster.name": "prod", "env": "live", "pod": "a"}, resp.Diffs[0].After.Labels)
+	assert.Equal(t, map[string]string{"pod": "a"}, resp.Diffs[1].After.Labels)
+}
+
+func TestTailSample_SlowTraceLimit(t *testing.T) {
+	for ms, ok := range map[float64]bool{maxSlowTraceMs: true, maxSlowTraceMs + 1: false, 1e300: false} {
+		_, err := SimulateTracesPreview(nil, []TraceProcessingRule{{Type: TraceRuleTailSample, MinDurationMs: ms}}, SampleSourceProvided)
+		assert.Equal(t, ok, err == nil, ms)
+	}
+}

@@ -45,7 +45,11 @@ func (s *service) PreviewLogsRules(ctx context.Context, orgID valuer.UUID, req *
 		return nil, err
 	}
 
-	query := logQuery{querier: q, orgID: orgID, end: s.now(), base: req.FilterExpression()}
+	filter, err := s.inClusters(ctx, orgID, req.ClusterIDs, req.FilterExpression())
+	if err != nil {
+		return nil, err
+	}
+	query := logQuery{querier: q, orgID: orgID, end: s.now(), base: filter}
 	query.start = query.end.Add(-duration)
 
 	logs, err := query.newest(ctx, limit)

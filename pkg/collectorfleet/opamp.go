@@ -1,6 +1,7 @@
 package collectorfleet
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"fmt"
@@ -187,14 +188,21 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 		// Only a newer version, such as the one of a retry, is worth sending to a collector
 		// that failed to run the newest one.
 		hash := latest.DeliveryHash()
-		if hash != heartbeat.ConfigHash && hash == stored.ConfigHash && stored.ConfigState == collectorfleettypes.VersionStateFailed {
+		if hash != heartbeat.ConfigHash && hash == stored.ConfigHash && stored.RejectedConfig() {
 			rejected = hash
 		}
 	}
 	if rejected != "" {
 		// The collector went back to an earlier version. Storing that, or sending the
 		// rejected version again, would hide the failure and make the collector crash in a loop.
+		wentBack := heartbeat.ConfigHash != ""
 		heartbeat.ConfigHash, heartbeat.ConfigState, heartbeat.ConfigError = "", "", ""
+		if wentBack {
+			// The next health report is about the earlier version, and would hide a crash.
+			heartbeat.ConfigHash = rejected
+			heartbeat.ConfigState = collectorfleettypes.VersionStateFailed
+			heartbeat.ConfigError = cmp.Or(stored.ConfigError, stored.LastError)
+		}
 	}
 	if err := s.store.UpsertInstance(ctx, heartbeat); err != nil {
 		s.logger.Errorf(ctx, "failed to store the state of collector %s: %v", uid, err)
@@ -220,7 +228,7 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 		Capabilities: uint64(opampCapabilities),
 	}
 
-	if _, lost := s.lostReports.LoadAndDelete(uid); lost {
+	if _, lost := s.lostReports.LoadAndDelete(lostReportKey{session.cluster.ID, uid}); lost {
 		resp.Flags = uint64(protobufs.ServerToAgentFlags_ServerToAgentFlags_ReportFullState)
 		return resp
 	}
@@ -249,12 +257,18 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 	return resp
 }
 
+// lostReportKey has the cluster, because two clusters can have a collector with the same UID.
+type lostReportKey struct {
+	clusterID valuer.UUID
+	uid       string
+}
+
 // skipReport sends no config, because without the database a rejected one cannot be told
 // from a new one. It asks for the lost report with the next answer: a collector replies at
 // once, so asking now would repeat for as long as the database is gone.
 func (s *service) skipReport(ctx context.Context, session *opampSession, msg *protobufs.AgentToServer, err error) *protobufs.ServerToAgent {
 	uid := formatInstanceUID(msg.GetInstanceUid())
-	s.lostReports.Store(uid, struct{}{})
+	s.lostReports.Store(lostReportKey{session.cluster.ID, uid}, struct{}{})
 	s.logger.Errorf(ctx, "failed to read the state of collector %s in cluster %s: %v", uid, session.cluster.ID.StringValue(), err)
 	return &protobufs.ServerToAgent{InstanceUid: msg.GetInstanceUid(), Capabilities: uint64(opampCapabilities)}
 }

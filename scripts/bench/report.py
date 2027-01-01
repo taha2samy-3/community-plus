@@ -94,6 +94,12 @@ def read(folder, name):
         return file.read()
 
 
+def error_kind(message):
+    """The error without what differs between two requests, such as IDs and times."""
+    status, text = re.match(r"(HTTP \d+)?(.*)", message, re.DOTALL).groups()
+    return status, re.sub(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|\b[0-9a-f]{8,}\b|\d{5,}|\d+\.\d+", "#", text)
+
+
 class Report:
     def __init__(self, images=None):
         self.images = images
@@ -120,13 +126,14 @@ class Report:
             old = [r[name] for r in baseline if name in r]
             failed = sum(sum((r.get("errors") or {}).values()) for r in new)
             failed_before = sum(sum((r.get("errors") or {}).values()) for r in old)
-            messages = {message for r in new for message in (r.get("errors") or {})}
+            messages, before = ({message for r in side for message in (r.get("errors") or {})} for side in (new, old))
+            added = sorted(m for m in messages if error_kind(m) not in {error_kind(b) for b in before})
             if failed:
-                text = f"`{name}`: {failed} of {sum(r['requests'] for r in new)} requests failed: {cell(sorted(messages)[0])}"
-                if failed_before:
-                    self.warnings.append(f"{text} (the baseline fails too)")
-                else:
+                text = f"`{name}`: {failed} of {sum(r['requests'] for r in new)} requests failed: {cell((added or sorted(messages))[0])}"
+                if added:
                     self.problems.append(text)
+                else:
+                    self.warnings.append(f"{text} (the baseline fails too)")
             if not failed and all(r["empty"] for r in new) and name not in EMPTY_IS_FINE:
                 self.warnings.append(f"`{name}` returned no data, so its time says little")
 
@@ -235,7 +242,7 @@ class Report:
         )]
         if new["totals"]["js"] > old["totals"]["js"] * 1.02:
             self.changes.append(f"🔴 larger: JavaScript {rows[1][1]} → {rows[1][2]} ({rows[1][3]})")
-        self.summary.append(["JavaScript on every page", *rows[0][1:]])
+        self.summary.append(["JavaScript and CSS on every page", *rows[0][1:]])
         body = table(["Size, compressed", "Before", "Now", "Change"], rows) + "\n\n"
         chunks = sorted(new["chunks"].items(), key=lambda item: -item[1])[:10]
         body += details("Largest JavaScript files", table(

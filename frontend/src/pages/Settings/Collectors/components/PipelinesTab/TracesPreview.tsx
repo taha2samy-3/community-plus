@@ -1,6 +1,10 @@
 import { useState } from 'react';
 import { InputField } from '@signozhq/ui/input';
-import { TraceProcessingRule, previewTracesRules } from 'api/collectors';
+import {
+	CollectorCluster,
+	TraceProcessingRule,
+	previewTracesRules,
+} from 'api/collectors';
 
 import { STATUS_WINDOWS } from '../../constants';
 import { usePreview } from '../../hooks/usePreview';
@@ -10,9 +14,11 @@ import PreviewResult from './PreviewResult';
 
 interface TracesPreviewProps {
 	rules: TraceProcessingRule[];
+	/** All when it is empty. */
+	clusters: CollectorCluster[];
 }
 
-function TracesPreview({ rules }: TracesPreviewProps): JSX.Element {
+function TracesPreview({ rules, clusters }: TracesPreviewProps): JSX.Element {
 	const [window, setWindow] = useState(STATUS_WINDOWS[0]);
 	const [service, setService] = useState('');
 	const [filter, setFilter] = useState('');
@@ -20,6 +26,7 @@ function TracesPreview({ rules }: TracesPreviewProps): JSX.Element {
 		window,
 		service: service.trim() || undefined,
 		filter: filter.trim() || undefined,
+		clusterIds: clusters.length > 0 ? clusters.map(({ id }) => id) : undefined,
 		rules,
 	});
 
@@ -28,6 +35,7 @@ function TracesPreview({ rules }: TracesPreviewProps): JSX.Element {
 			<PreviewForm
 				window={window}
 				onWindowChange={setWindow}
+				clusters={clusters}
 				error={error}
 				isRunning={isRunning}
 				onRun={run}

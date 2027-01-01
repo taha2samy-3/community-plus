@@ -3,6 +3,7 @@ package postgressqlstore
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	stderrors "errors"
 	"log/slog"
 
@@ -19,7 +20,21 @@ import (
 const (
 	pgCodeUniqueViolation     = "23505"
 	pgCodeForeignKeyViolation = "23503"
+
+	// Some migrations read through a second connection while their transaction is open.
+	minOpenConns = 2
 )
+
+// poolConnector closes the pool together with the sql.DB, which only closes its own connections.
+type poolConnector struct {
+	driver.Connector
+	pool *pgxpool.Pool
+}
+
+func (connector poolConnector) Close() error {
+	connector.pool.Close()
+	return nil
+}
 
 type provider struct {
 	settings  factory.ScopedProviderSettings
@@ -58,8 +73,10 @@ func New(ctx context.Context, providerSettings factory.ProviderSettings, config 
 		return nil, errors.WrapInvalidInputf(err, errors.CodeInvalidInput, "invalid postgres dsn")
 	}
 
-	if config.Connection.MaxOpenConns > 0 {
-		poolConfig.MaxConns = int32(config.Connection.MaxOpenConns)
+	maxOpenConns := config.Connection.MaxOpenConns
+	if maxOpenConns > 0 {
+		maxOpenConns = max(maxOpenConns, minOpenConns)
+		poolConfig.MaxConns = int32(maxOpenConns)
 	}
 	if config.Connection.MaxConnLifetime > 0 {
 		poolConfig.MaxConnLifetime = config.Connection.MaxConnLifetime
@@ -70,9 +87,11 @@ func New(ctx context.Context, providerSettings factory.ProviderSettings, config 
 		return nil, err
 	}
 
-	sqldb := stdlib.OpenDBFromPool(pool)
-	if config.Connection.MaxOpenConns > 0 {
-		sqldb.SetMaxOpenConns(config.Connection.MaxOpenConns)
+	sqldb := sql.OpenDB(poolConnector{Connector: stdlib.GetPoolConnector(pool), pool: pool})
+	// The pool keeps the idle connections.
+	sqldb.SetMaxIdleConns(0)
+	if maxOpenConns > 0 {
+		sqldb.SetMaxOpenConns(maxOpenConns)
 	}
 	if config.Connection.MaxConnLifetime > 0 {
 		sqldb.SetConnMaxLifetime(config.Connection.MaxConnLifetime)

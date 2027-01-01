@@ -133,6 +133,14 @@ class SystemReportTest(unittest.TestCase):
         self.assertEqual(result.problems, [])
         self.assertIn("the baseline fails too", result.warnings[0])
 
+    def test_other_errors_than_the_baseline_are_a_problem(self):
+        result = self.build(request(20, errors={"timeout": 1}), request(20, errors={"timeout": 1, "HTTP 500: boom": 9}))
+        self.assertIn("HTTP 500: boom", result.problems[0])
+        old, new = (request(20, errors={f"HTTP 500: query 4f{n}a00000 failed after 1.{n} s": 1}) for n in (1, 2))
+        self.assertEqual(self.build(old, new).problems, [])
+        self.assertTrue(self.build(request(20, errors={"HTTP 404: x": 1}), request(20, errors={"HTTP 500: x": 1})).problems)
+        self.assertTrue(self.build(request(20, errors={"HTTP 500: code 241": 1}), request(20, errors={"HTTP 500: code 159": 1})).problems)
+
     def test_different_data_is_a_problem(self):
         self.assertIn("different data", self.build(request(20, "a"), request(20, "b")).problems[0])
 

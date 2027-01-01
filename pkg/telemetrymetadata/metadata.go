@@ -2217,11 +2217,12 @@ func (t *telemetryMetaStore) FetchMetricReportingIntervalMulti(ctx context.Conte
 		windowStart = max(windowStart, queryTimeRangeEndTs-windowMs)
 	}
 
-	// the median gap of a series ignores the time it was not running
+	// The median gap of a series ignores the time it was not running. A single sample
+	// has no gap, so its series can be as slow as the whole window.
 	perSeries := sqlbuilder.NewSelectBuilder()
 	perSeries.Select(
 		"metric_name",
-		"arrayReduce('quantileExact(0.5)', arrayPopFront(arrayDifference(arraySort(groupUniqArray(unix_milli))))) AS series_interval",
+		"if(uniqExact(unix_milli) > 1, arrayReduce('quantileExact(0.5)', arrayPopFront(arrayDifference(arraySort(groupUniqArray(unix_milli))))), toInt64("+perSeries.Var(queryTimeRangeEndTs-windowStart)+")) AS series_interval",
 	)
 	perSeries.From(t.metricsDBName + "." + metricstelemetryschema.SamplesV4TableName)
 	perSeries.Where(
@@ -2230,7 +2231,6 @@ func (t *telemetryMetaStore) FetchMetricReportingIntervalMulti(ctx context.Conte
 		perSeries.LT("unix_milli", queryTimeRangeEndTs),
 	)
 	perSeries.GroupBy("metric_name", "fingerprint")
-	perSeries.Having("uniqExact(unix_milli) > 1")
 
 	sb := sqlbuilder.NewSelectBuilder()
 	sb.Select("metric_name", "toInt64(max(series_interval)) AS reporting_interval")

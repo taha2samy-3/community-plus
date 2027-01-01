@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/SigNoz/signoz/pkg/errors"
 	"github.com/SigNoz/signoz/pkg/http/binding"
 	"github.com/SigNoz/signoz/pkg/http/render"
 	"github.com/SigNoz/signoz/pkg/types/authtypes"
@@ -97,7 +98,11 @@ func (h *handler) SwitchPipeline(rw http.ResponseWriter, r *http.Request) {
 		render.Error(rw, err)
 		return
 	}
-	updated, err := h.service.SwitchPipeline(ctx, orgID, id, createdBy(claims), req.Enabled)
+	if req.Enabled == nil {
+		render.Error(rw, errors.NewInvalidInputf(errors.CodeInvalidInput, "enabled is required"))
+		return
+	}
+	updated, err := h.service.SwitchPipeline(ctx, orgID, id, createdBy(claims), *req.Enabled)
 	if err != nil {
 		render.Error(rw, err)
 		return

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { InputField } from '@signozhq/ui/input';
 import {
+	CollectorCluster,
 	LogPreviewResponse,
 	LogProcessingRule,
 	LogSample,
@@ -15,6 +16,8 @@ import PreviewResult from './PreviewResult';
 
 interface LogsPreviewProps {
 	rules: LogProcessingRule[];
+	/** All when it is empty. */
+	clusters: CollectorCluster[];
 }
 
 function formatLog({ body, attributes }: LogSample): string {
@@ -37,7 +40,7 @@ function summarize(
 	return `${formatSampleCount(effect.total)} logs of the last ${window} become ${formatSampleCount(left)} (${effect.reductionPercent}% fewer). ${newest}`;
 }
 
-function LogsPreview({ rules }: LogsPreviewProps): JSX.Element {
+function LogsPreview({ rules, clusters }: LogsPreviewProps): JSX.Element {
 	const [window, setWindow] = useState(STATUS_WINDOWS[0]);
 	const [service, setService] = useState('');
 	const [filter, setFilter] = useState('');
@@ -45,6 +48,7 @@ function LogsPreview({ rules }: LogsPreviewProps): JSX.Element {
 		window,
 		service: service.trim() || undefined,
 		filter: filter.trim() || undefined,
+		clusterIds: clusters.length > 0 ? clusters.map(({ id }) => id) : undefined,
 		rules,
 	});
 
@@ -53,6 +57,7 @@ function LogsPreview({ rules }: LogsPreviewProps): JSX.Element {
 			<PreviewForm
 				window={window}
 				onWindowChange={setWindow}
+				clusters={clusters}
 				error={error}
 				isRunning={isRunning}
 				onRun={run}

@@ -3260,6 +3260,10 @@ components:
       type: object
     CollectorfleettypesLogPreviewRequest:
       properties:
+        clusterIds:
+          items:
+            type: string
+          type: array
         filter:
           type: string
         limit:
@@ -3375,6 +3379,10 @@ components:
       type: object
     CollectorfleettypesMetricPreviewRequest:
       properties:
+        clusterIds:
+          items:
+            type: string
+          type: array
         clusterName:
           type: string
         jobName:
@@ -3492,6 +3500,8 @@ components:
       properties:
         enabled:
           type: boolean
+      required:
+      - enabled
       type: object
     CollectorfleettypesPostableCluster:
       properties:
@@ -3693,6 +3703,10 @@ components:
       type: object
     CollectorfleettypesTracePreviewRequest:
       properties:
+        clusterIds:
+          items:
+            type: string
+          type: array
         filter:
           type: string
         limit:

@@ -299,6 +299,7 @@ func NewSQLMigrationProviderFactories(
 		sqlmigration.NewAddFactorTOTPFactory(sqlstore, sqlschema),
 		sqlmigration.NewAddCollectorFleetFactory(sqlstore, sqlschema),
 		sqlmigration.NewAddCollectorPipelineFactory(sqlstore, sqlschema),
+		sqlmigration.NewAddSAMLSigningKeyFactory(),
 	)
 }
 

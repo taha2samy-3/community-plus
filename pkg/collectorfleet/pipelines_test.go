@@ -1,6 +1,13 @@
 package collectorfleet
 
 import (
+	"fmt"
+	"github.com/SigNoz/signoz/pkg/types/authtypes"
+	"github.com/gorilla/mux"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -187,4 +194,57 @@ func TestPipelines_Order(t *testing.T) {
 		names = append(names, pipeline.Name)
 	}
 	assert.Equal(t, []string{"c", "a", "b"}, names)
+}
+
+func TestPipelines_CreatedAtTheSameTimeHaveDistinctPositions(t *testing.T) {
+	svc, _, org, _ := newTestFleet(t)
+	ctx := t.Context()
+	var wg sync.WaitGroup
+	errs := make([]error, 6)
+	for i := range errs {
+		wg.Go(func() {
+			_, errs[i] = svc.CreatePipeline(ctx, org, "u", &collectorfleettypes.PostablePipeline{Signal: "traces", UpdatablePipeline: collectorfleettypes.UpdatablePipeline{
+				Name: fmt.Sprintf("p%d", i), AllClusters: true, TraceRules: []collectorfleettypes.TraceProcessingRule{{Type: collectorfleettypes.TraceRuleRedactAttribute, Key: "k"}},
+			}})
+		})
+	}
+	wg.Wait()
+	for _, err := range errs {
+		require.NoError(t, err)
+	}
+	list, err := svc.(*service).store.ListPipelines(ctx, org, "traces")
+	require.NoError(t, err)
+	positions := map[int]bool{}
+	for _, pipeline := range list {
+		positions[pipeline.Position] = true
+	}
+	assert.Len(t, positions, len(errs))
+}
+
+func TestHandler_SwitchPipelineNeedsAValue(t *testing.T) {
+	svc, h, org, _ := newTestFleet(t)
+	ctx := t.Context()
+	created, err := svc.CreatePipeline(ctx, org, "u", &collectorfleettypes.PostablePipeline{Signal: "traces", UpdatablePipeline: collectorfleettypes.UpdatablePipeline{
+		Name: "p", Enabled: true, AllClusters: true, TraceRules: []collectorfleettypes.TraceProcessingRule{{Type: collectorfleettypes.TraceRuleRedactAttribute, Key: "k"}},
+	}})
+	require.NoError(t, err)
+	router := mux.NewRouter()
+	router.HandleFunc("/pipelines/{id}", h.SwitchPipeline)
+	for _, tc := range []struct {
+		body    string
+		code    int
+		enabled bool
+	}{
+		{`{}`, http.StatusBadRequest, true},
+		{`{"enabled":null}`, http.StatusBadRequest, true},
+		{`{"enabled":false}`, http.StatusOK, false},
+	} {
+		req := httptest.NewRequest(http.MethodPatch, "/pipelines/"+created.ID.StringValue(), strings.NewReader(tc.body))
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req.WithContext(authtypes.NewContextWithClaims(ctx, authtypes.Claims{OrgID: org.StringValue(), UserID: "u"})))
+		assert.Equal(t, tc.code, rr.Code, tc.body)
+		list, err := svc.ListPipelines(ctx, org, "traces")
+		require.NoError(t, err)
+		assert.Equal(t, tc.enabled, list[0].Enabled, tc.body)
+	}
 }

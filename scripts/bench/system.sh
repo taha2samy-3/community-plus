@@ -29,12 +29,9 @@ loadtest="$out/loadtest"
 (cd "$bench_dir/../.." && go build -o "$loadtest" ./scripts/bench/loadtest)
 
 "$bench_dir/stack/up.sh"
-if [ ! -f "$out/manifest.json" ]; then
-  # shellcheck disable=SC2086
-  "$loadtest" seed -manifest "$out/manifest.json" ${SEED_FLAGS:-}
-fi
+# shellcheck disable=SC2086
+"$loadtest" seed -manifest "$out/manifest.json" ${SEED_FLAGS:-}
 
-seconds=$(($("$loadtest" run -manifest "$out/manifest.json" -list) * ${duration%s}))
 trap stop_server EXIT
 
 goroutines() { curl -fsS 'http://127.0.0.1:6060/debug/pprof/goroutine?debug=1' | sed -n '1s/.*total //p'; }
@@ -50,11 +47,8 @@ for round in $(seq "$rounds"); do
     "$loadtest" run -manifest "$out/manifest.json" -token > /dev/null
     before=$(goroutines)
     begin=$(date +%s)
-    curl -fsS -o "$prefix.cpu.pprof" "http://127.0.0.1:6060/debug/pprof/profile?seconds=$seconds" &
-    profile_pid=$!
-    "$loadtest" run -manifest "$out/manifest.json" -duration "$duration" -concurrency "$concurrency" -out "$prefix.json"
+    "$loadtest" run -manifest "$out/manifest.json" -duration "$duration" -concurrency "$concurrency" -out "$prefix.json" -cpuprofile "$prefix"
     finish=$(date +%s)
-    wait "$profile_pid"
     curl -fsS -o "$prefix.mem.pprof" http://127.0.0.1:6060/debug/pprof/allocs
     sleep 5
     after=$(goroutines)

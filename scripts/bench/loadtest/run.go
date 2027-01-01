@@ -9,11 +9,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -53,7 +55,7 @@ func run(args []string) error {
 	duration := fs.Duration("duration", 4*time.Second, "time per scenario")
 	concurrency := fs.Int("concurrency", 4, "number of parallel requests")
 	out := fs.String("out", "result.json", "file to write the results to")
-	list := fs.Bool("list", false, "print the number of scenarios and exit")
+	cpuProfile := fs.String("cpuprofile", "", "write a CPU profile of each scenario to <value>.<number>.cpu.pprof")
 	tokenOnly := fs.Bool("token", false, "print access and refresh token and exit")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -68,9 +70,11 @@ func run(args []string) error {
 		return err
 	}
 	all := scenarios(m)
-	if *list {
-		fmt.Println(len(all))
-		return nil
+	if *duration <= 0 {
+		return errors.New("the duration must be positive")
+	}
+	if *cpuProfile != "" && *duration < time.Second {
+		return errors.New("a CPU profile needs a duration of at least 1s")
 	}
 
 	c := &client{base: *target, http: &http.Client{
@@ -92,11 +96,20 @@ func run(args []string) error {
 	}
 
 	results := map[string]result{}
-	for _, s := range all {
+	for i, s := range all {
 		before, beforeErr := totalAlloc(*pprof)
+		profiled := make(chan error, 1)
+		if *cpuProfile == "" {
+			profiled <- nil
+		} else {
+			go func() {
+				profiled <- writeCPUProfile(*pprof, *duration, fmt.Sprintf("%s.%d.cpu.pprof", *cpuProfile, i))
+			}()
+		}
 		r := c.measure(s, *duration, *concurrency)
+		profileErr := <-profiled
 		after, afterErr := totalAlloc(*pprof)
-		if err := errors.Join(beforeErr, afterErr); err != nil {
+		if err := errors.Join(beforeErr, profileErr, afterErr); err != nil {
 			return err
 		}
 		r.AllocBytes = float64(after-before) / float64(max(r.Requests, 1))
@@ -327,6 +340,24 @@ func (c *client) measure(s scenario, duration time.Duration, concurrency int) re
 	return r
 }
 
+// writeCPUProfile blocks for the duration without its fraction: the server only takes
+// whole seconds, and a longer profile would show an idle server.
+func writeCPUProfile(pprof string, duration time.Duration, path string) error {
+	response, err := http.Get(fmt.Sprintf("%s/debug/pprof/profile?seconds=%d", pprof, int(duration.Seconds())))
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	data, err := io.ReadAll(response.Body)
+	if err != nil {
+		return err
+	}
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("CPU profile: status %d: %.200s", response.StatusCode, data)
+	}
+	return os.WriteFile(path, data, 0o644)
+}
+
 // totalAlloc returns how many bytes the server has allocated since it started.
 func totalAlloc(pprof string) (uint64, error) {
 	response, err := http.Get(pprof + "/debug/pprof/allocs?debug=1")
@@ -357,8 +388,9 @@ func reason(err error) string {
 	return err.Error()
 }
 
+// percentile is the smallest value that at least the share p of all values does not exceed.
 func percentile(sorted []float64, p float64) float64 {
-	return sorted[min(len(sorted)-1, int(p*float64(len(sorted))))]
+	return sorted[max(0, int(math.Ceil(p*float64(len(sorted))))-1)]
 }
 
 func total(counts map[string]int) (sum int) {
@@ -385,44 +417,71 @@ func fingerprint(text []byte) (hash string, empty bool) {
 		// Some older endpoints return the data without an envelope.
 		_ = json.Unmarshal(text, &response.Data)
 	}
-	leaves := 0
-	canonical := canonicalize(response.Data, &leaves)
-	sum := sha256.Sum256([]byte(canonical))
-	return hex.EncodeToString(sum[:8]), leaves == 0
+	sum := sha256.Sum256([]byte(canonicalize(response.Data, false, false)))
+	return hex.EncodeToString(sum[:8]), !hasData(response.Data)
+}
+
+// hasData looks for a list with something in it. The lists of results, aggregations and
+// series have an entry for each query even when it found nothing.
+func hasData(value any) bool {
+	switch typed := value.(type) {
+	case map[string]any:
+		for key, child := range typed {
+			if !volatile[key] && key != "columns" && key != "labels" && hasData(child) {
+				return true
+			}
+		}
+	case []any:
+		for _, item := range typed {
+			if !isWrapper(item) || hasData(item) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isWrapper(value any) bool {
+	fields, ok := value.(map[string]any)
+	for _, key := range []string{"queryName", "aggregations", "series", "values"} {
+		if _, found := fields[key]; ok && found {
+			return true
+		}
+	}
+	return false
 }
 
 // volatile fields differ between two identical requests, or, like the opaque
 // nextCursor, between two versions that return the same rows.
 var volatile = map[string]bool{"meta": true, "nextCursor": true, "durationMs": true, "rowsScanned": true, "bytesScanned": true, "stepIntervals": true}
 
-func canonicalize(value any, leaves *int) string {
+// canonicalize sorts lists, except the cells of a table row and its columns: their position
+// says which belong together. Within rows all fields are data, whatever their name.
+func canonicalize(value any, inRows, ordered bool) string {
 	switch typed := value.(type) {
 	case map[string]any:
 		keys := make([]string, 0, len(typed))
 		for key := range typed {
-			if !volatile[key] {
+			if inRows || !volatile[key] {
 				keys = append(keys, key)
 			}
 		}
 		slices.Sort(keys)
 		out := "{"
 		for _, key := range keys {
-			out += strconv.Quote(key) + ":" + canonicalize(typed[key], leaves) + ","
+			out += strconv.Quote(key) + ":" + canonicalize(typed[key], inRows || key == "rows", key == "columns") + ","
 		}
 		return out + "}"
 	case []any:
 		items := make([]string, len(typed))
 		for i, item := range typed {
-			*leaves++
-			items[i] = canonicalize(item, leaves)
+			_, isRow := item.([]any)
+			items[i] = canonicalize(item, inRows, isRow)
 		}
-		slices.Sort(items)
-		out := bytes.NewBufferString("[")
-		for _, item := range items {
-			out.WriteString(item)
-			out.WriteByte(',')
+		if !ordered {
+			slices.Sort(items)
 		}
-		return out.String() + "]"
+		return "[" + strings.Join(items, ",") + "]"
 	case float64:
 		// Parallel aggregation can change the last digits of a float.
 		return strconv.FormatFloat(typed, 'g', 6, 64)

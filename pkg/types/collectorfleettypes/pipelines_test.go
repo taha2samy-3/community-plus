@@ -91,7 +91,7 @@ func TestCollectorPipeline_StatusIn(t *testing.T) {
 		"another change failed":         {pipeline, with(pipeline), with(pipeline), VersionStateFailed, VersionStateApplied, "", true},
 		"edited":                        {edited, with(pipeline), with(pipeline), VersionStateApplied, PipelineStateNotApplied, "", true},
 		"off but running":               {off, with(pipeline), with(pipeline), VersionStateApplied, PipelineStateRemoving, "", true},
-		"off, and the removal failed":   {off, without, with(pipeline), VersionStateFailed, PipelineStateRemoving, "", true},
+		"off, and the removal failed":   {off, without, with(pipeline), VersionStateFailed, PipelineStateRemovalFailed, "broken", true},
 		"off before a collector had it": {off, with(pipeline), without, VersionStatePending, PipelineStateRemoving, "", true},
 		"off":                           {off, without, without, VersionStateApplied, PipelineStateRemoving, "", false},
 	} {

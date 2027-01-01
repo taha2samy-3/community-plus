@@ -84,12 +84,14 @@ type LogProcessingRule struct {
 }
 
 type LogPreviewRequest struct {
-	Window  string              `json:"window,omitempty"`
-	Limit   int                 `json:"limit,omitempty"`
-	Service string              `json:"service,omitempty"`
-	Filter  string              `json:"filter,omitempty"`
-	Logs    []LogSample         `json:"logs,omitempty"`
-	Rules   []LogProcessingRule `json:"rules"`
+	Window  string `json:"window,omitempty"`
+	Limit   int    `json:"limit,omitempty"`
+	Service string `json:"service,omitempty"`
+	Filter  string `json:"filter,omitempty"`
+	// ClusterIDs limits the samples to these clusters. All when it is empty.
+	ClusterIDs []string            `json:"clusterIds,omitempty"`
+	Logs       []LogSample         `json:"logs,omitempty"`
+	Rules      []LogProcessingRule `json:"rules"`
 }
 
 // FilterExpression chooses the stored logs that the preview reads.

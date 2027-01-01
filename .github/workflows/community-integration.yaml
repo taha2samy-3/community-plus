@@ -127,20 +127,16 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # Runs a script of the pull request, so it can only read.
   report:
     needs: [test]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      PULL_REQUEST: ${{ github.event.pull_request.number }}
-      CAN_WRITE: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           pattern: integration-junit-*
@@ -151,8 +147,31 @@ jobs:
             --run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             --output "$RUNNER_TEMP/integration-report.md"
           cat "$RUNNER_TEMP/integration-report.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: integration-report
+          path: ${{ runner.temp }}/integration-report.md
+          retention-days: 14
+
+  # Has the write token, so it runs nothing from the pull request.
+  comment:
+    needs: [report]
+    if: >-
+      !cancelled() && needs.report.result == 'success' &&
+      github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PULL_REQUEST: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: integration-report
+          path: ${{ runner.temp }}
       - name: comment on pull request
-        if: env.PULL_REQUEST != '' && env.CAN_WRITE == 'true'
         run: |
           id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PULL_REQUEST/comments" \
             --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- community-integration -->"))) | .id' | head -n 1)
