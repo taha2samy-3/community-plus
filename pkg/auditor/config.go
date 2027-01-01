@@ -24,11 +24,20 @@ type Config struct {
 	// FlushInterval is the maximum time between export flushes.
 	FlushInterval time.Duration `mapstructure:"flush_interval"`
 
+	ClickHouse ClickHouseConfig `mapstructure:"clickhouse"`
+
 	OTLPHTTP OTLPHTTPConfig `mapstructure:"otlphttp"`
 
 	File FileConfig `mapstructure:"file"`
 
 	Kafka KafkaConfig `mapstructure:"kafka"`
+}
+
+// ClickHouseConfig holds configuration for the ClickHouse audit log exporter.
+type ClickHouseConfig struct {
+	// RetentionDays sets the ClickHouse TTL retention on signoz_audit.logs and
+	// signoz_audit.logs_resource at startup. Zero leaves existing table TTL untouched.
+	RetentionDays int `mapstructure:"retention_days"`
 }
 
 // OTLPHTTPConfig holds configuration for the OTLP HTTP exporter provider.
@@ -104,7 +113,7 @@ type RetryConfig struct {
 
 func newConfig() factory.Config {
 	return Config{
-		Provider:      "noop",
+		Provider:      "clickhouse",
 		BufferSize:    1000,
 		BatchSize:     100,
 		FlushInterval: time.Second,
@@ -150,6 +159,12 @@ func (c Config) Validate() error {
 
 	if c.BatchSize > c.BufferSize {
 		return errors.New(errors.TypeInvalidInput, errors.CodeInvalidInput, "auditor::batch_size must not exceed auditor::buffer_size")
+	}
+
+	if c.Provider == "clickhouse" {
+		if c.ClickHouse.RetentionDays < 0 {
+			return errors.New(errors.TypeInvalidInput, errors.CodeInvalidInput, "auditor::clickhouse::retention_days must be greater than or equal to 0")
+		}
 	}
 
 	if c.Provider == "otlphttp" {
