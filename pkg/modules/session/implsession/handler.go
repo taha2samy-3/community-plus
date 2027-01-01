@@ -18,6 +18,9 @@ import (
 	"github.com/gorilla/mux"
 )
 
+// browserIDCookieName names the cookie that ties an OIDC or SAML login to the browser that started it.
+const browserIDCookieName = "signoz_login_browser"
+
 type handler struct {
 	module       session.Module
 	globalConfig global.Config
@@ -43,10 +46,22 @@ func (handler *handler) GetSessionContext(rw http.ResponseWriter, req *http.Requ
 		return
 	}
 
-	sessionContext, err := handler.module.GetSessionContext(ctx, email, siteURL)
+	// Reuse the ID of an earlier login, so that logins started in two tabs both work.
+	browserID := handler.getBrowserID(req)
+	if browserID == "" {
+		browserID = authtypes.NewBrowserID()
+	}
+
+	sessionContext, err := handler.module.GetSessionContext(authtypes.NewContextWithBrowserID(ctx, browserID), email, siteURL)
 	if err != nil {
 		render.Error(rw, err)
 		return
+	}
+
+	if sessionContext.HasCallbackAuthN(authtypes.AuthNProviderOIDC) || sessionContext.HasCallbackAuthN(authtypes.AuthNProviderSAML) {
+		http.SetCookie(rw, handler.newBrowserIDCookie(browserID, req.TLS != nil || siteURL.Scheme == "https"))
+		// The login URLs work once.
+		rw.Header().Set("Cache-Control", "no-store")
 	}
 
 	render.Success(rw, http.StatusOK, sessionContext)
@@ -62,7 +77,7 @@ func (handler *handler) CreateSessionByEmailPassword(rw http.ResponseWriter, req
 		return
 	}
 
-	token, err := handler.module.CreatePasswordAuthNSession(ctx, authtypes.AuthNProviderEmailPassword, body.Email, body.Password, body.OrgID)
+	token, err := handler.module.CreatePasswordAuthNSession(ctx, authtypes.AuthNProviderEmailPassword, body.Email, body.Password, body.OrgID, body.Code)
 	if err != nil {
 		render.Error(rw, err)
 		return
@@ -90,13 +105,22 @@ func (handler *handler) CreateSessionBySAMLCallback(rw http.ResponseWriter, req 
 	ctx, cancel := context.WithTimeout(req.Context(), 15*time.Second)
 	defer cancel()
 
-	err := req.ParseForm()
-	if err != nil {
-		render.Error(rw, err)
+	req.Body = http.MaxBytesReader(rw, req.Body, maxSAMLFormBytes)
+	if err := req.ParseForm(); err != nil {
+		err = errors.New(errors.TypeInvalidInput, errors.CodeInvalidInput, "failed to read the SAML response").WithAdditional(err.Error())
+		http.Redirect(rw, req, handler.getRedirectURLFromErr(err), http.StatusSeeOther)
 		return
 	}
 
-	redirectURL, err := handler.module.CreateCallbackAuthNSession(ctx, authtypes.AuthNProviderSAML, req.Form)
+	browserID := handler.getBrowserID(req)
+	if browserID == "" && !req.PostForm.Has(samlResubmittedField) {
+		writeSAMLResubmitPage(rw, req.PostForm)
+		return
+	}
+
+	ctx = authtypes.NewContextWithBrowserID(ctx, browserID)
+
+	redirectURL, err := handler.module.CreateCallbackAuthNSession(ctx, authtypes.AuthNProviderSAML, req.PostForm)
 	if err != nil {
 		http.Redirect(rw, req, handler.getRedirectURLFromErr(err), http.StatusSeeOther)
 		return
@@ -108,6 +132,8 @@ func (handler *handler) CreateSessionBySAMLCallback(rw http.ResponseWriter, req 
 func (handler *handler) CreateSessionByOIDCCallback(rw http.ResponseWriter, req *http.Request) {
 	ctx, cancel := context.WithTimeout(req.Context(), 15*time.Second)
 	defer cancel()
+
+	ctx = authtypes.NewContextWithBrowserID(ctx, handler.getBrowserID(req))
 
 	values := req.URL.Query()
 	redirectURL, err := handler.module.CreateCallbackAuthNSession(ctx, authtypes.AuthNProviderOIDC, values)
@@ -161,6 +187,29 @@ func (handler *handler) DeleteSession(rw http.ResponseWriter, req *http.Request)
 	}
 
 	render.Success(rw, http.StatusNoContent, nil)
+}
+
+func (handler *handler) getBrowserID(req *http.Request) string {
+	cookie, err := req.Cookie(browserIDCookieName)
+	if err != nil || !authtypes.IsBrowserID(cookie.Value) {
+		return ""
+	}
+
+	return cookie.Value
+}
+
+func (handler *handler) newBrowserIDCookie(browserID string, secure bool) *http.Cookie {
+	return &http.Cookie{
+		Name:     browserIDCookieName,
+		Value:    browserID,
+		Path:     handler.globalConfig.ExternalPathTrailing(),
+		MaxAge:   int(authtypes.LoginAttemptTTL.Seconds()),
+		HttpOnly: true,
+		Secure:   secure,
+		// Lax, not Strict: the callback is a navigation that comes from the site of the provider. For the POST
+		// of SAML see writeSAMLResubmitPage.
+		SameSite: http.SameSiteLaxMode,
+	}
 }
 
 func (handler *handler) getRedirectURLFromErr(err error) string {
