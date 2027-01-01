@@ -33,6 +33,7 @@ function SourcePrometheusFields({
 			<div className={styles.formRow}>
 				<SelectField
 					label="Target discovery"
+					placeholder="Choose target discovery"
 					items={DISCOVERY_ITEMS}
 					value={values.discoveryMode}
 					onChange={(mode): void =>
