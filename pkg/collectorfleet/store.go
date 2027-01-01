@@ -9,6 +9,7 @@ import (
 	"github.com/SigNoz/signoz/pkg/types"
 	"github.com/SigNoz/signoz/pkg/types/collectorfleettypes"
 	"github.com/SigNoz/signoz/pkg/valuer"
+	"github.com/uptrace/bun"
 )
 
 type Store interface {
@@ -53,6 +54,9 @@ type Store interface {
 	CreateNextConfigVersion(ctx context.Context, ver *collectorfleettypes.CollectorConfigVersion) error
 	GetLatestConfigVersion(ctx context.Context, clusterID valuer.UUID) (*collectorfleettypes.CollectorConfigVersion, error)
 	GetConfigVersion(ctx context.Context, clusterID valuer.UUID, version int) (*collectorfleettypes.CollectorConfigVersion, error)
+	// ListConfigVersionsInUse returns what collectors of these clusters could run since start:
+	// the last version that all of them ran by then, and those sent later.
+	ListConfigVersionsInUse(ctx context.Context, clusterIDs []valuer.UUID, start time.Time) ([]collectorfleettypes.CollectorConfigVersion, error)
 	ListConfigVersions(ctx context.Context, clusterID valuer.UUID) ([]collectorfleettypes.CollectorConfigVersion, error)
 	GetLatestAppliedConfigVersion(ctx context.Context, clusterID valuer.UUID) (*collectorfleettypes.CollectorConfigVersion, error)
 	MarkConfigVersionSent(ctx context.Context, id valuer.UUID, updatedAt time.Time) error
@@ -532,6 +536,30 @@ func (s *sqlStore) ListConfigVersions(ctx context.Context, clusterID valuer.UUID
 		return nil, err
 	}
 	return versions, nil
+}
+
+func (s *sqlStore) ListConfigVersionsInUse(ctx context.Context, clusterIDs []valuer.UUID, start time.Time) ([]collectorfleettypes.CollectorConfigVersion, error) {
+	if len(clusterIDs) == 0 {
+		return nil, nil
+	}
+	db := s.sqlstore.BunDBCtx(ctx)
+	// The state changes once all collectors run a version, and sets the time.
+	applied := db.NewSelect().
+		TableExpr("collector_config_version AS earlier").
+		ColumnExpr("COALESCE(MAX(earlier.version), 0)").
+		Where("earlier.cluster_id = collector_config_version.cluster_id").
+		Where("earlier.state = ?", collectorfleettypes.VersionStateApplied).
+		Where("earlier.updated_at < ?", start)
+	var versions []collectorfleettypes.CollectorConfigVersion
+	err := db.NewSelect().
+		Model(&versions).
+		ModelTableExpr("collector_config_version").
+		ColumnExpr("collector_config_version.cluster_id, collector_config_version.yaml").
+		Where("collector_config_version.cluster_id IN (?)", bun.In(clusterIDs)).
+		Where("collector_config_version.state <> ?", collectorfleettypes.VersionStatePending).
+		Where("collector_config_version.version >= (?)", applied).
+		Scan(ctx)
+	return versions, err
 }
 
 func (s *sqlStore) GetLatestAppliedConfigVersion(ctx context.Context, clusterID valuer.UUID) (*collectorfleettypes.CollectorConfigVersion, error) {

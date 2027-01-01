@@ -288,22 +288,54 @@ func TestPreview_OnlyReadsTheChosenClusters(t *testing.T) {
 	require.NoError(t, traces())
 	assert.NotContains(t, asked, "k8s.cluster.name")
 
-	rename := func(id, name string) {
-		_, err := svc.ApplyClusterConfig(ctx, org, "u", valuer.MustNewUUID(id))
+	store := svc.(*service).store
+	// deliver is when the collectors got the settings with the current name, and nil is never.
+	rename := func(id, name string, deliver *time.Time) {
+		clusterID := valuer.MustNewUUID(id)
+		_, err := svc.ApplyClusterConfig(ctx, org, "u", clusterID)
 		require.NoError(t, err)
-		_, err = svc.UpdateCluster(ctx, org, valuer.MustNewUUID(id), &collectorfleettypes.UpdatableCluster{Name: name})
+		if deliver != nil {
+			version, err := store.GetLatestConfigVersion(ctx, clusterID)
+			require.NoError(t, err)
+			require.NoError(t, store.UpdateConfigVersionStateByID(ctx, version.ID, collectorfleettypes.VersionStateApplied, *deliver))
+		}
+		_, err = svc.UpdateCluster(ctx, org, clusterID, &collectorfleettypes.UpdatableCluster{Name: name, Labels: map[string]string{"env": "live"}})
 		require.NoError(t, err)
 	}
-	rename(ids[2], "test")
+	now := time.Now().UTC()
+	old, recent := now.Add(-48*time.Hour), now.Add(-time.Minute)
+	rename(ids[2], "test", &recent)
 	require.NoError(t, logs(ids[2]))
 	assert.Equal(t, "resource.k8s.cluster.name IN ('dev', 'test')", asked, "data from before the rename has the old name")
-	rename(ids[1], "dev")
+	rename(ids[1], "dev", &recent)
 	require.NoError(t, logs(ids[2]))
 	assert.Equal(t, "resource.k8s.cluster.name IN ('test')", asked, "the name belongs to another cluster now")
 	resp, err := svc.PreviewLogsRules(ctx, org, &collectorfleettypes.LogPreviewRequest{ClusterIDs: ids[1:2], Rules: []collectorfleettypes.LogProcessingRule{{Type: collectorfleettypes.LogRuleRedactAttribute, Key: "k"}}})
 	require.NoError(t, err)
 	assert.Equal(t, "resource.k8s.cluster.name IN ('dev', 'prod-us')", asked)
 	assert.Equal(t, []string{"Another cluster had the name dev in this time range, so some of this data can be from there."}, resp.Notes)
+
+	rename(ids[0], "never", nil)
+	rename(ids[0], "first", nil)
+	require.NoError(t, logs(ids[0]))
+	assert.Equal(t, "resource.k8s.cluster.name IN ('first')", asked, "no collector got the other names")
+	rename(ids[0], "second", &old)
+	rename(ids[0], "third", &recent)
+	require.NoError(t, logs(ids[0]))
+	assert.Equal(t, "resource.k8s.cluster.name IN ('first', 'second', 'third')", asked, "the first name was in use when the time range began")
+	rename(ids[0], "fourth", &old)
+	require.NoError(t, logs(ids[0]))
+	assert.Equal(t, "resource.k8s.cluster.name IN ('fourth', 'third')", asked, "the earlier names were gone when the time range began")
+
+	svc.SetQuerier(&queriertest.MockQuerier{QueryRangeFunc: func(context.Context, valuer.UUID, *qbtypes.QueryRangeRequest) (*qbtypes.QueryRangeResponse, error) {
+		return makeTSResp([]*qbtypes.TimeSeries{{
+			Labels: []*qbtypes.Label{promLabel("__name__", "up"), promLabel("env", "live"), promLabel("pod", "a"), promLabel("k8s.cluster.name", "third")},
+			Values: []*qbtypes.TimeSeriesValue{{Timestamp: now.UnixMilli(), Value: 1}},
+		}}), nil
+	}})
+	kept, err := svc.PreviewMetricsRules(ctx, org, &collectorfleettypes.MetricPreviewRequest{Rules: []collectorfleettypes.MetricProcessingRule{{Type: collectorfleettypes.MetricRuleKeepLabel, Label: "^job$"}}})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"env": "live", "k8s.cluster.name": "third"}, kept.Diffs[0].After.Labels, "the labels of the cluster stay under its former name")
 
 	unknown := valuer.GenerateUUID().StringValue()
 	require.Error(t, metrics(unknown))
