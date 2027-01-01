@@ -99,3 +99,39 @@ func TestTraceRules_YAMLKeepsTheScope(t *testing.T) {
 		`delete_key(span.attributes, "k")`,
 	}, processors[0].Config["trace_statements"])
 }
+
+func TestTraceSample_ChoosesTheSameTracesAsTheCollector(t *testing.T) {
+	// What tail_sampling of collector 0.167.0 kept at 12.5%.
+	assert.True(t, inTraceSample("d23f0824128b2f330c5c7fd0a6a3a450", 12.5))
+	assert.False(t, inTraceSample("6513270e269e0d37f2a74de452e6b438", 12.5))
+	assert.False(t, inTraceSample("9531985d5d9dc9f81818e811892f902b", 12.5))
+	assert.True(t, inTraceSample("6513270e269e0d37f2a74de452e6b438", 100))
+}
+
+func TestTailSample_RoundsTheDurationUp(t *testing.T) {
+	rules := []TraceProcessingRule{{Type: TraceRuleTailSample, MinDurationMs: 1.5}}
+	resp, err := SimulateTracesPreview([]TraceSampleSpan{{TraceID: "a", DurationMs: 1.6}, {TraceID: "b", DurationMs: 2}}, rules, SampleSourceProvided)
+	require.NoError(t, err)
+	assert.True(t, resp.Diffs[0].Dropped)
+	assert.False(t, resp.Diffs[1].Dropped)
+	assert.Contains(t, resp.GeneratedYAML, "threshold_ms: 2")
+}
+
+func TestMetricRules_WithANameLeaveTheResourceAlone(t *testing.T) {
+	samples := []MetricSample{{Name: "http_requests", Labels: map[string]string{"service.name": "pay", "path": "/"}}}
+	rule := func(label, match string) []MetricProcessingRule {
+		return []MetricProcessingRule{{Type: MetricRuleDropLabel, Label: label, Match: match}}
+	}
+	for _, tc := range []struct {
+		label, match string
+		left         map[string]string
+	}{
+		{"service.name", "^http_", map[string]string{"service.name": "pay", "path": "/"}},
+		{"service.name", "", map[string]string{"path": "/"}},
+		{"path", "^http_", map[string]string{"service.name": "pay"}},
+	} {
+		resp, err := SimulateMetricsPreview(samples, rule(tc.label, tc.match), SampleSourceProvided)
+		require.NoError(t, err)
+		assert.Equal(t, tc.left, resp.Diffs[0].After.Labels)
+	}
+}

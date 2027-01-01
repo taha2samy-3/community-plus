@@ -16,7 +16,7 @@ interface ApplyBarProps {
 	isAdmin: boolean;
 }
 
-/** Sends the saved settings to every cluster that does not run them. */
+/** Sends the saved settings to the clusters that do not run them. */
 function ApplyBar({ clusters, isAdmin }: ApplyBarProps): JSX.Element | null {
 	const { mutateAsync: apply, isLoading } = useCollectorMutation(
 		(targets: CollectorCluster[]) =>
@@ -40,31 +40,18 @@ function ApplyBar({ clusters, isAdmin }: ApplyBarProps): JSX.Element | null {
 		);
 	}
 
-	const waiting = clusters.filter(({ unappliedChanges }) => unappliedChanges);
-	const failed = clusters.filter(
+	const targets = clusters.filter(
 		({ unappliedChanges, configState }) =>
-			!unappliedChanges && configState === 'failed',
+			unappliedChanges || configState === 'failed',
 	);
-	const targets = [...waiting, ...failed];
 	if (targets.length === 0) {
 		return null;
 	}
 
-	const names = (items: CollectorCluster[]): string =>
-		items.map(({ name }) => name).join(', ');
-
-	const message = [
-		waiting.length > 0 &&
-			`Saved collector settings are not applied yet in: ${names(waiting)}.`,
-		failed.length > 0 && `The last settings failed in: ${names(failed)}.`,
-	]
-		.filter(Boolean)
-		.join(' ');
-
-	const handleApply = async (): Promise<void> => {
-		const results = await apply(targets);
+	const handleApply = async (chosen: CollectorCluster[]): Promise<void> => {
+		const results = await apply(chosen);
 		results.forEach((result, index) => {
-			const { name } = targets[index];
+			const { name } = chosen[index];
 			if (result.status === 'rejected') {
 				toast.danger(
 					`${name}: ${getErrorMessage(result.reason, 'the changes could not be applied.')}`,
@@ -82,25 +69,64 @@ function ApplyBar({ clusters, isAdmin }: ApplyBarProps): JSX.Element | null {
 
 	return (
 		<Callout
-			color={failed.length > 0 ? 'danger' : 'warning'}
+			color={
+				targets.some(({ unappliedChanges }) => !unappliedChanges)
+					? 'danger'
+					: 'warning'
+			}
 			size="sm"
 			icon={<CircleAlert />}
 			testId="pipelines-apply-bar"
 		>
-			<div className={styles.toolbar}>
-				<span>{message}</span>
-				{isAdmin && (
-					<Button
-						variant="solid"
-						color="primary"
-						size="sm"
-						loading={isLoading}
-						onClick={handleApply}
-						testId="pipelines-apply"
-					>
-						{waiting.length > 0 ? 'Apply' : 'Retry'}
-					</Button>
-				)}
+			<div className={styles.stack}>
+				<div className={styles.toolbar}>
+					<span>
+						Apply sends everything that is saved for a cluster, also its sources and
+						its other pipelines.{' '}
+						<AppLink
+							to={ROUTES.COLLECTORS}
+							className={styles.link}
+							data-testid="pipelines-review"
+						>
+							See the clusters
+						</AppLink>
+					</span>
+					{isAdmin && targets.length > 1 && (
+						<Button
+							variant="outlined"
+							color="secondary"
+							size="sm"
+							loading={isLoading}
+							onClick={(): Promise<void> => handleApply(targets)}
+							testId="pipelines-apply-all"
+						>
+							Apply to all {targets.length} clusters
+						</Button>
+					)}
+				</div>
+				{targets.map((target) => (
+					<div key={target.id} className={styles.toolbar}>
+						<span data-testid={`pipelines-waiting-${target.name}`}>
+							{`${target.name}: ${
+								target.unappliedChanges
+									? 'saved changes are not applied yet'
+									: 'the last settings failed'
+							}`}
+						</span>
+						{isAdmin && (
+							<Button
+								variant="solid"
+								color="primary"
+								size="sm"
+								loading={isLoading}
+								onClick={(): Promise<void> => handleApply([target])}
+								testId={`pipelines-apply-${target.name}`}
+							>
+								{target.unappliedChanges ? 'Apply' : 'Retry'}
+							</Button>
+						)}
+					</div>
+				))}
 			</div>
 		</Callout>
 	);

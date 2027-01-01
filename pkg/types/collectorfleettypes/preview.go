@@ -1,9 +1,11 @@
 package collectorfleettypes
 
 import (
+	"encoding/hex"
 	"fmt"
 	"hash/fnv"
 	"math"
+	"math/big"
 	"regexp"
 	"slices"
 	"sort"
@@ -264,6 +266,10 @@ func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule
 					continue
 				}
 				if _, ok := cur.Labels[r.Label]; ok {
+					if cr.nameRe != nil && isResourceLabel(r.Label) {
+						changes = append(changes, fmt.Sprintf("%s stays, it belongs to the resource", r.Label))
+						continue
+					}
 					delete(cur.Labels, r.Label)
 					changes = append(changes, fmt.Sprintf("removed label %s", r.Label))
 				}
@@ -284,6 +290,10 @@ func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule
 					continue
 				}
 				if val, ok := cur.Labels[r.Label]; ok {
+					if cr.nameRe != nil && isResourceLabel(r.Label) {
+						changes = append(changes, fmt.Sprintf("%s stays, it belongs to the resource", r.Label))
+						continue
+					}
 					delete(cur.Labels, r.Label)
 					if cur.Labels == nil {
 						cur.Labels = map[string]string{}
@@ -363,7 +373,15 @@ func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule
 
 const metricMergeNote = "Some series now have the same labels. Collectors do not add their values together, so charts of these series can be wrong."
 
-const metricResourceNote = "A rule with a metric name does not change labels of the whole resource, such as service.name, because other metrics share them."
+const metricResourceNote = "A rule with a metric name does not change labels of the whole resource, because other metrics share them. The preview knows the standard ones, such as service.name and k8s.pod.name, so a label that your apps add to the resource can look changed here and stay."
+
+var resourceLabelPrefixes = []string{"service.", "k8s.", "host.", "container.", "cloud.", "os.", "process.", "telemetry.", "deployment."}
+
+// isResourceLabel goes by the OpenTelemetry names, because stored series do not tell a
+// resource label from a label of the data point.
+func isResourceLabel(label string) bool {
+	return slices.ContainsFunc(resourceLabelPrefixes, func(prefix string) bool { return strings.HasPrefix(label, prefix) })
+}
 
 // MetricRuleProcessors returns the collector processors that do what the rules say, in the
 // order in which they must run.
@@ -708,13 +726,18 @@ func sampleTrace(spans []TraceSampleSpan, policies []TraceProcessingRule) (strin
 		switch {
 		case p.KeepErrors && hasError:
 			return "kept: trace with an error", true
-		case p.MinDurationMs > 0 && durationMs >= p.MinDurationMs:
-			return fmt.Sprintf("kept: slow trace (>= %.0f ms)", p.MinDurationMs), true
-		case p.SamplePercent > 0 && traceHashBucket(spans[0].TraceID, spans[0].SpanID) < p.SamplePercent:
-			return fmt.Sprintf("kept: sampled (%.0f%%)", p.SamplePercent), true
+		case p.MinDurationMs > 0 && durationMs >= float64(latencyThresholdMs(p)):
+			return fmt.Sprintf("kept: slow trace (>= %d ms)", latencyThresholdMs(p)), true
+		case p.SamplePercent > 0 && inTraceSample(spans[0].TraceID, p.SamplePercent):
+			return fmt.Sprintf("kept: sampled (%g%%)", p.SamplePercent), true
 		}
 	}
 	return "dropped by tail_sample", false
+}
+
+// latencyThresholdMs rounds up, because collectors only take whole milliseconds.
+func latencyThresholdMs(r TraceProcessingRule) int64 {
+	return int64(math.Ceil(r.MinDurationMs))
 }
 
 // spanCondition is the OTTL form of spanMatches. Empty when the rule covers every span.
@@ -777,7 +800,7 @@ func TraceRuleProcessors(rules []TraceProcessingRule) []NamedProcessor {
 				tailPolicies = append(tailPolicies, map[string]any{
 					"name":    fmt.Sprintf("slow-%d", i+1),
 					"type":    "latency",
-					"latency": map[string]any{"threshold_ms": int64(math.Ceil(r.MinDurationMs))},
+					"latency": map[string]any{"threshold_ms": latencyThresholdMs(r)},
 				})
 			}
 			if r.SamplePercent > 0 {
@@ -845,12 +868,15 @@ func metricSeriesKey(s MetricSample) string {
 	return b.String()
 }
 
-func traceHashBucket(traceID, spanID string) float64 {
-	id := traceID
-	if id == "" {
-		id = spanID
+// inTraceSample decides like the probabilistic policy of the tail_sampling processor.
+func inTraceSample(traceID string, percent float64) bool {
+	id, err := hex.DecodeString(traceID)
+	if err != nil {
+		id = []byte(traceID)
 	}
 	h := fnv.New64a()
-	_, _ = h.Write([]byte(id))
-	return float64(h.Sum64()%10000) / 100.0
+	_, _ = h.Write([]byte("default-hash-seed"))
+	_, _ = h.Write(id)
+	threshold, _ := new(big.Float).Mul(new(big.Float).SetUint64(math.MaxUint64), big.NewFloat(percent/100)).Uint64()
+	return h.Sum64() <= threshold
 }

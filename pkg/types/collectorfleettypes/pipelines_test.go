@@ -3,6 +3,7 @@ package collectorfleettypes
 import (
 	"testing"
 
+	"github.com/SigNoz/signoz/pkg/types"
 	"github.com/SigNoz/signoz/pkg/valuer"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -65,19 +66,39 @@ func TestBuildClusterCollectorYAML_RunsThePipelinesOfTheCluster(t *testing.T) {
 	assert.Equal(t, []string{"memory_limiter", "resource/cluster", "batch"}, doc.Service.Pipelines["logs"].Processors)
 }
 
-func TestSameSignalRules(t *testing.T) {
-	build := func(cluster CollectorCluster, rules ClusterRules) string {
-		raw, _, err := BuildClusterCollectorYAML(cluster, nil, rules, nil)
-		require.NoError(t, err)
-		return raw
+func TestCollectorPipeline_StatusIn(t *testing.T) {
+	pipeline := CollectorPipeline{Identifiable: types.Identifiable{ID: valuer.GenerateUUID()}, Rules: "[1]", Enabled: true, AllClusters: true}
+	off := pipeline
+	off.Enabled = false
+	edited := pipeline
+	edited.Rules = "[2]"
+	with := func(p CollectorPipeline) *CollectorConfigVersion {
+		return &CollectorConfigVersion{Pipelines: map[string]string{p.ID.StringValue(): p.Revision()}}
 	}
-	plain := build(CollectorCluster{Name: "prod"}, ClusterRules{})
-	relabelled := build(CollectorCluster{Name: "prod", Labels: map[string]string{"region": "eu"}}, ClusterRules{})
-	metrics := build(CollectorCluster{Name: "prod"}, ClusterRules{Metrics: []MetricProcessingRule{{Type: MetricRuleDropMetric, Match: "a"}}})
-	other := build(CollectorCluster{Name: "prod"}, ClusterRules{Metrics: []MetricProcessingRule{{Type: MetricRuleDropMetric, Match: "b"}}})
+	without := &CollectorConfigVersion{}
 
-	assert.True(t, SameSignalRules(plain, relabelled, PipelineSignalMetrics))
-	assert.False(t, SameSignalRules(plain, metrics, PipelineSignalMetrics))
-	assert.False(t, SameSignalRules(metrics, other, PipelineSignalMetrics))
-	assert.True(t, SameSignalRules(plain, metrics, PipelineSignalTraces))
+	for name, tc := range map[string]struct {
+		pipeline        CollectorPipeline
+		latest, running *CollectorConfigVersion
+		rollout         string
+		state, failure  string
+		shown           bool
+	}{
+		"never applied":                 {pipeline, nil, nil, "", PipelineStateNotApplied, "", true},
+		"waits":                         {pipeline, with(pipeline), without, VersionStateSent, VersionStateSent, "broken", true},
+		"failed":                        {pipeline, with(pipeline), without, VersionStateFailed, VersionStateFailed, "broken", true},
+		"another change failed":         {pipeline, with(pipeline), with(pipeline), VersionStateFailed, VersionStateApplied, "", true},
+		"edited":                        {edited, with(pipeline), with(pipeline), VersionStateApplied, PipelineStateNotApplied, "", true},
+		"off but running":               {off, with(pipeline), with(pipeline), VersionStateApplied, PipelineStateRemoving, "", true},
+		"off, and the removal failed":   {off, without, with(pipeline), VersionStateFailed, PipelineStateRemoving, "", true},
+		"off before a collector had it": {off, with(pipeline), without, VersionStatePending, PipelineStateRemoving, "", true},
+		"off":                           {off, without, without, VersionStateApplied, PipelineStateRemoving, "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			status, shown := tc.pipeline.StatusIn(PipelineRollout{Latest: tc.latest, Running: tc.running, State: tc.rollout, Error: "broken"})
+			assert.Equal(t, tc.shown, shown)
+			assert.Equal(t, tc.state, status.State)
+			assert.Equal(t, tc.failure, status.Error)
+		})
+	}
 }

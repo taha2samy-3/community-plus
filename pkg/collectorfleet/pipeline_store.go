@@ -2,6 +2,7 @@ package collectorfleet
 
 import (
 	"context"
+	"database/sql"
 	"slices"
 
 	"github.com/SigNoz/signoz/pkg/errors"
@@ -47,9 +48,29 @@ func (s *sqlStore) ListPipelines(ctx context.Context, orgID valuer.UUID, signal 
 
 // UpdatePipeline leaves the position alone, which another request may have changed.
 func (s *sqlStore) UpdatePipeline(ctx context.Context, pipeline *collectorfleettypes.CollectorPipeline) error {
-	_, err := s.sqlstore.BunDBCtx(ctx).NewUpdate().Model(pipeline).ExcludeColumn("position").Where("org_id = ?", pipeline.OrgID).Where("id = ?", pipeline.ID).Exec(ctx)
+	result, err := s.sqlstore.BunDBCtx(ctx).NewUpdate().Model(pipeline).ExcludeColumn("position").Where("org_id = ?", pipeline.OrgID).Where("id = ?", pipeline.ID).Exec(ctx)
 	if err != nil {
 		return s.sqlstore.WrapAlreadyExistsErrf(err, errors.CodeAlreadyExists, "pipeline %q already exists", pipeline.Name)
+	}
+	return checkPipelineUpdated(result, pipeline)
+}
+
+func (s *sqlStore) SwitchPipeline(ctx context.Context, pipeline *collectorfleettypes.CollectorPipeline) error {
+	result, err := s.sqlstore.BunDBCtx(ctx).NewUpdate().Model(pipeline).Column("enabled", "updated_by", "updated_at").Where("org_id = ?", pipeline.OrgID).Where("id = ?", pipeline.ID).Exec(ctx)
+	if err != nil {
+		return err
+	}
+	return checkPipelineUpdated(result, pipeline)
+}
+
+// checkPipelineUpdated finds out that another request deleted the pipeline after it was read.
+func checkPipelineUpdated(result sql.Result, pipeline *collectorfleettypes.CollectorPipeline) error {
+	updated, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if updated == 0 {
+		return errors.NewNotFoundf(errors.CodeNotFound, "pipeline %q not found", pipeline.Name)
 	}
 	return nil
 }

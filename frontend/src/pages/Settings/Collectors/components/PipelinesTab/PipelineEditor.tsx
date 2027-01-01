@@ -7,7 +7,7 @@ import type {
 	PipelineSignal,
 } from 'api/collectors';
 
-import { METRIC_RULES, TRACE_RULES } from '../../constants';
+import { METRIC_RULES, RULE_ORDER, TRACE_RULES } from '../../constants';
 import { usePipelineForm } from '../../hooks/usePipelineForm';
 import { toMetricRule, toTraceRule } from '../../utils';
 import ErrorCallout from '../ErrorCallout';
@@ -125,6 +125,7 @@ function PipelineEditor({
 				</div>
 			)}
 			<div className={styles.card}>
+				<Text>{RULE_ORDER[signal]}</Text>
 				{signal === 'metrics' ? (
 					<RuleList definitions={METRIC_RULES} drafts={metricDrafts} />
 				) : (

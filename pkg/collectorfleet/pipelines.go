@@ -2,6 +2,7 @@ package collectorfleet
 
 import (
 	"context"
+	"slices"
 
 	"github.com/SigNoz/signoz/pkg/errors"
 	"github.com/SigNoz/signoz/pkg/types"
@@ -17,7 +18,7 @@ func (s *service) ListPipelines(ctx context.Context, orgID valuer.UUID, signal s
 	if err != nil {
 		return nil, err
 	}
-	return s.describePipelines(ctx, orgID, signal, pipelines)
+	return s.describePipelines(ctx, orgID, pipelines)
 }
 
 func (s *service) CreatePipeline(ctx context.Context, orgID valuer.UUID, user string, req *collectorfleettypes.PostablePipeline) (*collectorfleettypes.GettablePipeline, error) {
@@ -52,6 +53,31 @@ func (s *service) UpdatePipeline(ctx context.Context, orgID, id valuer.UUID, use
 	pipeline.UpdatedBy = user
 	pipeline.UpdatedAt = s.now()
 	if err := s.store.UpdatePipeline(ctx, pipeline); err != nil {
+		return nil, err
+	}
+	return s.describePipeline(ctx, pipeline)
+}
+
+func (s *service) SwitchPipeline(ctx context.Context, orgID, id valuer.UUID, user string, enabled bool) (*collectorfleettypes.GettablePipeline, error) {
+	pipeline, err := s.store.GetPipeline(ctx, orgID, id)
+	if err != nil {
+		return nil, err
+	}
+	if enabled && !pipeline.AllClusters {
+		clusters, err := s.store.ListClusters(ctx, orgID)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(clusters, func(c collectorfleettypes.CollectorCluster) bool {
+			return slices.Contains(pipeline.ClusterIDs, c.ID.StringValue())
+		}) {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "the clusters of this pipeline were deleted, so choose others first")
+		}
+	}
+	pipeline.Enabled = enabled
+	pipeline.UpdatedBy = user
+	pipeline.UpdatedAt = s.now()
+	if err := s.store.SwitchPipeline(ctx, pipeline); err != nil {
 		return nil, err
 	}
 	return s.describePipeline(ctx, pipeline)
@@ -92,33 +118,36 @@ func (s *service) setPipeline(ctx context.Context, pipeline *collectorfleettypes
 }
 
 func (s *service) describePipeline(ctx context.Context, pipeline *collectorfleettypes.CollectorPipeline) (*collectorfleettypes.GettablePipeline, error) {
-	views, err := s.describePipelines(ctx, pipeline.OrgID, pipeline.Signal, []collectorfleettypes.CollectorPipeline{*pipeline})
+	views, err := s.describePipelines(ctx, pipeline.OrgID, []collectorfleettypes.CollectorPipeline{*pipeline})
 	if err != nil {
 		return nil, err
 	}
 	return &views[0], nil
 }
 
-// describePipelines adds what became of the rules of a signal in each cluster that runs them.
-func (s *service) describePipelines(ctx context.Context, orgID valuer.UUID, signal string, pipelines []collectorfleettypes.CollectorPipeline) ([]collectorfleettypes.GettablePipeline, error) {
+// describePipelines adds what became of each pipeline in the clusters that run it.
+func (s *service) describePipelines(ctx context.Context, orgID valuer.UUID, pipelines []collectorfleettypes.CollectorPipeline) ([]collectorfleettypes.GettablePipeline, error) {
+	views := make([]collectorfleettypes.GettablePipeline, len(pipelines))
+	if len(pipelines) == 0 {
+		return views, nil
+	}
 	clusters, err := s.store.ListClusters(ctx, orgID)
 	if err != nil {
 		return nil, err
 	}
-	statuses := make([]collectorfleettypes.PipelineClusterStatus, len(clusters))
+	rollouts := make([]collectorfleettypes.PipelineRollout, len(clusters))
 	known := make(map[string]struct{}, len(clusters))
 	for i, cluster := range clusters {
 		known[cluster.ID.StringValue()] = struct{}{}
-		if statuses[i], err = s.signalStatus(ctx, cluster, signal); err != nil {
+		if rollouts[i], err = s.pipelineRollout(ctx, cluster); err != nil {
 			return nil, err
 		}
 	}
-	views := make([]collectorfleettypes.GettablePipeline, len(pipelines))
 	for i, pipeline := range pipelines {
 		used := []collectorfleettypes.PipelineClusterStatus{}
-		for j, cluster := range clusters {
-			if pipeline.RunsIn(cluster.ID) {
-				used = append(used, statuses[j])
+		for _, rollout := range rollouts {
+			if status, ok := pipeline.StatusIn(rollout); ok {
+				used = append(used, status)
 			}
 		}
 		if views[i], err = pipeline.ToGettable(used, known); err != nil {
@@ -128,48 +157,43 @@ func (s *service) describePipelines(ctx context.Context, orgID valuer.UUID, sign
 	return views, nil
 }
 
-func (s *service) signalStatus(ctx context.Context, cluster collectorfleettypes.CollectorCluster, signal string) (collectorfleettypes.PipelineClusterStatus, error) {
-	status := collectorfleettypes.PipelineClusterStatus{
-		ClusterID:   cluster.ID,
-		ClusterName: cluster.Name,
-		State:       collectorfleettypes.PipelineStateNotApplied,
-	}
+func (s *service) pipelineRollout(ctx context.Context, cluster collectorfleettypes.CollectorCluster) (collectorfleettypes.PipelineRollout, error) {
+	rollout := collectorfleettypes.PipelineRollout{Cluster: cluster}
 	latest, err := s.store.GetLatestConfigVersion(ctx, cluster.ID)
 	if err != nil {
 		if errors.Ast(err, errors.TypeNotFound) {
-			return status, nil
+			return rollout, nil
 		}
-		return status, err
-	}
-	sources, err := s.store.ListEnabledSourcesForCluster(ctx, cluster.ID)
-	if err != nil {
-		return status, err
-	}
-	wanted, _, err := s.renderClusterConfig(ctx, cluster, sources)
-	if err != nil {
-		// Apply reports the same problem. It must not hide the pipelines.
-		status.Error = err.Error()
-		return status, nil
-	}
-	if !collectorfleettypes.SameSignalRules(latest.YAML, wanted, signal) {
-		return status, nil
+		return rollout, err
 	}
 	instances, err := s.store.ListInstancesByCluster(ctx, cluster.ID)
 	if err != nil {
-		return status, err
+		return rollout, err
 	}
-	status.State = latest.RolloutState(instances, s.now(), s.staleAfter)
-	if status.State != collectorfleettypes.VersionStateFailed {
-		return status, nil
+	rollout.Latest = latest
+	rollout.State = latest.RolloutState(instances, s.now(), s.staleAfter)
+	if rollout.State == collectorfleettypes.VersionStateApplied {
+		rollout.Running = latest
+		return rollout, nil
+	}
+	applied, err := s.store.GetLatestAppliedConfigVersion(ctx, cluster.ID)
+	if err != nil && !errors.Ast(err, errors.TypeNotFound) {
+		return rollout, err
+	}
+	if applied != nil && applied.ID != latest.ID {
+		rollout.Running = applied
+	}
+	if rollout.State != collectorfleettypes.VersionStateFailed {
+		return rollout, nil
 	}
 	for _, instance := range instances {
 		if instance.ConfigHash != latest.DeliveryHash() || instance.SettingsState() != collectorfleettypes.VersionStateFailed {
 			continue
 		}
-		if status.Error = instance.ConfigError; status.Error == "" {
-			status.Error = instance.LastError
+		if rollout.Error = instance.ConfigError; rollout.Error == "" {
+			rollout.Error = instance.LastError
 		}
 		break
 	}
-	return status, nil
+	return rollout, nil
 }

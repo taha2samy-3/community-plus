@@ -567,6 +567,12 @@ func (fakeConnection) Send(_ context.Context, msg *protobufs.ServerToAgent) erro
 	return err
 }
 
+type brokenInstances struct{ Store }
+
+func (brokenInstances) ListInstancesByCluster(context.Context, valuer.UUID) ([]collectorfleettypes.CollectorInstance, error) {
+	return nil, errors.NewInternalf(errors.CodeInternal, "database is gone")
+}
+
 func TestOpAMP_RejectedConfigIsNotSentAgain(t *testing.T) {
 	ctx := t.Context()
 	svc, _, org, _ := newTestFleet(t)
@@ -617,6 +623,22 @@ func TestOpAMP_RejectedConfigIsNotSentAgain(t *testing.T) {
 		assert.Nil(t, report(on, old, protobufs.RemoteConfigStatuses_RemoteConfigStatuses_APPLIED, "").GetRemoteConfig(), name)
 		assert.Equal(t, collectorfleettypes.VersionStateFailed, state(), name)
 	}
+
+	silent := &protobufs.AgentToServer{InstanceUid: rawUID, AgentDescription: &protobufs.AgentDescription{}}
+	for name, isHTTP := range map[string]bool{"connection": false, "polling": true} {
+		assert.Nil(t, fleet.onMessage(ctx, &opampSession{cluster: cluster, isHTTP: isHTTP}, fakeConnection{}, silent).GetRemoteConfig(), "a %s that does not report its config", name)
+	}
+
+	working := fleet.store
+	fleet.store = brokenInstances{working}
+	unknown := report(&opampSession{cluster: cluster}, old, protobufs.RemoteConfigStatuses_RemoteConfigStatuses_APPLIED, "")
+	fleet.store = working
+	assert.Nil(t, unknown.GetRemoteConfig(), "the database cannot tell that the config was rejected")
+	assert.Zero(t, unknown.GetFlags(), "the collector would answer at once, again and again")
+	recovered := fleet.onMessage(ctx, &opampSession{cluster: cluster}, fakeConnection{}, silent)
+	assert.Equal(t, uint64(protobufs.ServerToAgentFlags_ServerToAgentFlags_ReportFullState), recovered.GetFlags())
+	assert.Zero(t, report(&opampSession{cluster: cluster}, old, protobufs.RemoteConfigStatuses_RemoteConfigStatuses_APPLIED, "").GetFlags())
+	assert.Equal(t, collectorfleettypes.VersionStateFailed, state())
 
 	_, err = svc.ApplyClusterConfig(ctx, org, "admin", created.ID)
 	require.NoError(t, err)

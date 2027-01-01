@@ -72,6 +72,74 @@ func TestPipelines_ShowWhatBecameOfThemInEachCluster(t *testing.T) {
 	assert.Empty(t, list[0].Clusters, "a pipeline of a deleted cluster must not move to the others")
 }
 
+func TestPipelines_StateIsTheOneOfThePipeline(t *testing.T) {
+	svc, _, org, _ := newTestFleet(t)
+	ctx := t.Context()
+	fleet := svc.(*service)
+	prod, err := svc.CreateCluster(ctx, org, &collectorfleettypes.PostableCluster{Name: "prod", DataEndpoint: "http://ingest:4318"})
+	require.NoError(t, err)
+	create := func(name string) valuer.UUID {
+		created, err := svc.CreatePipeline(ctx, org, "u", &collectorfleettypes.PostablePipeline{Signal: "metrics", UpdatablePipeline: collectorfleettypes.UpdatablePipeline{
+			Name: name, Enabled: true, ClusterIDs: []string{prod.ID.StringValue()},
+			MetricRules: []collectorfleettypes.MetricProcessingRule{{Type: collectorfleettypes.MetricRuleDropMetric, Match: name}},
+		}})
+		require.NoError(t, err)
+		return created.ID
+	}
+	applyAndReport := func(state string) {
+		_, err := svc.ApplyClusterConfig(ctx, org, "u", prod.ID)
+		require.NoError(t, err)
+		latest, err := fleet.store.GetLatestConfigVersion(ctx, prod.ID)
+		require.NoError(t, err)
+		require.NoError(t, fleet.store.UpsertInstance(ctx, InstanceHeartbeat{
+			ClusterID: prod.ID, InstanceUID: "one", State: collectorfleettypes.StateConnected, HasHealth: true,
+			ConfigHash: latest.DeliveryHash(), ConfigState: state, SeenAt: time.Now().UTC(),
+		}))
+		require.NoError(t, fleet.refreshConfigVersionState(ctx, prod.ID))
+	}
+	states := func() []string {
+		list, err := svc.ListPipelines(ctx, org, "metrics")
+		require.NoError(t, err)
+		var out []string
+		for _, pipeline := range list {
+			state := "none"
+			if len(pipeline.Clusters) > 0 {
+				state = pipeline.Clusters[0].State
+			}
+			out = append(out, state)
+		}
+		return out
+	}
+
+	first := create("first")
+	applyAndReport(collectorfleettypes.VersionStateApplied)
+	second := create("second")
+	assert.Equal(t, []string{"applied", "not_applied"}, states())
+	applyAndReport(collectorfleettypes.VersionStateFailed)
+	assert.Equal(t, []string{"applied", "failed"}, states())
+
+	_, err = svc.SwitchPipeline(ctx, org, second, "u", false)
+	require.NoError(t, err)
+	off, err := svc.SwitchPipeline(ctx, org, first, "switcher", false)
+	require.NoError(t, err)
+	assert.Equal(t, "switcher", off.UpdatedBy)
+	assert.Equal(t, []string{"removing", "none"}, states(), "collectors still run the first one")
+	applyAndReport(collectorfleettypes.VersionStateApplied)
+	assert.Equal(t, []string{"none", "none"}, states())
+
+	require.NoError(t, svc.DeleteCluster(ctx, org, prod.ID))
+	_, err = svc.SwitchPipeline(ctx, org, first, "u", false)
+	require.NoError(t, err, "a pipeline without clusters can be turned off")
+	_, err = svc.SwitchPipeline(ctx, org, first, "u", true)
+	require.Error(t, err)
+
+	pipeline, err := fleet.store.GetPipeline(ctx, org, first)
+	require.NoError(t, err)
+	require.NoError(t, svc.DeletePipeline(ctx, org, first))
+	require.Error(t, fleet.store.UpdatePipeline(ctx, pipeline), "deleted by another request")
+	require.Error(t, fleet.store.SwitchPipeline(ctx, pipeline))
+}
+
 func TestPipelines_Order(t *testing.T) {
 	svc, _, org, _ := newTestFleet(t)
 	ctx := t.Context()

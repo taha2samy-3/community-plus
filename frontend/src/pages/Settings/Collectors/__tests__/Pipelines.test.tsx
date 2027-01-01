@@ -131,8 +131,8 @@ describe('SignalPipelines', () => {
 		);
 	});
 
-	it('shows where a pipeline failed and keeps its rules when it is turned off', async () => {
-		api.updatePipeline.mockResolvedValue(pipeline);
+	it('shows where a pipeline failed and changes nothing else when it is turned off', async () => {
+		api.switchPipeline.mockResolvedValue(pipeline);
 		asAdmin();
 
 		expect(
@@ -143,31 +143,72 @@ describe('SignalPipelines', () => {
 
 		await user.click(screen.getByRole('switch'));
 		await waitFor(() =>
-			expect(api.updatePipeline).toHaveBeenCalledWith(
-				'p1',
-				expect.objectContaining({
-					enabled: false,
-					metricRules: pipeline.metricRules,
-					allClusters: true,
-				}),
-			),
+			expect(api.switchPipeline).toHaveBeenCalledWith('p1', false),
 		);
+		expect(api.updatePipeline).not.toHaveBeenCalled();
 	});
 
-	it('applies to the clusters that do not have the saved settings', async () => {
+	it('shows where a pipeline that is off still runs', async () => {
+		api.listPipelines.mockResolvedValue([
+			{
+				...pipeline,
+				enabled: false,
+				clusters: [{ clusterId: 'c1', clusterName: 'prod-eu', state: 'removing' }],
+			},
+		]);
+		asAdmin();
+
+		expect(
+			await screen.findByTestId('pipeline-state-no-pods-prod-eu'),
+		).toHaveTextContent('Runs until you apply');
+	});
+
+	it('hides a result when the rules change', async () => {
+		api.previewMetricsRules.mockResolvedValue({
+			sampleSource: 'live',
+			beforeCount: 1,
+			afterCount: 1,
+			droppedCount: 0,
+			uniqueSeriesBefore: 1,
+			uniqueSeriesAfter: 1,
+			reductionPercent: 0,
+			diffs: [],
+		});
+		asAdmin();
+
+		await user.click(await screen.findByTestId('pipeline-open-no-pods'));
+		await user.click(screen.getByTestId('preview-run'));
+		expect(await screen.findByTestId('preview-result')).toBeInTheDocument();
+		await user.type(screen.getByTestId('rule-match-0-field'), 'x');
+		expect(screen.queryByTestId('preview-result')).not.toBeInTheDocument();
+	});
+
+	it('applies to the chosen cluster, or to all that do not have the saved settings', async () => {
 		api.listClusters.mockResolvedValue([
 			cluster,
 			{ ...cluster, id: 'c2', name: 'staging', unappliedChanges: true },
+			{ ...cluster, id: 'c3', name: 'dev', configState: 'failed' },
 		]);
 		api.applyClusterConfig.mockResolvedValue(version);
 		asAdmin();
 
-		expect(await screen.findByTestId('pipelines-apply-bar')).toHaveTextContent(
-			'not applied yet in: staging.',
-		);
-		await user.click(screen.getByTestId('pipelines-apply'));
+		expect(
+			await screen.findByTestId('pipelines-waiting-staging'),
+		).toHaveTextContent('not applied yet');
+		expect(
+			screen.queryByTestId('pipelines-waiting-prod-eu'),
+		).not.toBeInTheDocument();
+		await user.click(screen.getByTestId('pipelines-apply-staging'));
 		await waitFor(() =>
 			expect(api.applyClusterConfig.mock.calls).toStrictEqual([['c2']]),
+		);
+		await user.click(screen.getByTestId('pipelines-apply-all'));
+		await waitFor(() =>
+			expect(api.applyClusterConfig.mock.calls).toStrictEqual([
+				['c2'],
+				['c2'],
+				['c3'],
+			]),
 		);
 	});
 

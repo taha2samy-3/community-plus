@@ -174,11 +174,21 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 			heartbeat.ConfigError = rcStatus.GetErrorMessage()
 		}
 	}
+	latest, err := s.store.GetLatestConfigVersion(ctx, session.cluster.ID)
+	if err != nil && !errors.Ast(err, errors.TypeNotFound) {
+		return s.skipReport(ctx, session, msg, err)
+	}
 	rejected := ""
-	if heartbeat.ConfigHash != "" {
-		rejected = s.rejectedHash(ctx, session.cluster.ID, uid)
-		if rejected == heartbeat.ConfigHash {
-			rejected = ""
+	var stored collectorfleettypes.CollectorInstance
+	if latest != nil && (heartbeat.ConfigHash != "" || !session.hasConfig(latest.DeliveryHash())) {
+		if stored, err = s.storedInstance(ctx, session.cluster.ID, uid); err != nil {
+			return s.skipReport(ctx, session, msg, err)
+		}
+		// Only a newer version, such as the one of a retry, is worth sending to a collector
+		// that failed to run the newest one.
+		hash := latest.DeliveryHash()
+		if hash != heartbeat.ConfigHash && hash == stored.ConfigHash && stored.ConfigState == collectorfleettypes.VersionStateFailed {
+			rejected = hash
 		}
 	}
 	if rejected != "" {
@@ -197,7 +207,7 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 		session.setKnownHash(heartbeat.ConfigHash)
 	case session.isHTTP && msg.GetAgentDescription() == nil:
 		// Every poll is a new session. A message without a description leaves out what did not change.
-		session.setKnownHash(s.storedConfigHash(ctx, session.cluster.ID, uid))
+		session.setKnownHash(stored.ConfigHash)
 	}
 	if heartbeat.ConfigHash != "" || hasHealth {
 		if err := s.refreshConfigVersionState(ctx, session.cluster.ID); err != nil {
@@ -210,7 +220,13 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 		Capabilities: uint64(opampCapabilities),
 	}
 
-	latest, err := s.store.GetLatestConfigVersion(ctx, session.cluster.ID)
+	if _, lost := s.lostReports.LoadAndDelete(uid); lost {
+		resp.Flags = uint64(protobufs.ServerToAgentFlags_ServerToAgentFlags_ReportFullState)
+		return resp
+	}
+
+	// Read again, because an administrator can apply a newer version at any time.
+	latest, err = s.store.GetLatestConfigVersion(ctx, session.cluster.ID)
 	if err != nil {
 		if !errors.Ast(err, errors.TypeNotFound) {
 			s.logger.Errorf(ctx, "failed to read the config of cluster %s: %v", session.cluster.ID.StringValue(), err)
@@ -233,37 +249,28 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 	return resp
 }
 
-// rejectedHash returns the newest version if the collector failed to run it. Only a newer
-// version, such as the one of a retry, is worth sending to it.
-func (s *service) rejectedHash(ctx context.Context, clusterID valuer.UUID, instanceUID string) string {
-	latest, err := s.store.GetLatestConfigVersion(ctx, clusterID)
-	if err != nil {
-		return ""
-	}
-	instances, err := s.store.ListInstancesByCluster(ctx, clusterID)
-	if err != nil {
-		return ""
-	}
-	hash := latest.DeliveryHash()
-	for _, inst := range instances {
-		if inst.InstanceUID == instanceUID && inst.ConfigHash == hash && inst.ConfigState == collectorfleettypes.VersionStateFailed {
-			return hash
-		}
-	}
-	return ""
+// skipReport sends no config, because without the database a rejected one cannot be told
+// from a new one. It asks for the lost report with the next answer: a collector replies at
+// once, so asking now would repeat for as long as the database is gone.
+func (s *service) skipReport(ctx context.Context, session *opampSession, msg *protobufs.AgentToServer, err error) *protobufs.ServerToAgent {
+	uid := formatInstanceUID(msg.GetInstanceUid())
+	s.lostReports.Store(uid, struct{}{})
+	s.logger.Errorf(ctx, "failed to read the state of collector %s in cluster %s: %v", uid, session.cluster.ID.StringValue(), err)
+	return &protobufs.ServerToAgent{InstanceUid: msg.GetInstanceUid(), Capabilities: uint64(opampCapabilities)}
 }
 
-func (s *service) storedConfigHash(ctx context.Context, clusterID valuer.UUID, instanceUID string) string {
+// storedInstance is empty for a collector that was not seen before.
+func (s *service) storedInstance(ctx context.Context, clusterID valuer.UUID, instanceUID string) (collectorfleettypes.CollectorInstance, error) {
 	instances, err := s.store.ListInstancesByCluster(ctx, clusterID)
 	if err != nil {
-		return ""
+		return collectorfleettypes.CollectorInstance{}, err
 	}
 	for _, inst := range instances {
 		if inst.InstanceUID == instanceUID {
-			return inst.ConfigHash
+			return inst, nil
 		}
 	}
-	return ""
+	return collectorfleettypes.CollectorInstance{}, nil
 }
 
 // refreshConfigVersionState stores the state of the newest version, for the time when no

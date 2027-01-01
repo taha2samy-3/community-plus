@@ -135,6 +135,7 @@ New package `pkg/collectorfleet`, with types in `pkg/types/collectorfleettypes`.
 | `POST /api/v1/collectors/sources/preview` | Generated YAML and errors, without saving |
 | `GET, POST, PUT, DELETE /api/v1/collectors/pipelines` | Metric and trace rules, and their state in each cluster |
 | `PUT /api/v1/collectors/pipelines/order` | The order in which they run |
+| `PATCH /api/v1/collectors/pipelines/{id}` | Turns one on or off |
 | `POST /api/v1/collectors/preview/metrics`, `/traces` | What rules do to recent data, without saving |
 | `GET, POST, PUT, DELETE /api/v1/collectors/secrets` | Names and types only, never values |
 

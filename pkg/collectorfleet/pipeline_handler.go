@@ -79,6 +79,32 @@ func (h *handler) UpdatePipeline(rw http.ResponseWriter, r *http.Request) {
 	render.Success(rw, http.StatusOK, updated)
 }
 
+func (h *handler) SwitchPipeline(rw http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	orgID, id, err := orgAndClusterID(ctx, r)
+	if err != nil {
+		render.Error(rw, err)
+		return
+	}
+	claims, err := authtypes.ClaimsFromContext(ctx)
+	if err != nil {
+		render.Error(rw, err)
+		return
+	}
+	req := new(collectorfleettypes.PipelineSwitch)
+	if err := binding.JSON.BindBody(r.Body, req); err != nil {
+		render.Error(rw, err)
+		return
+	}
+	updated, err := h.service.SwitchPipeline(ctx, orgID, id, createdBy(claims), req.Enabled)
+	if err != nil {
+		render.Error(rw, err)
+		return
+	}
+	render.Success(rw, http.StatusOK, updated)
+}
+
 func (h *handler) DeletePipeline(rw http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()

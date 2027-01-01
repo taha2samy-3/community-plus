@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { useMutation } from 'react-query';
 import { InputField } from '@signozhq/ui/input';
 import { MetricProcessingRule, previewMetricsRules } from 'api/collectors';
 
 import { STATUS_WINDOWS } from '../../constants';
-import { formatLabels, getErrorMessage } from '../../utils';
+import { usePreview } from '../../hooks/usePreview';
+import { formatLabels } from '../../utils';
 import PreviewForm from './PreviewForm';
 import PreviewResult from './PreviewResult';
 
@@ -16,23 +16,20 @@ function MetricsPreview({ rules }: MetricsPreviewProps): JSX.Element {
 	const [window, setWindow] = useState(STATUS_WINDOWS[0]);
 	const [metricName, setMetricName] = useState('');
 	const [jobName, setJobName] = useState('');
-	const { mutate, data, error, isLoading } = useMutation(previewMetricsRules);
-
-	const run = (): void =>
-		mutate({
-			window,
-			metricName: metricName.trim() || undefined,
-			jobName: jobName.trim() || undefined,
-			rules,
-		});
+	const { result, error, isRunning, run } = usePreview(previewMetricsRules, {
+		window,
+		metricName: metricName.trim() || undefined,
+		jobName: jobName.trim() || undefined,
+		rules,
+	});
 
 	return (
 		<>
 			<PreviewForm
 				window={window}
 				onWindowChange={setWindow}
-				error={error ? getErrorMessage(error, 'The preview failed.') : data?.error}
-				isRunning={isLoading}
+				error={error}
+				isRunning={isRunning}
 				onRun={run}
 				filters={
 					<>
@@ -53,17 +50,17 @@ function MetricsPreview({ rules }: MetricsPreviewProps): JSX.Element {
 					</>
 				}
 			/>
-			{data && !data.error && (
+			{result && (
 				<PreviewResult
-					summary={`${data.uniqueSeriesBefore} series become ${data.uniqueSeriesAfter} (${data.reductionPercent}% fewer), ${data.droppedCount} of ${data.beforeCount} samples dropped`}
-					notes={data.notes}
-					rows={data.diffs.map(({ before, after, dropped, changes }) => ({
+					summary={`${result.uniqueSeriesBefore} series become ${result.uniqueSeriesAfter} (${result.reductionPercent}% fewer), ${result.droppedCount} of ${result.beforeCount} samples dropped`}
+					notes={result.notes}
+					rows={result.diffs.map(({ before, after, dropped, changes }) => ({
 						before: `${before.name} ${formatLabels(before.labels)}`,
 						after: after ? `${after.name} ${formatLabels(after.labels)}` : '-',
 						dropped,
 						note: changes?.join(', ') ?? '',
 					}))}
-					yaml={data.generatedYaml}
+					yaml={result.generatedYaml}
 				/>
 			)}
 		</>

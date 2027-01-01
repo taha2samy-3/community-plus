@@ -55,6 +55,7 @@ type Handler interface {
 	ListPipelines(http.ResponseWriter, *http.Request)
 	CreatePipeline(http.ResponseWriter, *http.Request)
 	UpdatePipeline(http.ResponseWriter, *http.Request)
+	SwitchPipeline(http.ResponseWriter, *http.Request)
 	DeletePipeline(http.ResponseWriter, *http.Request)
 	ReorderPipelines(http.ResponseWriter, *http.Request)
 

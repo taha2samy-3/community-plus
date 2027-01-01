@@ -397,6 +397,25 @@ func (provider *provider) addCollectorFleetRoutes(router *mux.Router) error {
 	}
 
 	if err := router.Handle("/api/v1/collectors/pipelines/{id}", handler.New(
+		provider.authzMiddleware.AdminAccess(provider.collectorFleetHandler.SwitchPipeline),
+		handler.OpenAPIDef{
+			ID:                  "SwitchCollectorPipeline",
+			Tags:                []string{"collectors"},
+			Summary:             "Turn a collector pipeline on or off",
+			Description:         "Changes nothing else, so it cannot undo an edit that was made at the same time.",
+			Request:             new(collectorfleettypes.PipelineSwitch),
+			RequestContentType:  "application/json",
+			Response:            new(collectorfleettypes.GettablePipeline),
+			ResponseContentType: "application/json",
+			SuccessStatusCode:   http.StatusOK,
+			ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusNotFound, http.StatusForbidden},
+			SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+		},
+	)).Methods(http.MethodPatch).GetError(); err != nil {
+		return err
+	}
+
+	if err := router.Handle("/api/v1/collectors/pipelines/{id}", handler.New(
 		provider.authzMiddleware.AdminAccess(provider.collectorFleetHandler.DeletePipeline),
 		handler.OpenAPIDef{
 			ID:                "DeleteCollectorPipeline",

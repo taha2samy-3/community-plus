@@ -218,9 +218,14 @@ export function describeVersionState(
 }
 
 export function describePipelineState(state: PipelineState): StatusView {
-	return state === 'not_applied'
-		? { label: 'Changes to apply', color: 'warning' }
-		: describeVersionState(state);
+	switch (state) {
+		case 'not_applied':
+			return { label: 'Changes to apply', color: 'warning' };
+		case 'removing':
+			return { label: 'Runs until you apply', color: 'warning' };
+		default:
+			return describeVersionState(state);
+	}
 }
 
 const TARGET_STATES: Record<TargetState, StatusView> = {

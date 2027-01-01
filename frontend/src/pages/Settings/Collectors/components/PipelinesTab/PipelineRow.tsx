@@ -2,7 +2,7 @@ import { ArrowDown, ArrowUp, Pencil, Trash2 } from '@signozhq/icons';
 import { Button } from '@signozhq/ui/button';
 import { Switch } from '@signozhq/ui/switch';
 import { toast } from '@signozhq/ui/toast';
-import { CollectorPipeline, updatePipeline } from 'api/collectors';
+import { CollectorPipeline, switchPipeline } from 'api/collectors';
 
 import { METRIC_RULES, TRACE_RULES } from '../../constants';
 import { useCollectorMutation } from '../../hooks/useCollectors';
@@ -35,16 +35,7 @@ function PipelineRow({
 }: PipelineRowProps): JSX.Element {
 	const { name, description, enabled } = pipeline;
 	const { mutate: setEnabled, isLoading } = useCollectorMutation(
-		(next: boolean) =>
-			updatePipeline(pipeline.id, {
-				name,
-				description,
-				enabled: next,
-				metricRules: pipeline.metricRules,
-				traceRules: pipeline.traceRules,
-				allClusters: pipeline.allClusters,
-				clusterIds: pipeline.clusterIds,
-			}),
+		(next: boolean) => switchPipeline(pipeline.id, next),
 	);
 	const rules =
 		pipeline.signal === 'metrics'
