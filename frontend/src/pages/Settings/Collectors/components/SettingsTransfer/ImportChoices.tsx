@@ -75,7 +75,7 @@ function ImportChoices({
 					</div>
 				</div>
 			)}
-			{result.missingSecrets.length > 0 && (
+			{result.missingSecrets.length > 0 && !form.isOutdated && (
 				<div className={styles.section}>
 					<Text strong color="main">
 						Secret values, which are never in the file

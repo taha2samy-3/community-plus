@@ -165,6 +165,9 @@ func (f SettingsFile) Validate() error {
 		}
 	}
 	for _, source := range f.Sources {
+		if slices.ContainsFunc(source.Spec.Targets, func(target string) bool { return strings.Contains(target, "@") }) {
+			return errors.NewInvalidInputf(errors.CodeInvalidInput, "a target of source %q has a username or password in it, so it cannot be exported", source.Name)
+		}
 		if hasCredentials(source.Spec.TokenURL) {
 			return errors.NewInvalidInputf(errors.CodeInvalidInput, "the token URL of source %q has a username or password in it, so it cannot be exported", source.Name)
 		}

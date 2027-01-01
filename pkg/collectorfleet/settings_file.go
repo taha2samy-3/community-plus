@@ -22,8 +22,13 @@ func (s *service) ExportSettings(ctx context.Context, orgID valuer.UUID, signal 
 			return nil, err
 		}
 	}
-	file, err := s.currentSettings(ctx, orgID, signal)
-	if err != nil {
+	var file *collectorfleettypes.SettingsFile
+	// One transaction, so that a pipeline cannot name a cluster that was added in between.
+	if err := s.store.RunInTx(ctx, func(ctx context.Context) error {
+		var err error
+		file, err = s.currentSettings(ctx, orgID, signal)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	if err := file.Validate(); err != nil {
@@ -361,12 +366,11 @@ func (i *settingsImport) secrets(ctx context.Context) error {
 		names[secret.Name] = secret.FileName
 		files[secret.FileName] = secret.Name
 	}
-	deployed, err := i.deployedFiles(ctx)
-	if err != nil {
-		return err
-	}
+	var deployed map[string]struct{}
 	seen := map[string]struct{}{}
+	seenFiles := map[string]string{}
 	for _, want := range i.file.Secrets {
+		want.Kind = strings.ToLower(strings.TrimSpace(want.Kind))
 		given := i.req.SecretValues[strings.TrimSpace(want.Name)]
 		value := ""
 		if want.Kind == collectorfleettypes.SecretKindUI {
@@ -383,6 +387,11 @@ func (i *settingsImport) secrets(ctx context.Context) error {
 			return duplicate("secret", name)
 		}
 		seen[name] = struct{}{}
+		// Sources name certificates by file, so the same one twice would be ambiguous.
+		if other, ok := seenFiles[fileName]; ok {
+			return errors.NewInvalidInputf(errors.CodeInvalidInput, "secrets %q and %q have the same file name", other, name)
+		}
+		seenFiles[fileName] = name
 		current, exists := names[name]
 		if exists {
 			i.fileNames[fileName] = current
@@ -397,6 +406,11 @@ func (i *settingsImport) secrets(ctx context.Context) error {
 		if !exists && kind == collectorfleettypes.SecretKindUI {
 			if err := i.cipher.Ready(); err != nil {
 				return err
+			}
+			if deployed == nil {
+				if deployed, err = i.deployedFiles(ctx); err != nil {
+					return err
+				}
 			}
 			if _, ok := deployed[fileName]; ok {
 				return errors.NewInvalidInputf(errors.CodeInvalidInput, "secret %q cannot be added: collectors already read a file named %q, and would get the value before you apply", name, fileName)

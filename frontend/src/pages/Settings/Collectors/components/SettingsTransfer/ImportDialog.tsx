@@ -71,7 +71,11 @@ function ImportDialog({ onClose }: ImportDialogProps): JSX.Element {
 				{result && (
 					<>
 						<ImportChoices form={form} result={result} />
-						<ImportChanges changes={result.changes} />
+						{form.isOutdated ? (
+							<Skeleton active paragraph={{ rows: 4 }} />
+						) : (
+							<ImportChanges changes={result.changes} />
+						)}
 					</>
 				)}
 			</div>

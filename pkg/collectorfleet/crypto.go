@@ -150,7 +150,6 @@ func (c *SecretCipher) ActiveKeyID() string {
 	return c.activeKeyID
 }
 
-// Encrypt seals plaintext using the active key and encodes the key number as k<id>:<base64>.
 // Ready tells why secrets cannot be stored.
 func (c *SecretCipher) Ready() error {
 	if c == nil || len(c.keys) == 0 {
@@ -159,6 +158,7 @@ func (c *SecretCipher) Ready() error {
 	return nil
 }
 
+// Encrypt seals plaintext using the active key and encodes the key number as k<id>:<base64>.
 func (c *SecretCipher) Encrypt(plaintext string) (string, error) {
 	if err := c.Ready(); err != nil {
 		return "", err

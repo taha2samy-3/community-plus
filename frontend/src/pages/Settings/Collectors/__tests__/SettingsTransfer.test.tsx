@@ -91,6 +91,12 @@ describe('SettingsTransfer', () => {
 			'true',
 		);
 
+		let answer: (value: ImportSettingsResult) => void = () => undefined;
+		api.importSettings.mockReturnValueOnce(
+			new Promise((resolve) => {
+				answer = resolve;
+			}),
+		);
 		await user.click(screen.getByTestId('import-cluster-old-prod'));
 		await user.click(
 			await screen.findByTestId('import-cluster-old-prod-item-c1'),
@@ -102,7 +108,14 @@ describe('SettingsTransfer', () => {
 				dryRun: true,
 			}),
 		);
-		await user.click(screen.getByTestId('import-secret-payments-token-field'));
+		expect(screen.queryByTestId('import-changes')).not.toBeInTheDocument();
+		expect(
+			screen.queryByTestId('import-secret-payments-token-field'),
+		).not.toBeInTheDocument();
+		answer(result);
+		await user.click(
+			await screen.findByTestId('import-secret-payments-token-field'),
+		);
 		await user.paste('s3cr3t');
 		await waitFor(() =>
 			expect(screen.getByTestId('collectors-form-submit')).not.toHaveAttribute(
