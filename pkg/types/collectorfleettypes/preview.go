@@ -254,8 +254,9 @@ func compileMetricRules(rules []MetricProcessingRule) ([]compiledMetricRule, err
 }
 
 // restoreClusterLabels does what a collector does after the rules: it sets the labels of
-// its cluster again. They are known by their value, because settings can have changed since.
-func restoreClusterLabels(before MetricSample, after *MetricSample, clusters []CollectorCluster) []string {
+// its cluster again. In stored samples they are known by their value, because settings can
+// have changed since.
+func restoreClusterLabels(before MetricSample, after *MetricSample, isStored bool, clusters []CollectorCluster) []string {
 	labels := map[string]string{}
 	for _, cluster := range clusters {
 		if cluster.Name != before.Labels[clusterNameAttribute] {
@@ -263,7 +264,7 @@ func restoreClusterLabels(before MetricSample, after *MetricSample, clusters []C
 		}
 		labels[clusterNameAttribute] = cluster.Name
 		for key, value := range cluster.Labels {
-			if stored, ok := before.Labels[key]; ok && stored == value {
+			if stored, ok := before.Labels[key]; ok && (!isStored || stored == value) {
 				labels[key] = value
 			}
 		}
@@ -377,7 +378,7 @@ func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule
 		}
 
 		if !dropped {
-			changes = append(changes, restoreClusterLabels(beforeCopy, &cur, clusters)...)
+			changes = append(changes, restoreClusterLabels(beforeCopy, &cur, sampleSource == SampleSourceLive, clusters)...)
 		}
 		if len(cur.Labels) == 0 {
 			cur.Labels = nil

@@ -313,7 +313,7 @@ func TestPreview_OnlyReadsTheChosenClusters(t *testing.T) {
 	assert.Equal(t, "resource.k8s.cluster.name IN ('dev', 'test')", asked, "no collector of the other cluster has the name yet")
 	apply(ids[1], true)
 	require.NoError(t, logs(ids[2]))
-	assert.Equal(t, "resource.k8s.cluster.name IN ('test')", asked, "the name belongs to another cluster now")
+	assert.Equal(t, "resource.k8s.cluster.name IN ('dev', 'test')", asked, "the collectors can still use the name that another cluster got")
 	resp, err := svc.PreviewLogsRules(ctx, org, &collectorfleettypes.LogPreviewRequest{ClusterIDs: ids[1:2], Rules: []collectorfleettypes.LogProcessingRule{{Type: collectorfleettypes.LogRuleRedactAttribute, Key: "k"}}})
 	require.NoError(t, err)
 	assert.Equal(t, "resource.k8s.cluster.name IN ('dev')", asked)
