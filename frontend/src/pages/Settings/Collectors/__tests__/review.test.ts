@@ -1,6 +1,7 @@
 import type { PipelineStep } from 'api/collectors';
 
 import {
+	affectedFieldInCondition,
 	changedFields,
 	describeChange,
 	diffPipeline,
@@ -85,6 +86,111 @@ describe('Changes of a version', () => {
 		expect(hasMore([], [{ type: 'remove', fields: [], pattern: '^a' }])).toBe(
 			true,
 		);
+	});
+
+	it('compares alert filter values against pipeline filter and written values', () => {
+		const edgePipeline = {
+			kind: 'pipeline' as const,
+			signal: 'logs' as const,
+			action: 'added' as const,
+			after: {
+				filter: "log.source = 'edge-proxy'",
+				steps: [
+					{
+						type: 'set' as const,
+						fields: [{ to: 'service.name', value: 'edge-proxy' }],
+					},
+				],
+			},
+		};
+		const scopedPipeline = {
+			kind: 'pipeline' as const,
+			signal: 'logs' as const,
+			action: 'changed' as const,
+			before: {
+				filter: "service.name = 'edge-proxy'",
+				steps: [{ type: 'remove' as const, fields: [{ from: 'http.status' }] }],
+			},
+			after: {
+				filter: "service.name = 'edge-proxy'",
+				steps: [
+					{ type: 'remove' as const, fields: [{ from: 'http.status' }] },
+					{ type: 'drop' as const, where: "level = 'debug'" },
+				],
+			},
+		};
+		const condition = (expression: string): Record<string, unknown> => ({
+			compositeQuery: { queries: [{ name: 'A', filter: { expression } }] },
+		});
+
+		// Unrelated service alert is not flagged when written value differs.
+		expect(
+			affectedFieldInCondition(
+				'logs',
+				[edgePipeline],
+				condition("service.name = 'redis'"),
+			),
+		).toBeUndefined();
+
+		// Matching service alert IS flagged.
+		expect(
+			affectedFieldInCondition(
+				'logs',
+				[edgePipeline],
+				condition("service.name = 'edge-proxy'"),
+			),
+		).toBe('service.name');
+
+		// Alert without a positive value constraint on service.name is still flagged conservatively.
+		expect(
+			affectedFieldInCondition(
+				'logs',
+				[edgePipeline],
+				condition("service.name != 'payments'"),
+			),
+		).toBe('service.name');
+
+		// Pipeline filtered to edge-proxy does not flag redis alert on http.status.
+		expect(
+			affectedFieldInCondition(
+				'logs',
+				[scopedPipeline],
+				condition("service.name = 'redis' AND http.status >= 500"),
+			),
+		).toBeUndefined();
+
+		// Pipeline filtered to edge-proxy DOES flag edge-proxy alert on http.status.
+		expect(
+			affectedFieldInCondition(
+				'logs',
+				[scopedPipeline],
+				condition("service.name = 'edge-proxy' AND http.status >= 500"),
+			),
+		).toBe('http.status');
+
+		// Editing a pipeline away from redis still warns redis alerts (uses before + after union).
+		const movedOffRedis = {
+			kind: 'pipeline' as const,
+			signal: 'logs' as const,
+			action: 'changed' as const,
+			before: {
+				steps: [
+					{ type: 'set' as const, fields: [{ to: 'service.name', value: 'redis' }] },
+				],
+			},
+			after: {
+				steps: [
+					{ type: 'set' as const, fields: [{ to: 'service.name', value: 'cache' }] },
+				],
+			},
+		};
+		expect(
+			affectedFieldInCondition(
+				'logs',
+				[movedOffRedis],
+				condition("service.name = 'redis'"),
+			),
+		).toBe('service.name');
 	});
 });
 
