@@ -45,12 +45,22 @@ SIGNOZ_STORAGE_DIR=/var/lib/signoz-collector/queue
 SIGNOZ_OTLP_HOST={{if eq .Access "network"}}0.0.0.0{{else}}127.0.0.1{{end}}
 SIGNOZ_OTLP_GRPC_PORT={{.GRPCPort}}
 SIGNOZ_OTLP_HTTP_PORT={{.HTTPPort}}
+SIGNOZ_TLS_CA_FILE=
+SIGNOZ_TLS_CERT_FILE=
+SIGNOZ_TLS_KEY_FILE=
 EOF
 cat > "$DIR/collector" <<'EOF'
 #!/bin/sh
 # As an argument, every user of the machine could read the token.
-printf 'header = "Authorization: Bearer %s"\n' "$SIGNOZ_CLUSTER_TOKEN" | curl -fsS -m 20 -K - \
-  "$SIGNOZ_URL/api/v1/collectors/opamp/secrets?format=tar" | tar -xf - -C /etc/signoz-secrets
+fetch_secrets() {
+  set -- -fsS -m 20 -K -
+  [ -n "${SIGNOZ_TLS_CA_FILE:-}" ] && set -- "$@" --cacert "$SIGNOZ_TLS_CA_FILE"
+  [ -n "${SIGNOZ_TLS_CERT_FILE:-}" ] && set -- "$@" --cert "$SIGNOZ_TLS_CERT_FILE"
+  [ -n "${SIGNOZ_TLS_KEY_FILE:-}" ] && set -- "$@" --key "$SIGNOZ_TLS_KEY_FILE"
+  printf 'header = "Authorization: Bearer %s"\n' "$SIGNOZ_CLUSTER_TOKEN" | curl "$@" \
+    "$SIGNOZ_URL/api/v1/collectors/opamp/secrets?format=tar" | tar -xf - -C /etc/signoz-secrets
+}
+fetch_secrets
 [ "$1" = refresh-secrets ] || exec /opt/signoz-collector/otelcol-contrib "$@"
 EOF
 chmod 755 "$DIR/collector"
@@ -59,6 +69,10 @@ server:
   endpoint: ${env:SIGNOZ_OPAMP_URL}
   headers:
     Authorization: Bearer ${env:SIGNOZ_CLUSTER_TOKEN}
+  tls:
+    ca_file: ${env:SIGNOZ_TLS_CA_FILE}
+    cert_file: ${env:SIGNOZ_TLS_CERT_FILE}
+    key_file: ${env:SIGNOZ_TLS_KEY_FILE}
 capabilities:
   accepts_remote_config: true
   reports_effective_config: true
@@ -66,7 +80,9 @@ capabilities:
 agent:
   executable: /opt/signoz-collector/collector
   automatic_config_rollback: true
+  bootstrap_timeout: 60s
   config_apply_timeout: 30s
+  passthrough_logs: true
   collector_crash_log_snippet_kib: 1
   description:
     non_identifying_attributes:

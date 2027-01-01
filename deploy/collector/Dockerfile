@@ -7,7 +7,8 @@ COPY --from=collector /otelcol-contrib /usr/local/bin/otelcol-contrib
 COPY --chmod=755 collector start /usr/local/bin/
 COPY supervisor.yaml /etc/signoz-collector/supervisor.yaml
 USER root
-RUN mkdir -p /var/lib/otelcol/supervisor /etc/signoz-secrets \
+RUN apk add --no-cache curl \
+  && mkdir -p /var/lib/otelcol/supervisor /etc/signoz-secrets \
   && chown -R 10001:10001 /var/lib/otelcol /etc/signoz-secrets
 USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/start"]

@@ -2,6 +2,10 @@ server:
   endpoint: ${env:SIGNOZ_OPAMP_URL}
   headers:
     Authorization: Bearer ${env:SIGNOZ_CLUSTER_TOKEN}
+  tls:
+    ca_file: ${env:SIGNOZ_TLS_CA_FILE}
+    cert_file: ${env:SIGNOZ_TLS_CERT_FILE}
+    key_file: ${env:SIGNOZ_TLS_KEY_FILE}
 capabilities:
   accepts_remote_config: true
   reports_effective_config: true
@@ -9,7 +13,9 @@ capabilities:
 agent:
   executable: /usr/local/bin/collector
   automatic_config_rollback: true
+  bootstrap_timeout: 60s
   config_apply_timeout: 30s
+  passthrough_logs: true
   collector_crash_log_snippet_kib: 1
   description:
     non_identifying_attributes:

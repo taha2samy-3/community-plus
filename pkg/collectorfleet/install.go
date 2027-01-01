@@ -23,7 +23,7 @@ import (
 const (
 	collectorVersion = "0.167.0"
 	// The image is deploy/collector. Its last number changes when only the scripts in it do.
-	collectorImage = "ghcr.io/taha2samy-3/community-plus-collector:" + collectorVersion + "-1"
+	collectorImage = "ghcr.io/taha2samy-3/community-plus-collector:" + collectorVersion + "-2"
 
 	kubernetesNamespace = "signoz-collector"
 )
