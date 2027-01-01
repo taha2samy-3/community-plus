@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/SigNoz/signoz/pkg/errors"
@@ -39,9 +38,6 @@ type GettableAuthDomain struct {
 
 type AuthNProviderInfo struct {
 	RelayStatePath *string `json:"relayStatePath"`
-
-	// PEM certificate that the identity provider needs to verify signed SAML requests.
-	SigningCertificate *string `json:"signingCertificate"`
 }
 
 type PostableAuthDomain struct {
@@ -77,10 +73,6 @@ func NewAuthDomainFromPostableAuthDomain(postableAuthDomain *PostableAuthDomain,
 		Enabled:     postableAuthDomain.Enabled,
 		Config:      postableAuthDomain.Config,
 		RoleMapping: postableAuthDomain.RoleMapping,
-	}
-
-	if err := storableAuthDomainConfig.ensureSAMLSigningKey(); err != nil {
-		return nil, err
 	}
 
 	data, err := json.Marshal(storableAuthDomainConfig)
@@ -147,27 +139,11 @@ func (typ *AuthDomain) RoleMapping() *RoleMapping {
 	return typ.storableAuthDomainConfig.RoleMapping
 }
 
-// SAMLSigningKey is nil when SAML requests are not signed, and for domains that were saved without a key.
-func (typ *AuthDomain) SAMLSigningKey() *SAMLSigningKey {
-	return typ.storableAuthDomainConfig.SAMLSigningKey
-}
-
-// HasEmail reports whether an email belongs to exactly this domain, not to a subdomain.
-func (typ *AuthDomain) HasEmail(email valuer.Email) bool {
-	_, emailDomain, _ := strings.Cut(email.StringValue(), "@")
-	return strings.EqualFold(emailDomain, typ.storableAuthDomain.Name)
-}
-
 func (typ *AuthDomain) Update(updatableAuthDomain *UpdatableAuthDomain) error {
 	storableAuthDomainConfig := &StorableAuthDomainConfig{
-		Enabled:        updatableAuthDomain.Enabled,
-		Config:         updatableAuthDomain.Config,
-		RoleMapping:    updatableAuthDomain.RoleMapping,
-		SAMLSigningKey: typ.storableAuthDomainConfig.SAMLSigningKey,
-	}
-
-	if err := storableAuthDomainConfig.ensureSAMLSigningKey(); err != nil {
-		return err
+		Enabled:     updatableAuthDomain.Enabled,
+		Config:      updatableAuthDomain.Config,
+		RoleMapping: updatableAuthDomain.RoleMapping,
 	}
 
 	data, err := json.Marshal(storableAuthDomainConfig)

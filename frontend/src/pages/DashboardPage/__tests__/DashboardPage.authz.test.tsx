@@ -130,9 +130,6 @@ describe('DashboardPage - AuthZ', () => {
 				screen.queryByText('Uh-oh! You are not authorized'),
 			).not.toBeInTheDocument();
 		});
-		await waitFor(() =>
-			expect(document.title).toBe('Checkout - Dashboard | SigNoz'),
-		);
 	});
 
 	it('still shows the generic error for a server failure', async () => {

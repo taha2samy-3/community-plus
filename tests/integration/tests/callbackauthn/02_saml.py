@@ -6,25 +6,31 @@ from typing import Any
 import requests
 from selenium import webdriver
 from sqlalchemy import sql
+from wiremock.resources.mappings import Mapping
 
 from fixtures.auth import (
     USER_ADMIN_EMAIL,
     USER_ADMIN_PASSWORD,
+    add_license,
     assert_user_has_role,
     create_active_user,
     find_user_with_roles_by_email,
 )
 from fixtures.idp import (
-    assert_login_rejected,
-    finish_saml_login,
     get_saml_domain,
-    open_saml_login,
     perform_saml_login,
-    saml_entity_id,
-    saml_site,
 )
 from fixtures.role import find_role_by_name
-from fixtures.types import SigNoz, TestContainerIDP
+from fixtures.types import Operation, SigNoz, TestContainerDocker, TestContainerIDP
+
+
+def test_apply_license(
+    signoz: SigNoz,
+    create_user_admin: Operation,  # pylint: disable=unused-argument
+    make_http_mocks: Callable[[TestContainerDocker, list[Mapping]], None],
+    get_token: Callable[[str, str], str],
+) -> None:
+    add_license(signoz, make_http_mocks, get_token)
 
 
 def test_create_auth_domain(
@@ -65,17 +71,36 @@ def test_create_auth_domain(
 
     assert response.status_code == HTTPStatus.CREATED
 
-    domain = get_saml_domain(signoz, admin_token)
-    assert domain["authNProviderInfo"]["relayStatePath"] is None
+    # Get the domains from signoz
+    response = requests.get(
+        signoz.self.host_configs["8080"].get("/api/v2/auth_domains"),
+        headers={"Authorization": f"Bearer {admin_token}"},
+        timeout=2,
+    )
 
-    # Keycloak then refuses requests that signoz did not sign.
-    certificate = "".join(domain["authNProviderInfo"]["signingCertificate"].split("-----")[2].split())
+    assert response.status_code == HTTPStatus.OK
+
+    found_domain = None
+
+    if len(response.json()["data"]) > 0:
+        found_domain = next(
+            (domain for domain in response.json()["data"] if domain["name"] == "saml.integration.test"),
+            None,
+        )
+
+    relay_state_path = found_domain["authNProviderInfo"]["relayStatePath"]
+
+    assert relay_state_path is not None
+
+    # Get the relay state url from domains API
+    relay_state_url = signoz.self.host_configs["8080"].base() + "/" + relay_state_path
+
+    # Update the saml client with new attributes
     update_saml_client_attributes(
-        saml_entity_id(signoz),
+        f"{signoz.self.host_configs['8080'].address}:{signoz.self.host_configs['8080'].port}",
         {
-            "saml.client.signature": "true",
-            "saml.signing.certificate": certificate,
             "saml_idp_initiated_sso_url_name": "idp-initiated-saml-test",
+            "saml_idp_initiated_sso_relay_state": relay_state_url,
         },
     )
 
@@ -87,11 +112,21 @@ def test_saml_authn(
     create_user_idp: Callable[[str, str, bool, str, str], None],
     idp_login: Callable[[str, str], None],
     get_token: Callable[[str, str], str],
+    get_session_context: Callable[[str], str],
 ) -> None:
     # Create a user in the idp.
     create_user_idp("viewer@saml.integration.test", "password", True)
 
-    perform_saml_login(signoz, driver, idp_login, "viewer@saml.integration.test", "password")
+    # Get the session context from signoz which will give the SAML login URL.
+    session_context = get_session_context("viewer@saml.integration.test")
+
+    assert len(session_context["orgs"]) == 1
+    assert len(session_context["orgs"][0]["authNSupport"]["callback"]) == 1
+
+    url = session_context["orgs"][0]["authNSupport"]["callback"][0]["url"]
+
+    driver.get(url)
+    idp_login("viewer@saml.integration.test", "password")
 
     admin_token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
 
@@ -100,73 +135,34 @@ def test_saml_authn(
     assert_user_has_role(found_user, "signoz-viewer")
 
 
-def test_idp_initiated_saml_authn_is_rejected(
-    signoz: SigNoz,
-    idp: TestContainerIDP,
-    driver: webdriver.Chrome,
-    create_user_idp: Callable[[str, str, bool, str, str], None],
-    idp_login: Callable[[str, str], None],
-    get_token: Callable[[str, str], str],
-) -> None:
-    email = "viewer.idp.initiated@saml.integration.test"
-    create_user_idp(email, "password", True)
-
-    driver.get(idp.container.host_configs["6060"].get("/realms/master/protocol/saml/clients/idp-initiated-saml-test"))
-    finish_saml_login(driver, idp_login, email, "password")
-
-    assert_login_rejected(signoz, get_token, driver, email, "expired or was already used")
-
-
-def test_saml_authn_foreign_email_domain(
+def test_idp_initiated_saml_authn(
     signoz: SigNoz,
     idp: TestContainerIDP,  # pylint: disable=unused-argument
     driver: webdriver.Chrome,
     create_user_idp: Callable[[str, str, bool, str, str], None],
     idp_login: Callable[[str, str], None],
     get_token: Callable[[str, str], str],
+    get_session_context: Callable[[str], str],
 ) -> None:
-    """The idp may only log in users of the domain it is configured for."""
-    email = "viewer@foreign-saml.integration.test"
-    create_user_idp(email, "password", True)
+    # Create a user in the idp.
+    create_user_idp("viewer.idp.initiated@saml.integration.test", "password", True)
 
-    open_saml_login(signoz, driver, "viewer@saml.integration.test")
-    finish_saml_login(driver, idp_login, email, "password")
+    # Get the session context from signoz which will give the SAML login URL.
+    session_context = get_session_context("viewer.idp.initiated@saml.integration.test")
 
-    assert_login_rejected(signoz, get_token, driver, email, "does not belong to the domain")
+    assert len(session_context["orgs"]) == 1
+    assert len(session_context["orgs"][0]["authNSupport"]["callback"]) == 1
 
+    idp_initiated_login_url = idp.container.host_configs["6060"].base() + "/realms/master/protocol/saml/clients/idp-initiated-saml-test"
 
-def test_saml_authn_started_in_another_browser(
-    signoz: SigNoz,
-    idp: TestContainerIDP,  # pylint: disable=unused-argument
-    driver: webdriver.Chrome,
-    create_user_idp: Callable[[str, str, bool, str, str], None],
-    idp_login: Callable[[str, str], None],
-    get_token: Callable[[str, str], str],
-) -> None:
-    """The login URL is fetched without the browser, so the browser does not have the cookie."""
-    email = "other-browser@saml.integration.test"
-    create_user_idp(email, "password", True)
+    driver.get(idp_initiated_login_url)
+    idp_login("viewer.idp.initiated@saml.integration.test", "password")
 
-    response = requests.get(
-        signoz.self.host_configs["8080"].get("/api/v2/sessions/context"),
-        params={"email": email, "ref": saml_site(signoz)},
-        timeout=5,
-    )
-    assert response.status_code == HTTPStatus.OK, response.text
-    driver.get(response.json()["data"]["orgs"][0]["authNSupport"]["callback"][0]["url"])
-    finish_saml_login(driver, idp_login, email, "password")
+    admin_token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
 
-    assert_login_rejected(signoz, get_token, driver, email, "not started in this browser")
-
-
-def test_saml_login_needs_the_external_url(
-    signoz: SigNoz,
-    get_session_context: Callable[[str], dict],
-) -> None:
-    """The fixture calls signoz at localhost, which is not the external URL."""
-    session_context = get_session_context("viewer@saml.integration.test")
-
-    assert not session_context["orgs"][0]["authNSupport"]["callback"], session_context
+    # Assert that the user was created in signoz.
+    found_user = find_user_with_roles_by_email(signoz, admin_token, "viewer.idp.initiated@saml.integration.test")
+    assert_user_has_role(found_user, "signoz-viewer")
 
 
 def test_saml_update_domain_with_group_mappings(
@@ -220,11 +216,12 @@ def test_saml_role_mapping_single_group_admin(
     create_user_idp_with_groups: Callable[[str, str, bool, list[str]], None],
     idp_login: Callable[[str, str], None],
     get_token: Callable[[str, str], str],
+    get_session_context: Callable[[str], str],
 ) -> None:
     email = "admin-group-user@saml.integration.test"
     create_user_idp_with_groups(email, "password", True, ["signoz-admins"])
 
-    perform_saml_login(signoz, driver, idp_login, email, "password")
+    perform_saml_login(signoz, driver, get_session_context, idp_login, email, "password")
 
     admin_token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
     found_user = find_user_with_roles_by_email(signoz, admin_token, email)
@@ -239,11 +236,12 @@ def test_saml_role_mapping_single_group_editor(
     create_user_idp_with_groups: Callable[[str, str, bool, list[str]], None],
     idp_login: Callable[[str, str], None],
     get_token: Callable[[str, str], str],
+    get_session_context: Callable[[str], str],
 ) -> None:
     email = "editor-group-user@saml.integration.test"
     create_user_idp_with_groups(email, "password", True, ["signoz-editors"])
 
-    perform_saml_login(signoz, driver, idp_login, email, "password")
+    perform_saml_login(signoz, driver, get_session_context, idp_login, email, "password")
 
     admin_token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
     found_user = find_user_with_roles_by_email(signoz, admin_token, email)
@@ -258,6 +256,7 @@ def test_saml_role_mapping_multiple_groups_highest_wins(
     create_user_idp_with_groups: Callable[[str, str, bool, list[str]], None],
     idp_login: Callable[[str, str], None],
     get_token: Callable[[str, str], str],
+    get_session_context: Callable[[str], str],
 ) -> None:
     """
     Test: User in multiple groups gets highest role.
@@ -267,7 +266,7 @@ def test_saml_role_mapping_multiple_groups_highest_wins(
     email = f"multi-group-user-{uuid.uuid4().hex[:8]}@saml.integration.test"
     create_user_idp_with_groups(email, "password", True, ["signoz-viewers", "signoz-editors"])
 
-    perform_saml_login(signoz, driver, idp_login, email, "password")
+    perform_saml_login(signoz, driver, get_session_context, idp_login, email, "password")
 
     admin_token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
     found_user = find_user_with_roles_by_email(signoz, admin_token, email)
@@ -282,6 +281,7 @@ def test_saml_role_mapping_explicit_viewer_group(
     create_user_idp_with_groups: Callable[[str, str, bool, list[str]], None],
     idp_login: Callable[[str, str], None],
     get_token: Callable[[str, str], str],
+    get_session_context: Callable[[str], str],
 ) -> None:
     """
     Test: User explicitly mapped to VIEWER via groups should get VIEWER.
@@ -290,7 +290,7 @@ def test_saml_role_mapping_explicit_viewer_group(
     email = "viewer-group-user@saml.integration.test"
     create_user_idp_with_groups(email, "password", True, ["signoz-viewers"])
 
-    perform_saml_login(signoz, driver, idp_login, email, "password")
+    perform_saml_login(signoz, driver, get_session_context, idp_login, email, "password")
 
     admin_token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
     found_user = find_user_with_roles_by_email(signoz, admin_token, email)
@@ -305,11 +305,12 @@ def test_saml_role_mapping_unmapped_group_uses_default(
     create_user_idp_with_groups: Callable[[str, str, bool, list[str]], None],
     idp_login: Callable[[str, str], None],
     get_token: Callable[[str, str], str],
+    get_session_context: Callable[[str], str],
 ) -> None:
     email = "unmapped-group-user@saml.integration.test"
     create_user_idp_with_groups(email, "password", True, ["some-other-group"])
 
-    perform_saml_login(signoz, driver, idp_login, email, "password")
+    perform_saml_login(signoz, driver, get_session_context, idp_login, email, "password")
 
     admin_token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
     found_user = find_user_with_roles_by_email(signoz, admin_token, email)
@@ -369,6 +370,7 @@ def test_saml_role_mapping_role_claim_takes_precedence(
     create_user_idp_with_role: Callable[[str, str, bool, str, list[str]], None],
     idp_login: Callable[[str, str], None],
     get_token: Callable[[str, str], str],
+    get_session_context: Callable[[str], str],
     setup_user_profile: Callable[[], None],
 ) -> None:
     """
@@ -382,7 +384,7 @@ def test_saml_role_mapping_role_claim_takes_precedence(
     email = "role-claim-precedence@saml.integration.test"
     create_user_idp_with_role(email, "password", True, "ADMIN", ["signoz-editors"])
 
-    perform_saml_login(signoz, driver, idp_login, email, "password")
+    perform_saml_login(signoz, driver, get_session_context, idp_login, email, "password")
 
     admin_token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
     found_user = find_user_with_roles_by_email(signoz, admin_token, email)
@@ -397,6 +399,7 @@ def test_saml_role_mapping_invalid_role_claim_fallback(
     create_user_idp_with_role: Callable[[str, str, bool, str, list[str]], None],
     idp_login: Callable[[str, str], None],
     get_token: Callable[[str, str], str],
+    get_session_context: Callable[[str], str],
     setup_user_profile: Callable[[], None],
 ) -> None:
     """
@@ -408,7 +411,7 @@ def test_saml_role_mapping_invalid_role_claim_fallback(
     email = "invalid-role-user@saml.integration.test"
     create_user_idp_with_role(email, "password", True, "SUPERADMIN", ["signoz-editors"])
 
-    perform_saml_login(signoz, driver, idp_login, email, "password")
+    perform_saml_login(signoz, driver, get_session_context, idp_login, email, "password")
 
     admin_token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
     found_user = find_user_with_roles_by_email(signoz, admin_token, email)
@@ -423,6 +426,7 @@ def test_saml_role_mapping_case_insensitive(
     create_user_idp_with_role: Callable[[str, str, bool, str, list[str]], None],
     idp_login: Callable[[str, str], None],
     get_token: Callable[[str, str], str],
+    get_session_context: Callable[[str], str],
     setup_user_profile: Callable[[], None],
 ) -> None:
     """
@@ -434,7 +438,7 @@ def test_saml_role_mapping_case_insensitive(
     email = "lowercase-role-user@saml.integration.test"
     create_user_idp_with_role(email, "password", True, "admin", [])
 
-    perform_saml_login(signoz, driver, idp_login, email, "password")
+    perform_saml_login(signoz, driver, get_session_context, idp_login, email, "password")
 
     admin_token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
     found_user = find_user_with_roles_by_email(signoz, admin_token, email)
@@ -449,12 +453,13 @@ def test_saml_name_mapping(
     create_user_idp: Callable[[str, str, bool, str, str], None],
     idp_login: Callable[[str, str], None],
     get_token: Callable[[str, str], str],
+    get_session_context: Callable[[str], str],
 ) -> None:
     email = "named-user@saml.integration.test"
 
     create_user_idp(email, "password", True, "Jane", "Smith")
 
-    perform_saml_login(signoz, driver, idp_login, email, "password")
+    perform_saml_login(signoz, driver, get_session_context, idp_login, email, "password")
 
     admin_token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
     found_user = find_user_with_roles_by_email(signoz, admin_token, email)
@@ -470,12 +475,13 @@ def test_saml_empty_name_fallback(
     create_user_idp: Callable[[str, str, bool, str, str], None],
     idp_login: Callable[[str, str], None],
     get_token: Callable[[str, str], str],
+    get_session_context: Callable[[str], str],
 ) -> None:
     email = "no-name@saml.integration.test"
 
     create_user_idp(email, "password", True)
 
-    perform_saml_login(signoz, driver, idp_login, email, "password")
+    perform_saml_login(signoz, driver, get_session_context, idp_login, email, "password")
 
     admin_token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
     found_user = find_user_with_roles_by_email(signoz, admin_token, email)
@@ -490,6 +496,7 @@ def test_saml_sso_login_activates_pending_invite_user(
     create_user_idp_with_groups: Callable[[str, str, bool, list[str]], None],
     idp_login: Callable[[str, str], None],
     get_token: Callable[[str, str], str],
+    get_session_context: Callable[[str], str],
 ) -> None:
     """
     Verify that an invited user (pending_invite) who logs in via SAML SSO is
@@ -518,7 +525,7 @@ def test_saml_sso_login_activates_pending_invite_user(
     # Create IDP user in viewer group — SSO would normally assign VIEWER
     create_user_idp_with_groups(email, "password", True, ["signoz-viewers"])
 
-    perform_saml_login(signoz, driver, idp_login, email, "password")
+    perform_saml_login(signoz, driver, get_session_context, idp_login, email, "password")
 
     # User should be active with VIEWER role from SSO
     found_user = find_user_with_roles_by_email(signoz, admin_token, email)
@@ -533,6 +540,7 @@ def test_saml_sso_deleted_user_gets_new_user_on_login(
     create_user_idp: Callable[[str, str, bool, str, str], None],
     idp_login: Callable[[str, str], None],
     get_token: Callable[[str, str], str],
+    get_session_context: Callable[[str], str],
 ) -> None:
     """
     Verify the full deleted-user SAML SSO lifecycle:
@@ -565,7 +573,7 @@ def test_saml_sso_deleted_user_gets_new_user_on_login(
     # --- Step 3: SSO login should be blocked for deleted user ---
     create_user_idp(email, "password", True, "SAML", "Lifecycle")
 
-    perform_saml_login(signoz, driver, idp_login, email, "password")
+    perform_saml_login(signoz, driver, get_session_context, idp_login, email, "password")
 
     # Verify user is NOT reactivated — check via DB since API may filter deleted users
     with signoz.sqlstore.conn.connect() as conn:

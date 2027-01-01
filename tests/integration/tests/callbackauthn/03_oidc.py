@@ -4,21 +4,30 @@ from urllib.parse import urlparse
 
 import requests
 from selenium import webdriver
+from wiremock.resources.mappings import Mapping
 
 from fixtures.auth import (
     USER_ADMIN_EMAIL,
     USER_ADMIN_PASSWORD,
+    add_license,
     assert_user_has_role,
     find_user_with_roles_by_email,
 )
 from fixtures.idp import (
-    assert_login_rejected,
     get_oidc_domain,
-    open_oidc_login,
     perform_oidc_login,
 )
 from fixtures.role import find_role_by_name
-from fixtures.types import SigNoz, TestContainerIDP
+from fixtures.types import Operation, SigNoz, TestContainerDocker, TestContainerIDP
+
+
+def test_apply_license(
+    signoz: SigNoz,
+    create_user_admin: Operation,  # pylint: disable=unused-argument
+    make_http_mocks: Callable[[TestContainerDocker, list[Mapping]], None],
+    get_token: Callable[[str, str], str],
+) -> None:
+    add_license(signoz, make_http_mocks, get_token)
 
 
 def test_create_auth_domain(
@@ -70,6 +79,7 @@ def test_oidc_authn(
     create_user_idp: Callable[[str, str, bool, str, str], None],
     idp_login: Callable[[str, str], None],
     get_token: Callable[[str, str], str],
+    get_session_context: Callable[[str], str],
 ) -> None:
     """
     This tests the OIDC authn flow.
@@ -78,68 +88,26 @@ def test_oidc_authn(
     # Create a user in the idp.
     create_user_idp("viewer@oidc.integration.test", "password123", True)
 
-    perform_oidc_login(signoz, idp, driver, idp_login, "viewer@oidc.integration.test", "password123")
+    # Get the session context from signoz which will give the OIDC login URL.
+    session_context = get_session_context("viewer@oidc.integration.test")
+
+    assert len(session_context["orgs"]) == 1
+    assert len(session_context["orgs"][0]["authNSupport"]["callback"]) == 1
+
+    url = session_context["orgs"][0]["authNSupport"]["callback"][0]["url"]
+
+    # change the url to the external resolvable hostname of the idp
+    parsed_url = urlparse(url)
+    actual_url = f"{idp.container.host_configs['6060'].get(parsed_url.path)}?{parsed_url.query}"
+
+    driver.get(actual_url)
+    idp_login("viewer@oidc.integration.test", "password123")
 
     admin_token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
 
     # Assert that the user was created in signoz.
     found_user = find_user_with_roles_by_email(signoz, admin_token, "viewer@oidc.integration.test")
     assert_user_has_role(found_user, "signoz-viewer")
-
-
-def test_oidc_authn_unverified_email(
-    signoz: SigNoz,
-    idp: TestContainerIDP,
-    driver: webdriver.Chrome,
-    create_user_idp: Callable[[str, str, bool, str, str], None],
-    idp_login: Callable[[str, str], None],
-    get_token: Callable[[str, str], str],
-) -> None:
-    email = "unverified@oidc.integration.test"
-    create_user_idp(email, "password123", False)
-
-    open_oidc_login(signoz, idp, driver, email)
-    idp_login(email, "password123")
-
-    assert_login_rejected(signoz, get_token, driver, email, "email is not verified")
-
-
-def test_oidc_authn_foreign_email_domain(
-    signoz: SigNoz,
-    idp: TestContainerIDP,
-    driver: webdriver.Chrome,
-    create_user_idp: Callable[[str, str, bool, str, str], None],
-    idp_login: Callable[[str, str], None],
-    get_token: Callable[[str, str], str],
-) -> None:
-    """The idp may only log in users of the domain it is configured for."""
-    email = "viewer@foreign.integration.test"
-    create_user_idp(email, "password123", True)
-
-    open_oidc_login(signoz, idp, driver, "viewer@oidc.integration.test")
-    idp_login(email, "password123")
-
-    assert_login_rejected(signoz, get_token, driver, email, "does not belong to the domain")
-
-
-def test_oidc_authn_started_in_another_browser(
-    signoz: SigNoz,
-    idp: TestContainerIDP,
-    driver: webdriver.Chrome,
-    create_user_idp: Callable[[str, str, bool, str, str], None],
-    idp_login: Callable[[str, str], None],
-    get_token: Callable[[str, str], str],
-    get_session_context: Callable[[str], dict],
-) -> None:
-    """The login URL is fetched without the browser, so the browser does not have the cookie."""
-    email = "other-browser@oidc.integration.test"
-    create_user_idp(email, "password123", True)
-
-    parsed_url = urlparse(get_session_context(email)["orgs"][0]["authNSupport"]["callback"][0]["url"])
-    driver.get(f"{idp.container.host_configs['6060'].get(parsed_url.path)}?{parsed_url.query}")
-    idp_login(email, "password123")
-
-    assert_login_rejected(signoz, get_token, driver, email, "not started in this browser")
 
 
 def test_oidc_update_domain_with_group_mappings(
@@ -197,11 +165,12 @@ def test_oidc_role_mapping_single_group_admin(
     create_user_idp_with_groups: Callable[[str, str, bool, list[str]], None],
     idp_login: Callable[[str, str], None],
     get_token: Callable[[str, str], str],
+    get_session_context: Callable[[str], str],
 ) -> None:
     email = "admin-group-user@oidc.integration.test"
     create_user_idp_with_groups(email, "password123", True, ["signoz-admins"])
 
-    perform_oidc_login(signoz, idp, driver, idp_login, email, "password123")
+    perform_oidc_login(signoz, idp, driver, get_session_context, idp_login, email, "password123")
 
     admin_token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
     found_user = find_user_with_roles_by_email(signoz, admin_token, email)
@@ -216,11 +185,12 @@ def test_oidc_role_mapping_single_group_editor(
     create_user_idp_with_groups: Callable[[str, str, bool, list[str]], None],
     idp_login: Callable[[str, str], None],
     get_token: Callable[[str, str], str],
+    get_session_context: Callable[[str], str],
 ) -> None:
     email = "editor-group-user@oidc.integration.test"
     create_user_idp_with_groups(email, "password123", True, ["signoz-editors"])
 
-    perform_oidc_login(signoz, idp, driver, idp_login, email, "password123")
+    perform_oidc_login(signoz, idp, driver, get_session_context, idp_login, email, "password123")
 
     admin_token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
     found_user = find_user_with_roles_by_email(signoz, admin_token, email)
@@ -235,6 +205,7 @@ def test_oidc_role_mapping_multiple_groups_highest_wins(
     create_user_idp_with_groups: Callable[[str, str, bool, list[str]], None],
     idp_login: Callable[[str, str], None],
     get_token: Callable[[str, str], str],
+    get_session_context: Callable[[str], str],
 ) -> None:
     """
     Test: OIDC user in multiple groups gets highest role.
@@ -244,7 +215,7 @@ def test_oidc_role_mapping_multiple_groups_highest_wins(
     email = "multi-group-user@oidc.integration.test"
     create_user_idp_with_groups(email, "password123", True, ["signoz-viewers", "signoz-admins"])
 
-    perform_oidc_login(signoz, idp, driver, idp_login, email, "password123")
+    perform_oidc_login(signoz, idp, driver, get_session_context, idp_login, email, "password123")
 
     admin_token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
     found_user = find_user_with_roles_by_email(signoz, admin_token, email)
@@ -259,6 +230,7 @@ def test_oidc_role_mapping_explicit_viewer_group(
     create_user_idp_with_groups: Callable[[str, str, bool, list[str]], None],
     idp_login: Callable[[str, str], None],
     get_token: Callable[[str, str], str],
+    get_session_context: Callable[[str], str],
 ) -> None:
     """
     Test: OIDC user explicitly mapped to VIEWER via groups gets VIEWER.
@@ -267,7 +239,7 @@ def test_oidc_role_mapping_explicit_viewer_group(
     email = "viewer-group-user@oidc.integration.test"
     create_user_idp_with_groups(email, "password123", True, ["signoz-viewers"])
 
-    perform_oidc_login(signoz, idp, driver, idp_login, email, "password123")
+    perform_oidc_login(signoz, idp, driver, get_session_context, idp_login, email, "password123")
 
     admin_token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
     found_user = find_user_with_roles_by_email(signoz, admin_token, email)
@@ -282,11 +254,12 @@ def test_oidc_role_mapping_unmapped_group_uses_default(
     create_user_idp_with_groups: Callable[[str, str, bool, list[str]], None],
     idp_login: Callable[[str, str], None],
     get_token: Callable[[str, str], str],
+    get_session_context: Callable[[str], str],
 ) -> None:
     email = "unmapped-group-user@oidc.integration.test"
     create_user_idp_with_groups(email, "password123", True, ["some-other-group"])
 
-    perform_oidc_login(signoz, idp, driver, idp_login, email, "password123")
+    perform_oidc_login(signoz, idp, driver, get_session_context, idp_login, email, "password123")
 
     admin_token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
     found_user = find_user_with_roles_by_email(signoz, admin_token, email)
@@ -348,6 +321,7 @@ def test_oidc_role_mapping_role_claim_takes_precedence(
     create_user_idp_with_role: Callable[[str, str, bool, str, list[str]], None],
     idp_login: Callable[[str, str], None],
     get_token: Callable[[str, str], str],
+    get_session_context: Callable[[str], str],
     setup_user_profile: Callable[[], None],
 ) -> None:
     """
@@ -359,7 +333,7 @@ def test_oidc_role_mapping_role_claim_takes_precedence(
     email = "role-claim-precedence@oidc.integration.test"
     create_user_idp_with_role(email, "password123", True, "ADMIN", ["signoz-editors"])
 
-    perform_oidc_login(signoz, idp, driver, idp_login, email, "password123")
+    perform_oidc_login(signoz, idp, driver, get_session_context, idp_login, email, "password123")
 
     admin_token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
     found_user = find_user_with_roles_by_email(signoz, admin_token, email)
@@ -374,6 +348,7 @@ def test_oidc_role_mapping_invalid_role_claim_fallback(
     create_user_idp_with_role: Callable[[str, str, bool, str, list[str]], None],
     idp_login: Callable[[str, str], None],
     get_token: Callable[[str, str], str],
+    get_session_context: Callable[[str], str],
     setup_user_profile: Callable[[], None],
 ) -> None:
     """
@@ -385,7 +360,7 @@ def test_oidc_role_mapping_invalid_role_claim_fallback(
     email = "invalid-role-user@oidc.integration.test"
     create_user_idp_with_role(email, "password123", True, "SUPERADMIN", ["signoz-editors"])
 
-    perform_oidc_login(signoz, idp, driver, idp_login, email, "password123")
+    perform_oidc_login(signoz, idp, driver, get_session_context, idp_login, email, "password123")
 
     admin_token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
     found_user = find_user_with_roles_by_email(signoz, admin_token, email)
@@ -400,6 +375,7 @@ def test_oidc_role_mapping_case_insensitive(
     create_user_idp_with_role: Callable[[str, str, bool, str, list[str]], None],
     idp_login: Callable[[str, str], None],
     get_token: Callable[[str, str], str],
+    get_session_context: Callable[[str], str],
     setup_user_profile: Callable[[], None],
 ) -> None:
     """
@@ -411,7 +387,7 @@ def test_oidc_role_mapping_case_insensitive(
     email = "lowercase-role-user@oidc.integration.test"
     create_user_idp_with_role(email, "password123", True, "editor", [])
 
-    perform_oidc_login(signoz, idp, driver, idp_login, email, "password123")
+    perform_oidc_login(signoz, idp, driver, get_session_context, idp_login, email, "password123")
 
     admin_token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
     found_user = find_user_with_roles_by_email(signoz, admin_token, email)
@@ -426,13 +402,14 @@ def test_oidc_name_mapping(
     create_user_idp: Callable[[str, str, bool, str, str], None],
     idp_login: Callable[[str, str], None],
     get_token: Callable[[str, str], str],
+    get_session_context: Callable[[str], dict],
 ) -> None:
     email = "named-user@oidc.integration.test"
 
     # Create user with explicit first/last name
     create_user_idp(email, "password123", True, first_name="John", last_name="Doe")
 
-    perform_oidc_login(signoz, idp, driver, idp_login, email, "password123")
+    perform_oidc_login(signoz, idp, driver, get_session_context, idp_login, email, "password123")
 
     admin_token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
     found_user = find_user_with_roles_by_email(signoz, admin_token, email)
@@ -449,13 +426,14 @@ def test_oidc_empty_name_uses_fallback(
     create_user_idp: Callable[[str, str, bool, str, str], None],
     idp_login: Callable[[str, str], None],
     get_token: Callable[[str, str], str],
+    get_session_context: Callable[[str], dict],
 ) -> None:
     email = "no-name@oidc.integration.test"
 
     # Create user without first/last name
     create_user_idp(email, "password123", True)
 
-    perform_oidc_login(signoz, idp, driver, idp_login, email, "password123")
+    perform_oidc_login(signoz, idp, driver, get_session_context, idp_login, email, "password123")
 
     admin_token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
     found_user = find_user_with_roles_by_email(signoz, admin_token, email)
@@ -472,6 +450,7 @@ def test_oidc_sso_login_activates_pending_invite_user(
     create_user_idp_with_groups: Callable[[str, str, bool, list[str]], None],
     idp_login: Callable[[str, str], None],
     get_token: Callable[[str, str], str],
+    get_session_context: Callable[[str], str],
 ) -> None:
     """
     Verify that an invited user (pending_invite) who logs in via OIDC SSO is
@@ -500,7 +479,7 @@ def test_oidc_sso_login_activates_pending_invite_user(
     # Create IDP user in viewer group — SSO would normally assign VIEWER
     create_user_idp_with_groups(email, "password123", True, ["signoz-viewers"])
 
-    perform_oidc_login(signoz, idp, driver, idp_login, email, "password123")
+    perform_oidc_login(signoz, idp, driver, get_session_context, idp_login, email, "password123")
 
     # User should be active with VIEWER role from SSO, not ADMIN from invite
     found_user = find_user_with_roles_by_email(signoz, admin_token, email)

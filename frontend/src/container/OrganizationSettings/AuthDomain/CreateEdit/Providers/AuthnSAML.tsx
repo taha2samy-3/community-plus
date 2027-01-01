@@ -7,7 +7,6 @@ import { Form, Input as AntdInput, Tooltip } from 'antd';
 
 import AttributeMappingSection from './components/AttributeMappingSection';
 import RoleMappingSection from './components/RoleMappingSection';
-import ServiceProviderDetails from './components/ServiceProviderDetails';
 
 import './Providers.styles.scss';
 
@@ -15,10 +14,8 @@ type ExpandedSection = 'attribute-mapping' | 'role-mapping' | null;
 
 function ConfigureSAMLAuthnProvider({
 	isCreate,
-	signingCertificate,
 }: {
 	isCreate: boolean;
-	signingCertificate?: string | null;
 }): JSX.Element {
 	const form = Form.useFormInstance();
 
@@ -49,8 +46,6 @@ function ConfigureSAMLAuthnProvider({
 				</p>
 			</section>
 
-			<ServiceProviderDetails signingCertificate={signingCertificate} />
-
 			<div className="authn-provider__columns">
 				{/* Left Column - Core SAML Settings */}
 				<div className="authn-provider__left">
@@ -78,7 +73,7 @@ function ConfigureSAMLAuthnProvider({
 
 					<div className="authn-provider__field-group">
 						<label className="authn-provider__label" htmlFor="saml-acs-url">
-							Identity Provider SSO URL
+							SAML ACS URL
 							<Tooltip title="The SSO endpoint of the SAML identity provider. It can typically be found in the SingleSignOnService element in the SAML metadata of the identity provider.">
 								<CircleHelp size={14} color="var(--l3-foreground)" cursor="help" />
 							</Tooltip>
@@ -89,7 +84,7 @@ function ConfigureSAMLAuthnProvider({
 							rules={[
 								{
 									required: true,
-									message: 'Identity Provider SSO URL is required',
+									message: 'SAML ACS URL is required',
 									whitespace: true,
 								},
 							]}
@@ -100,7 +95,7 @@ function ConfigureSAMLAuthnProvider({
 
 					<div className="authn-provider__field-group">
 						<label className="authn-provider__label" htmlFor="saml-entity-id">
-							Identity Provider Entity ID
+							SAML Entity ID
 							<Tooltip title="The entityID of the SAML identity provider. It can typically be found in the EntityID attribute of the EntityDescriptor element in the SAML metadata.">
 								<CircleHelp size={14} color="var(--l3-foreground)" cursor="help" />
 							</Tooltip>
@@ -111,7 +106,7 @@ function ConfigureSAMLAuthnProvider({
 							rules={[
 								{
 									required: true,
-									message: 'Identity Provider Entity ID is required',
+									message: 'SAML Entity ID is required',
 									whitespace: true,
 								},
 							]}
@@ -198,9 +193,5 @@ function ConfigureSAMLAuthnProvider({
 		</div>
 	);
 }
-
-ConfigureSAMLAuthnProvider.defaultProps = {
-	signingCertificate: undefined,
-};
 
 export default ConfigureSAMLAuthnProvider;

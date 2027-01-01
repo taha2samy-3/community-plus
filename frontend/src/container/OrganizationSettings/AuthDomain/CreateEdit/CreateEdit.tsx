@@ -13,7 +13,9 @@ import {
 	RenderErrorResponseDTO,
 } from 'api/generated/services/sigNoz.schemas';
 import { AxiosError } from 'axios';
+import { FeatureKeys } from 'constants/features';
 import { defaultTo } from 'lodash-es';
+import { useAppContext } from 'providers/App/App';
 import { useErrorModal } from 'providers/ErrorModalProvider';
 import { ErrorV2Resp } from 'types/api';
 import APIError from 'types/api/error';
@@ -34,16 +36,10 @@ import './CreateEdit.styles.scss';
 function configureAuthnProvider(
 	authnProvider: string,
 	isCreate: boolean,
-	record?: AuthtypesGettableAuthDomainDTO,
 ): JSX.Element {
 	switch (authnProvider) {
 		case 'saml':
-			return (
-				<ConfigureSAMLAuthnProvider
-					isCreate={isCreate}
-					signingCertificate={record?.authNProviderInfo?.signingCertificate}
-				/>
-			);
+			return <ConfigureSAMLAuthnProvider isCreate={isCreate} />;
 		case 'google':
 			return <ConfigureGoogleAuthAuthnProvider isCreate={isCreate} />;
 		case 'oidc':
@@ -67,6 +63,7 @@ function CreateOrEdit(props: CreateOrEditProps): JSX.Element {
 	>(kindToProvider(record?.config?.kind));
 
 	const { showErrorModal } = useErrorModal();
+	const { featureFlags } = useAppContext();
 
 	const handleError = useCallback(
 		(error: AxiosError<RenderErrorResponseDTO>): void => {
@@ -78,6 +75,8 @@ function CreateOrEdit(props: CreateOrEditProps): JSX.Element {
 		},
 		[showErrorModal],
 	);
+	const samlEnabled =
+		featureFlags?.find((flag) => flag.name === FeatureKeys.SSO)?.active || false;
 
 	const { mutate: createAuthDomain, isLoading: isCreating } =
 		useCreateAuthDomain<AxiosError<RenderErrorResponseDTO>>();
@@ -181,11 +180,14 @@ function CreateOrEdit(props: CreateOrEditProps): JSX.Element {
 				layout="vertical"
 			>
 				{isCreate && authnProvider === '' && (
-					<AuthnProviderSelector setAuthnProvider={setAuthnProvider} />
+					<AuthnProviderSelector
+						setAuthnProvider={setAuthnProvider}
+						samlEnabled={samlEnabled}
+					/>
 				)}
 				{authnProvider !== '' && (
 					<div className="auth-domain-configure">
-						{configureAuthnProvider(authnProvider, isCreate, record)}
+						{configureAuthnProvider(authnProvider, isCreate)}
 						<section className="action-buttons">
 							{isCreate && (
 								<Button
