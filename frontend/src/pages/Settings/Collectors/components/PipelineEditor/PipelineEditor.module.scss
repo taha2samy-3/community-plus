@@ -434,6 +434,11 @@
 	}
 }
 
+.isOutdated {
+	opacity: 0.55;
+	transition: opacity 120ms linear 300ms;
+}
+
 .fieldCurrent {
 	background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
 }

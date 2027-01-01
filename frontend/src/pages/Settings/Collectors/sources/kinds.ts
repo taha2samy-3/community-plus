@@ -9,6 +9,8 @@ export interface SourceKindDefinition {
 	address?: 'host' | 'url';
 	placeholder?: string;
 	login?: 'optional' | 'required';
+	/** A password without a user does not work. */
+	needsUser?: boolean;
 	/** Read again and again, and not as it is written. */
 	hasInterval?: boolean;
 	/** Where it works, when that is not everywhere. */
@@ -113,6 +115,7 @@ export const SOURCE_KINDS: SourceKindDefinition[] = [
 		address: 'host',
 		placeholder: 'mongo.prod.svc:27017',
 		login: 'optional',
+		needsUser: true,
 		hasInterval: true,
 	},
 	{
@@ -152,6 +155,7 @@ export const SOURCE_KINDS: SourceKindDefinition[] = [
 		address: 'url',
 		placeholder: 'http://elastic.prod.svc:9200',
 		login: 'optional',
+		needsUser: true,
 		hasInterval: true,
 	},
 	{

@@ -6,6 +6,7 @@ import CodeMirror from '@uiw/react-codemirror';
 import cx from 'classnames';
 
 import {
+	acceptWithTab,
 	fieldTheme,
 	filterColors,
 	ownKeys,
@@ -69,7 +70,7 @@ function SuggestInput({
 			}),
 			Prec.highest(
 				keymap.of([
-					{ key: 'Tab', run: acceptCompletion },
+					{ key: 'Tab', run: acceptWithTab },
 					{ key: 'Enter', run: (view): boolean => acceptCompletion(view) || true },
 				]),
 			),

@@ -126,15 +126,16 @@ export function formatLabels(labels?: Record<string, unknown>): string {
 export function summarizeSource(
 	source: CollectorSource,
 	status?: SourceStatusResponse,
+	hasFailed = false,
 ): SourceSummary {
 	const empty = { samples: '-', duration: '-', lastScrape: '-' };
 	if (!source.enabled) {
 		return { ...empty, label: 'Off', color: 'secondary' };
 	}
-	if (!status) {
+	if (!status && !hasFailed) {
 		return { ...empty, label: 'Checking', color: 'secondary' };
 	}
-	if (status.error) {
+	if (!status || status.error) {
 		return { ...empty, label: 'Check failed', color: 'warning' };
 	}
 	if (status.targetsTotal === 0) {

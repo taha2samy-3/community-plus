@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { createSource, previewSource, updateSource } from 'api/collectors';
+import { createSource, previewSource } from 'api/collectors';
 
 import type {
 	SourceFormValues,
 	UseSourceFormArgs,
 	UseSourceFormReturn,
 } from '../types';
+import { changeSource } from '../sources/change';
 import { toSourceFormValues, toSourceSpec } from '../sources/form';
 import { getErrorMessage } from '../utils';
 import { useCollectorMutation } from './useCollectors';
@@ -29,7 +30,7 @@ export function useSourceForm({
 				clusterIds: form.clusterIds,
 			};
 			return source
-				? updateSource(source.id, { ...input, enabled: source.enabled })
+				? changeSource(source.id, () => input)
 				: createSource({ ...input, kind: form.kind });
 		},
 	);

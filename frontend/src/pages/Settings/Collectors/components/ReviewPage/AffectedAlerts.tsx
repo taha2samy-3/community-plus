@@ -13,13 +13,27 @@ interface AffectedAlertsProps {
 	changes: VersionChange[];
 }
 
-function AffectedAlerts({ changes }: AffectedAlertsProps): JSX.Element {
-	const { alerts, isChecking, isPartial } = useAffectedAlerts(changes);
+function AffectedAlerts({ changes }: AffectedAlertsProps): JSX.Element | null {
+	const { alerts, isNeeded, isChecking, isPartial, hasMore, hasFailed } =
+		useAffectedAlerts(changes);
 
+	if (!isNeeded) {
+		return null;
+	}
 	if (isChecking) {
 		return <Text>Checking which alerts read these fields…</Text>;
 	}
 	const scope = isPartial ? 'the 50 newest alerts' : 'your alerts';
+	let limit = '';
+	if (hasFailed) {
+		limit = 'Some alerts could not be loaded, so they were not checked.';
+	} else if (hasMore) {
+		limit =
+			'Some steps change fields that only the data shows, so check the alerts that read such fields yourself.';
+	}
+	if (alerts.length === 0 && limit) {
+		return <Text testId="unknown-alerts">{limit}</Text>;
+	}
 	if (alerts.length === 0) {
 		return (
 			<Text testId="no-affected-alerts">{`None of ${scope} read a field that changes here.`}</Text>
@@ -45,6 +59,7 @@ function AffectedAlerts({ changes }: AffectedAlertsProps): JSX.Element {
 						{` reads ${field}`}
 					</span>
 				))}
+				{limit && <span>{limit}</span>}
 			</div>
 		</Callout>
 	);

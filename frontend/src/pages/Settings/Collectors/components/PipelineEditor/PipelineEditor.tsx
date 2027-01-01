@@ -7,6 +7,8 @@ import type {
 	SourceStatusWindow,
 } from 'api/collectors';
 
+import { useNavigationBlocker } from 'hooks/useNavigationBlocker';
+
 import { usePipelineDraft } from '../../hooks/usePipelineDraft';
 import { usePipelinePreview } from '../../hooks/usePipelinePreview';
 import { PREVIEW_SAMPLES, UNITS } from '../../pipelines/constants';
@@ -24,6 +26,7 @@ import ErrorCallout from '../ErrorCallout';
 import Text from '../Text';
 import DataPane from './DataPane';
 import EditorHeader from './EditorHeader';
+import LeaveDialog from './LeaveDialog';
 import StepList from './StepList';
 import Templates from './Templates';
 
@@ -46,8 +49,10 @@ function PipelineEditor({
 	isAdmin,
 	onClose,
 }: PipelineEditorProps): JSX.Element {
-	const draft = usePipelineDraft({ signal, pipeline, onSaved: onClose });
-	const { values, drafts, openId, add, change } = draft;
+	const draft = usePipelineDraft({ signal, pipeline });
+	const { values, drafts, openId, add, change, isChanged } = draft;
+	const { isBlocked, confirmNavigation, cancelNavigation, allowNextNavigation } =
+		useNavigationBlocker(isAdmin && isChanged);
 	const [window, setWindow] = useState<SourceStatusWindow>('1h');
 	const [search, setSearch] = useState('');
 	const openStep = drafts.findIndex(({ id }) => id === openId) + 1;
@@ -60,12 +65,13 @@ function PipelineEditor({
 		search: search.trim() || undefined,
 		clusterIds: values.allClusters ? undefined : values.clusterIds,
 	});
-	const whole = usePipelinePreview(signal, request());
+	const stepIds = drafts.map(({ id }) => id);
+	const whole = usePipelinePreview(signal, request(), { stepIds });
 	const isPartial = openStep > 0 && openStep < drafts.length;
 	const partial = usePipelinePreview(
 		signal,
 		request(isPartial ? openStep : undefined),
-		isPartial,
+		{ enabled: isPartial },
 	);
 
 	const samples = whole.result?.samples;
@@ -77,7 +83,7 @@ function PipelineEditor({
 	const suggestions = useSuggestions({ signal, known: arriving });
 
 	const handleAction = (action: FieldAction): void => {
-		const step = stepForField(action);
+		const step = stepForField(signal, action);
 		if (step) {
 			add([step]);
 			return;
@@ -88,6 +94,12 @@ function PipelineEditor({
 		add(steps);
 		if (!values.name) {
 			change({ name });
+		}
+	};
+	const handleSave = async (): Promise<void> => {
+		if (await draft.save()) {
+			allowNextNavigation();
+			onClose();
 		}
 	};
 	const handleFilter = useCallback(
@@ -102,7 +114,13 @@ function PipelineEditor({
 				draft={draft}
 				clusters={clusters}
 				canEdit={isAdmin}
+				onSave={handleSave}
 				onClose={onClose}
+			/>
+			<LeaveDialog
+				open={isBlocked}
+				onLeave={confirmNavigation}
+				onStay={cancelNavigation}
 			/>
 			{draft.error && (
 				<div className={styles.notes}>
@@ -126,7 +144,7 @@ function PipelineEditor({
 					<StepList
 						signal={signal}
 						draft={draft}
-						preview={whole.result}
+						preview={whole}
 						window={window}
 						known={known}
 					/>

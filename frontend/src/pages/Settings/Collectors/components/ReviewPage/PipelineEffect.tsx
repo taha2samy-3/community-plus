@@ -2,6 +2,7 @@ import type {
 	PipelineSignal,
 	PipelineSpec,
 	PreviewRequest,
+	PreviewResponse,
 	VersionChange,
 } from 'api/collectors';
 
@@ -36,33 +37,37 @@ function PipelineEffect({
 		limit: 1,
 		clusterIds: [clusterId],
 	});
-	const old = usePipelinePreview(
-		signal,
-		request(before ?? NOTHING),
-		pipelines !== undefined && before !== undefined,
-	);
-	const next = usePipelinePreview(
-		signal,
-		request(after ?? NOTHING),
-		pipelines !== undefined && after !== undefined,
-	);
+	const old = usePipelinePreview(signal, request(before ?? NOTHING), {
+		enabled: pipelines !== undefined && before !== undefined,
+	});
+	const next = usePipelinePreview(signal, request(after ?? NOTHING), {
+		enabled: pipelines !== undefined && after !== undefined,
+	});
 
-	const arrived = next.result?.arrived ?? old.result?.arrived;
-	if (arrived === undefined) {
-		const error = next.error ?? old.error;
-		return (
-			<Text>{error ? `No estimate: ${error}` : 'Checking the last hour…'}</Text>
-		);
+	const error = next.error ?? old.error;
+	if (error) {
+		return <Text testId="no-pipeline-effect">{`No estimate: ${error}`}</Text>;
 	}
-	if (arrived === 0) {
+	if ((before && !old.result) || (after && !next.result)) {
+		return <Text>Checking the last hour…</Text>;
+	}
+	// With another filter, each side gets other data, so both count what is left of everything.
+	const hasOtherFilter =
+		before && after && (before.filter ?? '') !== (after.filter ?? '');
+	const arrived = hasOtherFilter
+		? Math.max(old.result?.total ?? 0, next.result?.total ?? 0)
+		: (next.result ?? old.result)?.arrived;
+	if (!arrived) {
 		return (
 			<Text>{`No ${UNITS[signal]} of the last hour match the filter, so there is no estimate.`}</Text>
 		);
 	}
-	const leftOf = (result: typeof next.result): number =>
-		result?.steps[result.steps.length - 1]?.left ?? arrived;
-	const stored = before ? leftOf(old.result) : arrived;
-	const storedNext = after ? leftOf(next.result) : arrived;
+	const leftOf = (result: PreviewResponse | undefined): number => {
+		const last = result?.steps[result.steps.length - 1];
+		return result && last ? arrived - (result.arrived - last.left) : arrived;
+	};
+	const stored = leftOf(before && old.result);
+	const storedNext = leftOf(after && next.result);
 
 	const kept = formatCount(storedNext);
 	const result =

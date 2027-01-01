@@ -7,6 +7,7 @@ import {
 	within,
 } from 'tests/test-utils';
 import * as collectorsApi from 'api/collectors';
+import { rest, server } from 'mocks-server/server';
 import { USER_ROLES } from 'types/roles';
 
 import ClustersTab from '../components/ClustersTab/ClustersTab';
@@ -17,6 +18,7 @@ import {
 	cluster,
 	collector,
 	pipeline,
+	preview,
 	secret,
 	source,
 	status,
@@ -168,6 +170,7 @@ describe('Collectors', () => {
 			fromVersion: 1,
 			toVersion: 0,
 			rounds: [1, 1],
+			revision: 'r1',
 			changes: [
 				{
 					kind: 'pipeline',
@@ -194,8 +197,60 @@ describe('Collectors', () => {
 
 		await user.click(screen.getByTestId('apply-changes'));
 		await waitFor(() =>
-			expect(api.applyClusterConfig).toHaveBeenCalledWith('c1'),
+			expect(api.applyClusterConfig).toHaveBeenCalledWith('c1', 'r1'),
 		);
+	});
+
+	it('says that it cannot know every alert, and shows a failed estimate', async () => {
+		api.listClusters.mockResolvedValue([{ ...cluster, unappliedChanges: true }]);
+		api.listPipelines.mockResolvedValue([pipeline]);
+		api.previewPipeline.mockRejectedValue(new Error('too much data'));
+		server.use(
+			rest.get('http://localhost/api/v3/rules', (_req, res, ctx) =>
+				res(ctx.status(500)),
+			),
+		);
+		api.getClusterChanges.mockResolvedValue({
+			fromVersion: 1,
+			toVersion: 0,
+			rounds: [1],
+			revision: 'r1',
+			changes: [
+				{
+					kind: 'pipeline',
+					action: 'changed',
+					signal: 'logs',
+					name: 'checkout',
+					before: { steps: [] },
+					after: { steps: [{ type: 'mask', data: ['email'] }] },
+				},
+			],
+		});
+		open('view=review&cluster=c1');
+
+		expect(await screen.findByTestId('no-pipeline-effect')).toHaveTextContent(
+			'too much data',
+		);
+		expect(await screen.findByTestId('unknown-alerts')).toHaveTextContent(
+			'could not be loaded',
+		);
+	});
+
+	it('keeps unsaved changes of a pipeline when another tab is opened', async () => {
+		api.listPipelines.mockResolvedValue([pipeline]);
+		api.previewPipeline.mockResolvedValue(preview);
+		open('tab=pipelines&pipeline=p1');
+
+		await user.type(await screen.findByTestId('pipeline-name-field'), '2');
+		await user.click(screen.getByTestId('pipelines-signal-button-metrics'));
+		await user.click(await screen.findByTestId('leave-pipeline-cancel'));
+		await user.click(screen.getByTestId('collectors-tabs-item-sources'));
+		await user.click(await screen.findByTestId('leave-pipeline-cancel'));
+		expect(screen.getByTestId('pipeline-name-field')).toHaveValue('checkout2');
+
+		await user.click(screen.getByTestId('collectors-tabs-item-sources'));
+		await user.click(await screen.findByTestId('leave-pipeline-confirm'));
+		expect(await screen.findByTestId('source-payments')).toBeInTheDocument();
 	});
 
 	it('goes back to an older version only from its review', async () => {
@@ -203,6 +258,7 @@ describe('Collectors', () => {
 			fromVersion: 3,
 			toVersion: 1,
 			rounds: [1],
+			revision: 'r1',
 			changes: [],
 		});
 		api.restoreClusterVersion.mockResolvedValue({ ...version, version: 4 });
@@ -271,13 +327,19 @@ describe('Collectors', () => {
 
 	it('turns a source off', async () => {
 		api.updateSource.mockResolvedValue({ ...source, enabled: false });
+		// Somebody else added a cluster after this page was loaded.
+		api.listSources.mockResolvedValue([{ ...source, clusterIds: ['c1', 'c2'] }]);
 		render(<SourcesTab sources={[source]} clusters={[cluster]} isAdmin />);
 
 		await user.click(screen.getByTestId('source-enabled-payments'));
 		await waitFor(() =>
 			expect(api.updateSource).toHaveBeenCalledWith(
 				's1',
-				expect.objectContaining({ enabled: false, spec: source.spec }),
+				expect.objectContaining({
+					enabled: false,
+					spec: source.spec,
+					clusterIds: ['c1', 'c2'],
+				}),
 			),
 		);
 	});

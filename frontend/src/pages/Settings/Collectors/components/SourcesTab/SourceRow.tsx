@@ -3,11 +3,7 @@ import { ChevronDown, ChevronRight, Pencil, Trash2 } from '@signozhq/icons';
 import { Button } from '@signozhq/ui/button';
 import { Switch } from '@signozhq/ui/switch';
 import { toast } from '@signozhq/ui/toast';
-import {
-	CollectorCluster,
-	CollectorSource,
-	updateSource,
-} from 'api/collectors';
+import type { CollectorCluster, CollectorSource } from 'api/collectors';
 
 import { STATUS_WINDOWS } from '../../constants';
 import {
@@ -15,8 +11,10 @@ import {
 	useSourceStatus,
 	useTelemetry,
 } from '../../hooks/useCollectors';
+import { changeSource } from '../../sources/change';
 import { summarizeCounts, summarizeSpec } from '../../sources/form';
 import { sourceKindOf } from '../../sources/kinds';
+import type { CheckState } from '../../types';
 import { getErrorMessage, summarizeSource } from '../../utils';
 import StatusBadge from '../StatusBadge';
 import SourceCounts from './SourceCounts';
@@ -43,13 +41,13 @@ function SourceRow({
 }: SourceRowProps): JSX.Element {
 	const [isOpen, setIsOpen] = useState(false);
 	const isPrometheus = source.kind === 'prometheus';
-	const { data: status } = useSourceStatus(
+	const { data: status, isError: hasStatusFailed } = useSourceStatus(
 		source.id,
 		STATUS_WINDOWS[0],
 		undefined,
 		source.enabled && isPrometheus,
 	);
-	const { data: telemetry } = useTelemetry(
+	const { data: telemetry, isError: hasTelemetryFailed } = useTelemetry(
 		STATUS_WINDOWS[0],
 		{},
 		source.enabled && !isPrometheus,
@@ -57,17 +55,15 @@ function SourceRow({
 	const counts = telemetry?.sources.find(
 		({ sourceId }) => sourceId === source.id,
 	);
+	let check: CheckState = telemetry ? 'done' : 'running';
+	if (hasTelemetryFailed || telemetry?.error) {
+		check = 'failed';
+	}
 	const summary = isPrometheus
-		? summarizeSource(source, status)
-		: summarizeCounts(source, counts, telemetry !== undefined);
+		? summarizeSource(source, status, hasStatusFailed)
+		: summarizeCounts(source, counts, check);
 	const { mutateAsync: update, isLoading: isUpdating } = useCollectorMutation(
-		(enabled: boolean) =>
-			updateSource(source.id, {
-				name: source.name,
-				spec: source.spec,
-				clusterIds: source.clusterIds,
-				enabled,
-			}),
+		(enabled: boolean) => changeSource(source.id, () => ({ enabled })),
 	);
 	const sourceClusters = clusters.filter((cluster) =>
 		source.clusterIds.includes(cluster.id),
@@ -159,7 +155,7 @@ function SourceRow({
 						{isPrometheus ? (
 							<SourceDetails source={source} clusters={sourceClusters} />
 						) : (
-							<SourceCounts source={source} counts={counts} />
+							<SourceCounts source={source} counts={counts} check={check} />
 						)}
 					</td>
 				</tr>

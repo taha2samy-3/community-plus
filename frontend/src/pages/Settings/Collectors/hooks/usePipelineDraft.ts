@@ -18,7 +18,6 @@ import { useCollectorMutation } from './useCollectors';
 interface UsePipelineDraftArgs {
 	signal: PipelineSignal;
 	pipeline: CollectorPipeline | null;
-	onSaved: () => void;
 }
 
 export interface UsePipelineDraftReturn {
@@ -38,7 +37,8 @@ export interface UsePipelineDraftReturn {
 	isChanged: boolean;
 	error: string | null;
 	isSaving: boolean;
-	save: () => Promise<void>;
+	/** Tells if it worked. */
+	save: () => Promise<boolean>;
 }
 
 function toValues(pipeline: CollectorPipeline | null): PipelineFormValues {
@@ -55,7 +55,6 @@ function toValues(pipeline: CollectorPipeline | null): PipelineFormValues {
 export function usePipelineDraft({
 	signal,
 	pipeline,
-	onSaved,
 }: UsePipelineDraftArgs): UsePipelineDraftReturn {
 	const [values, setValues] = useState(() => toValues(pipeline));
 	const lastId = useRef(pipeline?.steps.length ?? 0);
@@ -124,7 +123,7 @@ export function usePipelineDraft({
 		isChanged,
 		error,
 		isSaving,
-		save: async (): Promise<void> => {
+		save: async (): Promise<boolean> => {
 			setError(null);
 			try {
 				await persist({
@@ -133,9 +132,10 @@ export function usePipelineDraft({
 					enabled: pipeline?.enabled ?? true,
 					steps: drafts.map(({ step }) => cleanStep(step)),
 				});
-				onSaved();
+				return true;
 			} catch (err) {
 				setError(getErrorMessage(err, 'The pipeline could not be saved.'));
+				return false;
 			}
 		},
 	};

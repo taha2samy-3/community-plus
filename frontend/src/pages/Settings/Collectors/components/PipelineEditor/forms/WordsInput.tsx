@@ -25,6 +25,7 @@ function WordsInput({
 }: WordsInputProps): JSX.Element {
 	// Keeps a comma that has no word after it yet.
 	const [text, setText] = useState(words.join(', '));
+	const isSame = toWords(text).join() === words.join();
 	const suggestWord = useMemo<Suggest>(
 		() =>
 			async (all, position): ReturnType<Suggest> => {
@@ -40,7 +41,7 @@ function WordsInput({
 	return (
 		<SuggestInput
 			label={label}
-			value={text}
+			value={isSame ? text : words.join(', ')}
 			onChange={(next): void => {
 				setText(next);
 				onChange(toWords(next));

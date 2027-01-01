@@ -59,6 +59,19 @@ describe('Install command', () => {
 		expect(suggestRole([{ ...collector, state: 'disconnected' }])).toBe(
 			'standalone',
 		);
+		expect(suggestRole([{ ...collector, details: { readOnly: true } }])).toBe(
+			'standalone',
+		);
+	});
+
+	it('offers a collector without open ports only for Docker', () => {
+		const access = 'containers' as const;
+		expect(
+			buildInstallCommand({ ...INSTALL, platform: 'linux', access }),
+		).toContain('access=machine');
+		expect(
+			buildInstallCommand({ ...INSTALL, platform: 'docker', access }),
+		).toContain('access=containers');
 	});
 
 	it('follows an install, and shows why the settings failed', () => {

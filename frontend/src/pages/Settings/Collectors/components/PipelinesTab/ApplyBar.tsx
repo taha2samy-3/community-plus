@@ -27,10 +27,13 @@ function ApplyBar({ clusters, isAdmin }: ApplyBarProps): JSX.Element | null {
 				testId="pipelines-no-clusters"
 			>
 				Pipelines run in the collectors of your clusters.{' '}
-				<AppLink to={addCollectorsLink()} className={styles.link}>
-					Add collectors
-				</AppLink>{' '}
-				to use them.
+				{isAdmin ? (
+					<AppLink to={addCollectorsLink()} className={styles.link}>
+						Add collectors to use them
+					</AppLink>
+				) : (
+					<span>An admin can add collectors to use them.</span>
+				)}
 			</Callout>
 		);
 	}

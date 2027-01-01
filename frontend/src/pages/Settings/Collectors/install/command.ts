@@ -89,7 +89,10 @@ export function buildInstallCommand({
 	params.set('url', platform === 'docker' ? inside : address);
 	if (platform !== 'kubernetes' && platform !== 'own') {
 		params.set('role', role);
-		params.set('access', access);
+		params.set(
+			'access',
+			access === 'containers' && platform !== 'docker' ? 'machine' : access,
+		);
 		params.set('grpcPort', grpcPort);
 		params.set('httpPort', httpPort);
 	}
@@ -117,7 +120,9 @@ export function buildInstallCommand({
 export function suggestRole(collectors: CollectorInstance[]): Role {
 	return collectors.some(
 		({ state, details }) =>
-			state !== 'disconnected' && (details.role ?? 'standalone') === 'standalone',
+			state !== 'disconnected' &&
+			!details.readOnly &&
+			(details.role ?? 'standalone') === 'standalone',
 	)
 		? 'machine'
 		: 'standalone';

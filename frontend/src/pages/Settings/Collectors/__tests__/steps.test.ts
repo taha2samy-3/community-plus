@@ -116,7 +116,7 @@ describe('Pipeline steps', () => {
 					{ type: 'rename_metric', fields: [{ from: 'm1', to: 'm2' }] },
 				],
 			}),
-		).toStrictEqual(['service.name', 'old', 'new', 'latency']);
+		).toStrictEqual(['service.name', 'old', 'new', 'latency', 'm1', 'm2']);
 	});
 
 	it('adds a clicked value to the filter without changing what it means', () => {
@@ -127,9 +127,15 @@ describe('Pipeline steps', () => {
 		);
 	});
 
+	it('joins the series that a removed label leaves equal', () => {
+		const action = { kind: 'remove' as const, field: 'pod', value: 'a' };
+		expect(stepForField('metrics', action)).toMatchObject({ combine: 'sum' });
+		expect(stepForField('logs', action)).not.toHaveProperty('combine');
+	});
+
 	it('hides a clicked field only where it exists', () => {
 		expect(
-			stepForField({ kind: 'mask', field: 'token', value: 'x' }),
+			stepForField('logs', { kind: 'mask', field: 'token', value: 'x' }),
 		).toStrictEqual({
 			type: 'set',
 			fields: [{ to: 'token', value: '****', ifExists: 'only' }],

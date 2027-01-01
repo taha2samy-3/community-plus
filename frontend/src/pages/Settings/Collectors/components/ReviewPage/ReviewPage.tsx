@@ -72,9 +72,13 @@ function ReviewPage({
 				color="primary"
 				size="sm"
 				loading={isApplying}
-				disabled={!canApply}
-				disabledTooltip="The collectors already have these settings"
-				onClick={(): Promise<void> => apply([cluster])}
+				disabled={!canApply || !data}
+				disabledTooltip={
+					canApply
+						? 'The changes are not loaded yet'
+						: 'The collectors already have these settings'
+				}
+				onClick={(): Promise<void> => apply([cluster], data?.revision)}
 				testId="apply-changes"
 			>
 				{cluster.unappliedChanges || !canApply

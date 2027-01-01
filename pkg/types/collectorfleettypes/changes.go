@@ -25,6 +25,9 @@ const (
 	ChangeKindOther = "other"
 )
 
+// ErrCodeSettingsChanged tells that the reviewed changes are not the ones that would be applied.
+var ErrCodeSettingsChanged = errors.MustNewCode("collector_settings_changed")
+
 // VersionChange is one thing that is different between two versions.
 type VersionChange struct {
 	Kind   string `json:"kind"`
@@ -40,6 +43,10 @@ type ChangesParams struct {
 	Version int `query:"version" description:"Version to compare the newest one with. The saved settings when empty."`
 }
 
+type ApplyParams struct {
+	Revision string `query:"revision" description:"The revision of the changes that were reviewed. Nothing is applied when the saved settings differ from it."`
+}
+
 // ClusterChanges is what collectors get when they go from one version to another.
 type ClusterChanges struct {
 	// FromVersion is 0 when nothing was applied yet.
@@ -47,6 +54,8 @@ type ClusterChanges struct {
 	// ToVersion is 0 for the settings that are saved and not applied.
 	ToVersion int             `json:"toVersion"`
 	Changes   []VersionChange `json:"changes"`
+	// Revision names the settings that were compared.
+	Revision string `json:"revision"`
 	// Rounds is how many collectors get the settings in each round.
 	Rounds   []int  `json:"rounds"`
 	FromYAML string `json:"fromYaml,omitempty"`

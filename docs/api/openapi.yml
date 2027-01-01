@@ -3020,6 +3020,8 @@ components:
           type: integer
         fromYaml:
           type: string
+        revision:
+          type: string
         rounds:
           items:
             type: integer
@@ -17163,9 +17165,18 @@ paths:
     post:
       deprecated: false
       description: Builds a merged collector YAML for the cluster's enabled sources,
-        saves a new version, and pushes it over OpAMP.
+        saves a new version, and pushes it over OpAMP. With a revision, only when
+        the saved settings are still the reviewed ones.
       operationId: ApplyCollectorClusterConfig
       parameters:
+      - description: The revision of the changes that were reviewed. Nothing is applied
+          when the saved settings differ from it.
+        in: query
+        name: revision
+        schema:
+          description: The revision of the changes that were reviewed. Nothing is
+            applied when the saved settings differ from it.
+          type: string
       - in: path
         name: id
         required: true
@@ -17210,6 +17221,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/RenderErrorResponse'
           description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Conflict
         "500":
           content:
             application/json:

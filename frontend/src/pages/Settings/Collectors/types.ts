@@ -100,3 +100,6 @@ export interface UseSettingsImportReturn {
 	setSecretValue: (name: string, value: string) => void;
 	save: () => void;
 }
+
+/** How far the collectors were asked what they counted. */
+export type CheckState = 'running' | 'done' | 'failed';

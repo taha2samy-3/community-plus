@@ -26,9 +26,14 @@ export interface AffectedAlert {
 
 interface UseAffectedAlertsReturn {
 	alerts: AffectedAlert[];
+	/** False when no pipeline changes. */
+	isNeeded: boolean;
 	isChecking: boolean;
 	/** There are more rules than were read. */
 	isPartial: boolean;
+	/** A step changes fields that it does not name, so an alert can read one of them. */
+	hasMore: boolean;
+	hasFailed: boolean;
 }
 
 /** The alerts whose query names a field that the changed pipelines touch. */
@@ -62,7 +67,14 @@ export function useAffectedAlerts(
 
 	return {
 		alerts,
+		isNeeded: fields.length > 0,
 		isChecking: list.isLoading || details.some(({ isLoading }) => isLoading),
 		isPartial: (list.data?.data.total ?? 0) > MAX_RULES,
+		hasMore: rules.some(({ alertType }) =>
+			fields.some(
+				({ signal, hasMore }) => hasMore && ALERT_TYPES[signal] === alertType,
+			),
+		),
+		hasFailed: list.isError || details.some(({ isError }) => isError),
 	};
 }

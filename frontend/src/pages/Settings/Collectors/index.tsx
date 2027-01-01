@@ -3,12 +3,6 @@ import { CircleAlert } from '@signozhq/icons';
 import { Callout } from '@signozhq/ui/callout';
 import { Tabs } from '@signozhq/ui/tabs';
 import { Typography } from '@signozhq/ui/typography';
-import {
-	parseAsInteger,
-	parseAsStringLiteral,
-	useQueryState,
-	useQueryStates,
-} from 'nuqs';
 import { useAppContext } from 'providers/App/App';
 import { USER_ROLES } from 'types/roles';
 
@@ -21,8 +15,8 @@ import ReviewPage from './components/ReviewPage/ReviewPage';
 import SettingsTransfer from './components/SettingsTransfer/SettingsTransfer';
 import SecretsTab from './components/SecretsTab/SecretsTab';
 import SourcesTab from './components/SourcesTab/SourcesTab';
-import { COLLECTORS_TABS, COLLECTORS_VIEWS } from './constants';
 import { useClusters, useSecrets, useSources } from './hooks/useCollectors';
+import { usePageParams } from './hooks/usePageParams';
 import { getErrorMessage } from './utils';
 
 import styles from './Collectors.module.scss';
@@ -30,16 +24,8 @@ import styles from './Collectors.module.scss';
 function CollectorsPage(): JSX.Element {
 	const { user } = useAppContext();
 	const isAdmin = user.role === USER_ROLES.ADMIN;
-	const [tab, setTab] = useQueryState(
-		'tab',
-		parseAsStringLiteral(COLLECTORS_TABS).withDefault('overview'),
-	);
-	const [{ view, cluster: clusterId, collector, version }] = useQueryStates({
-		view: parseAsStringLiteral(COLLECTORS_VIEWS),
-		cluster: { parse: String },
-		collector: { parse: String },
-		version: parseAsInteger,
-	});
+	const [{ tab, view, cluster: clusterId, collector, version }, setParams] =
+		usePageParams();
 	const clustersQuery = useClusters();
 	const sourcesQuery = useSources();
 	const secretsQuery = useSecrets(isAdmin);
@@ -48,11 +34,8 @@ function CollectorsPage(): JSX.Element {
 	const secrets = secretsQuery.data;
 
 	const handleTabChange = useCallback(
-		(key: string): void => {
-			const next = COLLECTORS_TABS.find((item) => item === key);
-			void setTab(next ?? null);
-		},
-		[setTab],
+		(key: string): void => setParams({ tab: key, pipeline: null }),
+		[setParams],
 	);
 
 	const items = useMemo(() => {
@@ -111,7 +94,9 @@ function CollectorsPage(): JSX.Element {
 	} else if (view === 'collector' && cluster && collector) {
 		page = <CollectorPage cluster={cluster} uid={collector} />;
 	} else if (view === 'add' && isAdmin && clusters && sources) {
-		page = <AddCollectors key={clusterId} cluster={cluster} sources={sources} />;
+		page = (
+			<AddCollectors key={clusterId ?? ''} cluster={cluster} sources={sources} />
+		);
 	}
 	if (page) {
 		return <div className={styles.page}>{page}</div>;

@@ -206,7 +206,7 @@ func (h *handler) ApplyClusterConfig(rw http.ResponseWriter, r *http.Request) {
 		render.Error(rw, err)
 		return
 	}
-	ver, err := h.service.ApplyClusterConfig(ctx, orgID, createdBy(claims), clusterID)
+	ver, err := h.service.ApplyReviewedConfig(ctx, orgID, createdBy(claims), clusterID, r.URL.Query().Get("revision"))
 	if err != nil {
 		render.Error(rw, err)
 		return

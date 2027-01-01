@@ -45,6 +45,9 @@ type Service interface {
 
 	ApplyClusterConfig(ctx context.Context, orgID valuer.UUID, userID string, clusterID valuer.UUID) (*collectorfleettypes.GettableConfigVersion, error)
 	ListClusterVersions(ctx context.Context, orgID, clusterID valuer.UUID) ([]collectorfleettypes.GettableConfigVersion, error)
+	// ApplyReviewedConfig applies the saved settings only when they still are the reviewed ones.
+	ApplyReviewedConfig(ctx context.Context, orgID valuer.UUID, userID string, clusterID valuer.UUID, revision string) (*collectorfleettypes.GettableConfigVersion, error)
+
 	// GetClusterChanges compares the newest version with another one, or with what is saved.
 	GetClusterChanges(ctx context.Context, orgID, clusterID valuer.UUID, version int) (*collectorfleettypes.ClusterChanges, error)
 	RestoreClusterVersion(ctx context.Context, orgID valuer.UUID, userID string, clusterID valuer.UUID, version int) (*collectorfleettypes.GettableConfigVersion, error)
@@ -420,6 +423,10 @@ func (s *service) renderClusterConfig(ctx context.Context, cluster collectorflee
 }
 
 func (s *service) ApplyClusterConfig(ctx context.Context, orgID valuer.UUID, userID string, clusterID valuer.UUID) (*collectorfleettypes.GettableConfigVersion, error) {
+	return s.ApplyReviewedConfig(ctx, orgID, userID, clusterID, "")
+}
+
+func (s *service) ApplyReviewedConfig(ctx context.Context, orgID valuer.UUID, userID string, clusterID valuer.UUID, revision string) (*collectorfleettypes.GettableConfigVersion, error) {
 	cluster, err := s.store.GetCluster(ctx, orgID, clusterID)
 	if err != nil {
 		return nil, err
@@ -431,6 +438,9 @@ func (s *service) ApplyClusterConfig(ctx context.Context, orgID valuer.UUID, use
 	wanted, err := s.renderClusterConfig(ctx, *cluster, sources)
 	if err != nil {
 		return nil, err
+	}
+	if revision != "" && revision != wanted.Hash {
+		return nil, errors.Newf(errors.TypeAlreadyExists, collectorfleettypes.ErrCodeSettingsChanged, "the saved settings changed after this review, so look at the changes again")
 	}
 	latest, err := s.store.GetLatestConfigVersion(ctx, clusterID)
 	if err != nil && !errors.Ast(err, errors.TypeNotFound) {
@@ -510,7 +520,7 @@ func (s *service) GetClusterChanges(ctx context.Context, orgID, clusterID valuer
 		return nil, err
 	}
 	return &collectorfleettypes.ClusterChanges{
-		FromVersion: from.Version, ToVersion: to.Version, Changes: changes, FromYAML: from.YAML, ToYAML: to.YAML,
+		FromVersion: from.Version, ToVersion: to.Version, Changes: changes, FromYAML: from.YAML, ToYAML: to.YAML, Revision: to.Hash,
 		Rounds: collectorfleettypes.Rounds(to.Rollout(instances, s.now(), s.staleAfter).Total),
 	}, nil
 }

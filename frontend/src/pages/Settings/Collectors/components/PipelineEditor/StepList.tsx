@@ -18,11 +18,13 @@ import { Button } from '@signozhq/ui/button';
 import type {
 	PipelineSignal,
 	PipelineStep,
-	PreviewResponse,
 	SourceStatusWindow,
 } from 'api/collectors';
 
+import cx from 'classnames';
+
 import type { UsePipelineDraftReturn } from '../../hooks/usePipelineDraft';
+import type { UsePipelinePreviewReturn } from '../../hooks/usePipelinePreview';
 import { UNITS } from '../../pipelines/constants';
 import type { KnownField } from '../../suggest/types';
 import { fieldsBefore } from '../../suggest/options';
@@ -40,7 +42,7 @@ const MODIFIERS = [restrictToVerticalAxis];
 interface StepListProps {
 	signal: PipelineSignal;
 	draft: UsePipelineDraftReturn;
-	preview: PreviewResponse | undefined;
+	preview: UsePipelinePreviewReturn;
 	window: SourceStatusWindow;
 	known: KnownField[];
 }
@@ -49,7 +51,7 @@ interface StepListProps {
 function StepList({
 	signal,
 	draft,
-	preview,
+	preview: { result, stepIds, isOutdated },
 	window,
 	known,
 }: StepListProps): JSX.Element {
@@ -85,18 +87,18 @@ function StepList({
 		[add],
 	);
 
-	const total = preview?.arrived ?? 0;
-	const counts = preview?.steps ?? [];
+	const total = result?.arrived ?? 0;
+	const counts = result?.steps ?? [];
 	const left = counts.length > 0 ? counts[counts.length - 1].left : total;
 	const percent = total > 0 ? Math.round((1 - left / total) * 100) : 0;
 
 	return (
-		<div data-testid="steps">
+		<div className={cx(isOutdated && styles.isOutdated)} data-testid="steps">
 			<div className={styles.stepRow}>
 				<span className={styles.edge}>{`Arrive in ${window}`}</span>
 				<FlowBar total={total} left={total} />
 				<span className={styles.count} data-testid="steps-arrived">
-					{preview ? formatCount(total) : ''}
+					{result ? formatCount(total) : ''}
 				</span>
 			</div>
 			<DndContext
@@ -115,7 +117,7 @@ function StepList({
 								draft={item}
 								number={index + 1}
 								filter={values.filter}
-								count={counts.find((count) => count.step === index + 1)}
+								count={counts.find((count) => stepIds[count.step - 1] === id)}
 								total={total}
 								isOpen={openId === id}
 								onToggle={(): void => open(openId === id ? null : id)}
@@ -181,12 +183,12 @@ function StepList({
 				<span className={styles.edge}>
 					<span className={styles.edgeTotal}>After this pipeline</span>
 					<span data-testid="steps-reduction">
-						{preview && (percent > 0 ? `${percent}% fewer ${UNITS[signal]}` : '')}
+						{result && (percent > 0 ? `${percent}% fewer ${UNITS[signal]}` : '')}
 					</span>
 				</span>
 				<FlowBar total={total} left={left} />
 				<span className={styles.count} data-testid="steps-left">
-					{preview ? formatCount(left) : ''}
+					{result ? formatCount(left) : ''}
 				</span>
 			</div>
 		</div>

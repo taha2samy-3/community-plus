@@ -43,6 +43,7 @@ function SampleFields({
 								<FieldMenu
 									signal={signal}
 									field={field}
+									arrived={before}
 									value={after || before}
 									onAction={onAction}
 								/>

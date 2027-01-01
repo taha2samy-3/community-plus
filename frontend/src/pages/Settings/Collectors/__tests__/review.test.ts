@@ -1,3 +1,5 @@
+import type { PipelineStep } from 'api/collectors';
+
 import {
 	changedFields,
 	describeChange,
@@ -63,6 +65,27 @@ describe('Changes of a version', () => {
 		expect(fieldInQuery(query("service.name = 'a'"), fields)).toBeUndefined();
 		expect(fieldInQuery(query("name = 'GET /'"), fields)).toBe('name');
 	});
+
+	it('knows when a changed step touches fields that it does not name', () => {
+		const hasMore = (before: PipelineStep[], after: PipelineStep[]): boolean =>
+			changedFields([
+				{
+					kind: 'pipeline',
+					signal: 'logs',
+					action: 'changed',
+					before: { steps: before },
+					after: { steps: after },
+				},
+			])[0].hasMore;
+		const mask: PipelineStep = { type: 'mask', data: ['email'] };
+		const drop: PipelineStep = { type: 'drop', where: "a = 'b'" };
+
+		expect(hasMore([drop], [drop, mask])).toBe(true);
+		expect(hasMore([mask], [mask, drop])).toBe(false);
+		expect(hasMore([], [{ type: 'remove', fields: [], pattern: '^a' }])).toBe(
+			true,
+		);
+	});
 });
 
 describe('Source form', () => {
@@ -115,6 +138,17 @@ describe('Source form', () => {
 		expect(
 			missingInSource({ ...values, kind: 'postgresql', targets: 'db:5432' }),
 		).toBe('Enter the user');
+		const mongo = { ...values, kind: 'mongodb' as const, targets: 'db:27017' };
+		expect(missingInSource(mongo)).toBeNull();
+		expect(missingInSource({ ...mongo, username: 'signoz' })).toBe(
+			'Choose the password of the user',
+		);
+		expect(missingInSource({ ...mongo, secretName: 'db' })).toBe(
+			'Enter the user of the password',
+		);
+		expect(
+			missingInSource({ ...mongo, kind: 'redis', secretName: 'db' }),
+		).toBeNull();
 		expect(missingInSource({ ...values, kind: 'host_metrics' })).toBeNull();
 	});
 
@@ -127,11 +161,14 @@ describe('Source form', () => {
 			refused: 0,
 			errors: 3,
 		};
-		expect(summarizeCounts(source, counts, true).label).toBe('Cannot read');
-		expect(summarizeCounts(source, { ...counts, received: 9 }, true).label).toBe(
-			'Some reads fail',
+		expect(summarizeCounts(source, counts, 'done').label).toBe('Cannot read');
+		expect(
+			summarizeCounts(source, { ...counts, received: 9 }, 'done').label,
+		).toBe('Some reads fail');
+		expect(summarizeCounts(source, undefined, 'done').label).toBe('No data');
+		expect(summarizeCounts(source, undefined, 'failed').label).toBe(
+			'Check failed',
 		);
-		expect(summarizeCounts(source, undefined, true).label).toBe('No data');
 	});
 
 	it('finds a free name for a source that one click adds', () => {

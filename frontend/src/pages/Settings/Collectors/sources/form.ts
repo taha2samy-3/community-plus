@@ -5,7 +5,7 @@ import type {
 	SourceTelemetry,
 } from 'api/collectors';
 
-import type { SourceFormValues, SourceSummary } from '../types';
+import type { CheckState, SourceFormValues, SourceSummary } from '../types';
 import { formatCount, parseLabelsInput, toLabelsInput } from '../utils';
 import { sourceKindOf } from './kinds';
 
@@ -130,7 +130,7 @@ export function toSourceSpec(
 }
 
 export function missingInSource(values: SourceFormValues): string | null {
-	const { address, login } = sourceKindOf(values.kind);
+	const { address, login, needsUser } = sourceKindOf(values.kind);
 	if (!values.name.trim()) {
 		return 'Enter a name';
 	}
@@ -145,6 +145,12 @@ export function missingInSource(values: SourceFormValues): string | null {
 	}
 	if (login === 'required' && !values.secretName) {
 		return 'Choose the password';
+	}
+	if (login && values.username.trim() && !values.secretName) {
+		return 'Choose the password of the user';
+	}
+	if (needsUser && values.secretName && !values.username.trim()) {
+		return 'Enter the user of the password';
 	}
 	return null;
 }
@@ -179,14 +185,16 @@ export function summarizeSpec({ kind, spec }: CollectorSource): string {
 export function summarizeCounts(
 	source: CollectorSource,
 	counts: SourceTelemetry | undefined,
-	isKnown: boolean,
+	check: CheckState,
 ): SourceSummary {
 	const empty = { samples: '-', duration: '-', lastScrape: '-' };
 	if (!source.enabled) {
 		return { ...empty, label: 'Off', color: 'secondary' };
 	}
-	if (!isKnown) {
-		return { ...empty, label: 'Checking', color: 'secondary' };
+	if (!counts && check !== 'done') {
+		return check === 'failed'
+			? { ...empty, label: 'Check failed', color: 'warning' }
+			: { ...empty, label: 'Checking', color: 'secondary' };
 	}
 	const samples = counts ? formatCount(counts.received) : '-';
 	if (counts && counts.errors > 0) {

@@ -11,6 +11,8 @@ import styles from './PipelineEditor.module.scss';
 interface FieldMenuProps {
 	signal: PipelineSignal;
 	field: string;
+	/** Before the steps. Empty for a field that a step adds. */
+	arrived: string;
 	value: string;
 	onAction: (action: FieldAction) => void;
 }
@@ -19,6 +21,7 @@ interface FieldMenuProps {
 function FieldMenu({
 	signal,
 	field,
+	arrived,
 	value,
 	onAction,
 }: FieldMenuProps): JSX.Element {
@@ -36,7 +39,8 @@ function FieldMenu({
 			type: 'item',
 			value: kind,
 			label,
-			onClick: (): void => onAction({ kind, field, value }),
+			onClick: (): void =>
+				onAction({ kind, field, value: kind === 'filter' ? arrived : value }),
 			testId: `field-${kind}`,
 		});
 		// The data always has these, so they can only be read or overwritten.
@@ -54,9 +58,10 @@ function FieldMenu({
 			{ type: 'separator' as const, value: 'separator' },
 			item('drop', `Drop ${UNITS[signal]} with this value`),
 			item('keep', `Keep only ${UNITS[signal]} with this value`),
-			item('filter', 'Add to the filter'),
+			// The filter reads the data before the steps.
+			...(arrived ? [item('filter', 'Add to the filter')] : []),
 		];
-	}, [signal, field, value, onAction]);
+	}, [signal, field, arrived, value, onAction]);
 
 	return (
 		<Dropdown items={items} nativeButton align="start" side="bottom">

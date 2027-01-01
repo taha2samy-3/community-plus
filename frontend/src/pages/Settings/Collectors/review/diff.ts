@@ -5,7 +5,12 @@ import type {
 	VersionChange,
 } from 'api/collectors';
 
-import { definitionOf, summarizeStep, touchedFields } from '../pipelines/steps';
+import {
+	definitionOf,
+	hasUnnamedFields,
+	summarizeStep,
+	touchedFields,
+} from '../pipelines/steps';
 
 export interface DiffLine {
 	sign: '' | '+' | '−';
@@ -126,26 +131,55 @@ export function describeChange({ kind, action, name, signal }: VersionChange): {
 export interface ChangedFields {
 	signal: PipelineSignal;
 	fields: string[];
+	/** Some steps also change fields that they do not name. */
+	hasMore: boolean;
+}
+
+/** The steps whose result can be different now. */
+function changedSteps(
+	spec?: PipelineSpec,
+	other?: PipelineSpec,
+): PipelineStep[] {
+	const steps = (spec?.steps ?? []).filter(({ disabled }) => !disabled);
+	if (!other || (spec?.filter ?? '') !== (other.filter ?? '')) {
+		return steps;
+	}
+	const same = new Set(other.steps.map((step) => JSON.stringify(step)));
+	return steps.filter((step) => !same.has(JSON.stringify(step)));
 }
 
 /** The fields that changed pipelines read, write or drop by, for each signal. */
 export function changedFields(changes: VersionChange[]): ChangedFields[] {
-	const bySignal = new Map<PipelineSignal, Set<string>>();
+	const bySignal = new Map<
+		PipelineSignal,
+		{ fields: Set<string>; hasMore: boolean }
+	>();
 	changes.forEach(({ kind, signal, before, after }) => {
 		if (kind !== 'pipeline' || !signal) {
 			return;
 		}
-		const fields = bySignal.get(signal) ?? new Set<string>();
+		const { fields, hasMore } = bySignal.get(signal) ?? {
+			fields: new Set<string>(),
+			hasMore: false,
+		};
 		[before, after].forEach((spec) => {
 			if (spec) {
 				touchedFields(spec).forEach((field) => fields.add(field));
 			}
 		});
-		bySignal.set(signal, fields);
+		bySignal.set(signal, {
+			fields,
+			hasMore:
+				hasMore ||
+				[...changedSteps(before, after), ...changedSteps(after, before)].some(
+					hasUnnamedFields,
+				),
+		});
 	});
-	return [...bySignal].map(([signal, fields]) => ({
+	return [...bySignal].map(([signal, { fields, hasMore }]) => ({
 		signal,
 		fields: [...fields],
+		hasMore,
 	}));
 }
 

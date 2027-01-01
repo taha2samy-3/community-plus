@@ -45,7 +45,7 @@ interface DataPaneProps {
 /** Real data before and after the steps. */
 function DataPane({
 	signal,
-	preview: { result, error, isRunning, refresh },
+	preview: { result, isOutdated, error, isRunning, refresh },
 	pipelineId,
 	openStep,
 	window,
@@ -122,6 +122,11 @@ function DataPane({
 			{(error || (result?.notes?.length ?? 0) > 0) && (
 				<div className={styles.notes}>
 					<ErrorCallout message={error} testId="preview-error" />
+					{error && result && (
+						<Text>
+							Below is the last result that worked, without your newest changes.
+						</Text>
+					)}
 					{result?.notes?.map((note) => (
 						<Text key={note}>{note}</Text>
 					))}
@@ -147,29 +152,34 @@ function DataPane({
 					</Text>
 				</div>
 			)}
-			{samples.map((sample, index) => (
-				// Samples have no name of their own, and are replaced as a whole.
-				// oxlint-disable-next-line react/no-array-index-key -- see above
-				<div key={index}>
-					<SampleRow
-						signal={signal}
-						sample={sample}
-						pipelineId={pipelineId}
-						isOpen={index === shownIndex}
-						onToggle={(): void => setOpenIndex(index === shownIndex ? null : index)}
-						testId={`sample-${index}`}
-					/>
-					{index === shownIndex && (
-						<SampleFields
+			<div
+				className={cx(isOutdated && styles.isOutdated)}
+				data-testid="preview-samples"
+			>
+				{samples.map((sample, index) => (
+					// Samples have no name of their own, and are replaced as a whole.
+					// oxlint-disable-next-line react/no-array-index-key -- see above
+					<div key={index}>
+						<SampleRow
 							signal={signal}
 							sample={sample}
 							pipelineId={pipelineId}
-							openStep={openStep}
-							onAction={onAction}
+							isOpen={index === shownIndex}
+							onToggle={(): void => setOpenIndex(index === shownIndex ? null : index)}
+							testId={`sample-${index}`}
 						/>
-					)}
-				</div>
-			))}
+						{index === shownIndex && (
+							<SampleFields
+								signal={signal}
+								sample={sample}
+								pipelineId={pipelineId}
+								openStep={openStep}
+								onAction={onAction}
+							/>
+						)}
+					</div>
+				))}
+			</div>
 		</section>
 	);
 }

@@ -436,6 +436,7 @@ export function buildChanges(
 	};
 	const after = { filter: checkout.filter, steps: CHECKOUT_STEPS };
 	return {
+		revision: 'story',
 		fromVersion: 7,
 		toVersion: version ?? 0,
 		changes:

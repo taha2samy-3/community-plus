@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SigNoz/signoz/pkg/errors"
 	"github.com/SigNoz/signoz/pkg/types/collectorfleettypes"
 	"github.com/SigNoz/signoz/pkg/valuer"
 	"github.com/open-telemetry/opamp-go/protobufs"
@@ -225,7 +226,13 @@ func TestGetClusterChanges(t *testing.T) {
 	require.NotContains(t, changes.FromYAML, "host_metrics/host")
 	require.Contains(t, changes.ToYAML, "host_metrics/host")
 
-	_, err = svc.ApplyClusterConfig(ctx, org, "me", cluster.ID)
+	_, err = svc.CreateSource(ctx, org, &collectorfleettypes.PostableSource{Kind: "kubernetes_logs", Name: "pods", ClusterIDs: []string{cluster.ID.StringValue()}})
+	require.NoError(t, err)
+	_, err = svc.ApplyReviewedConfig(ctx, org, "me", cluster.ID, changes.Revision)
+	require.True(t, errors.Ast(err, errors.TypeAlreadyExists), err)
+	changes, err = svc.GetClusterChanges(ctx, org, cluster.ID, 0)
+	require.NoError(t, err)
+	_, err = svc.ApplyReviewedConfig(ctx, org, "me", cluster.ID, changes.Revision)
 	require.NoError(t, err)
 	changes, err = svc.GetClusterChanges(ctx, org, cluster.ID, 1)
 	require.NoError(t, err)

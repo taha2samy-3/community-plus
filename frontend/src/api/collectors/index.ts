@@ -169,6 +169,8 @@ export interface ClusterChanges {
 	/** 0 for the saved settings. */
 	toVersion: number;
 	changes: VersionChange[];
+	/** Names these settings, so that only they can be applied. */
+	revision: string;
 	/** How many collectors get the settings in each round. */
 	rounds: number[];
 	fromYaml?: string;
@@ -563,10 +565,16 @@ export const reorderPipelines = async (
 	await axios.put('/collectors/pipelines/order', { signal, ids });
 };
 
+/** With the revision of a review, it fails when the saved settings changed after it. */
 export const applyClusterConfig = async (
 	id: string,
+	revision?: string,
 ): Promise<CollectorConfigVersion> =>
-	unwrap(await axios.post(`/collectors/clusters/${id}/apply`));
+	unwrap(
+		await axios.post(`/collectors/clusters/${id}/apply`, undefined, {
+			params: revision ? { revision } : {},
+		}),
+	);
 
 export const listClusterVersions = async (
 	id: string,

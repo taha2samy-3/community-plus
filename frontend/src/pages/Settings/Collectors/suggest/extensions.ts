@@ -1,11 +1,18 @@
 import {
+	acceptCompletion,
 	autocompletion,
 	closeBrackets,
 	type CompletionContext,
 	type CompletionResult,
+	selectedCompletionIndex,
 	startCompletion,
 } from '@codemirror/autocomplete';
-import { EditorState, type Extension } from '@codemirror/state';
+import {
+	EditorState,
+	type Extension,
+	StateEffect,
+	StateField,
+} from '@codemirror/state';
 import {
 	Decoration,
 	type DecorationSet,
@@ -124,6 +131,32 @@ export const ownKeys: Extension = EditorView.domEventHandlers({
 	},
 });
 
+const focused = StateEffect.define();
+/** Something was typed after the focus or the last choice. */
+const isTyping = StateField.define<boolean>({
+	create: () => false,
+	update: (value, transaction) => {
+		if (
+			transaction.isUserEvent('input.complete') ||
+			transaction.effects.some((effect) => effect.is(focused))
+		) {
+			return false;
+		}
+		return value || (transaction.docChanged && transaction.isUserEvent('input'));
+	},
+	provide: () =>
+		EditorView.focusChangeEffect.of((_state, isFocusing) =>
+			isFocusing ? focused.of(null) : null,
+		),
+});
+
+/** The list opens by itself, so it takes the Tab key only from somebody who uses the list. */
+export function acceptWithTab(view: EditorView): boolean {
+	const isUsed =
+		view.state.field(isTyping) || (selectedCompletionIndex(view.state) ?? 0) > 0;
+	return isUsed && acceptCompletion(view);
+}
+
 /** Opens the list on focus, and again after a choice that needs one more word. */
 const openOnFocus: Extension = [
 	EditorView.domEventHandlers({
@@ -159,5 +192,6 @@ export function suggestions(suggest: Suggest): Extension {
 			],
 		}),
 		openOnFocus,
+		isTyping,
 	];
 }

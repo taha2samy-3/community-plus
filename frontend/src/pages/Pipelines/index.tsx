@@ -9,10 +9,10 @@ import Spinner from 'components/Spinner';
 import ChangeHistory from 'container/PipelinePage/Layouts/ChangeHistory';
 import PipelinePage from 'container/PipelinePage/Layouts/Pipeline';
 import { useNotifications } from 'hooks/useNotifications';
-import { useQueryState } from 'nuqs';
 import ErrorBoundaryFallback from 'pages/ErrorBoundaryFallback/ErrorBoundaryFallback';
 import SignalPipelines from 'pages/Settings/Collectors/components/PipelinesTab/SignalPipelines';
 import Text from 'pages/Settings/Collectors/components/Text';
+import { usePageParams } from 'pages/Settings/Collectors/hooks/usePageParams';
 import { SuccessResponse } from 'types/api';
 import { Pipeline } from 'types/api/pipeline/def';
 
@@ -36,7 +36,7 @@ const pipelineRefetchInterval = (
 function Pipelines(): JSX.Element {
 	const { t } = useTranslation('common');
 	const { notifications } = useNotifications();
-	const [openPipeline] = useQueryState('pipeline');
+	const [{ pipeline: openPipeline }] = usePageParams();
 	const {
 		isLoading,
 		data: pipelineData,

@@ -1,11 +1,9 @@
-import { useState } from 'react';
 import { ArrowLeft } from '@signozhq/icons';
 import { Button } from '@signozhq/ui/button';
 import { Input } from '@signozhq/ui/input';
 import type { CollectorCluster } from 'api/collectors';
 
 import type { UsePipelineDraftReturn } from '../../hooks/usePipelineDraft';
-import ConfirmDialog from '../ConfirmDialog';
 import Text from '../Text';
 import ClusterPicker from './ClusterPicker';
 
@@ -15,6 +13,7 @@ interface EditorHeaderProps {
 	draft: UsePipelineDraftReturn;
 	clusters: CollectorCluster[];
 	canEdit: boolean;
+	onSave: () => Promise<void>;
 	onClose: () => void;
 }
 
@@ -22,11 +21,10 @@ function EditorHeader({
 	draft,
 	clusters,
 	canEdit,
+	onSave,
 	onClose,
 }: EditorHeaderProps): JSX.Element {
-	const [isLeaving, setIsLeaving] = useState(false);
-	const { values, change, missing, isChanged, isSaving, save } = draft;
-	const asksFirst = canEdit && isChanged;
+	const { values, change, missing, isChanged, isSaving } = draft;
 
 	return (
 		<header className={styles.header}>
@@ -36,7 +34,7 @@ function EditorHeader({
 				size="sm"
 				icon
 				aria-label="Back to the pipelines"
-				onClick={asksFirst ? (): void => setIsLeaving(true) : onClose}
+				onClick={onClose}
 				testId="pipeline-back"
 			>
 				<ArrowLeft size={14} />
@@ -67,7 +65,7 @@ function EditorHeader({
 							loading={isSaving}
 							disabled={Boolean(missing) || !isChanged}
 							disabledTooltip={missing ?? 'Nothing changed'}
-							onClick={save}
+							onClick={onSave}
 							testId="save-pipeline"
 						>
 							Save
@@ -77,16 +75,6 @@ function EditorHeader({
 					<Text>You can try changes here. Only admins can save them.</Text>
 				)}
 			</div>
-			{isLeaving && (
-				<ConfirmDialog
-					title="Leave without saving"
-					description="The changes to this pipeline are lost."
-					confirmText="Leave"
-					onConfirm={async (): Promise<void> => onClose()}
-					onClose={(): void => setIsLeaving(false)}
-					testId="leave-pipeline"
-				/>
-			)}
 		</header>
 	);
 }

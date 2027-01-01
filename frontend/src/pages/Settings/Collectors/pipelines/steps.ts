@@ -180,22 +180,37 @@ export function toPreviewSpec(
 	};
 }
 
-/** Every field that a pipeline reads, removes or changes. */
+/** Every field or metric that a pipeline names. */
 export function touchedFields({ filter, steps }: PipelineSpec): string[] {
 	const names = steps
 		.filter(({ disabled }) => !disabled)
 		.flatMap((step) => [
 			step.from,
 			step.to,
+			step.type === 'severity' ? 'severity_text' : undefined,
 			...fieldsOf(step.where ?? ''),
 			...(step.rules ?? []).flatMap(({ where }) => fieldsOf(where)),
-			...(step.type === 'rename_metric'
-				? []
-				: (step.fields ?? []).flatMap(({ from, to }) => [from, to])),
+			...(step.fields ?? []).flatMap(({ from, to }) => [from, to]),
 		]);
 	return [...new Set([...fieldsOf(filter ?? ''), ...names])].filter(
 		(name): name is string => Boolean(name),
 	);
+}
+
+/** Only the data shows which fields or metrics such a step changes. */
+export function hasUnnamedFields(step: PipelineStep): boolean {
+	switch (step.type) {
+		case 'parse':
+		case 'mask':
+			return true;
+		case 'remove':
+			return Boolean(step.pattern || step.onlyListed);
+		case 'drop':
+		case 'keep':
+			return fieldsOf(step.where ?? '').includes('metric_name');
+		default:
+			return false;
+	}
 }
 
 export function addToFilter(
@@ -213,7 +228,10 @@ export function addToFilter(
 }
 
 /** The step that a click on a field of a sample stands for. */
-export function stepForField(action: FieldAction): PipelineStep | null {
+export function stepForField(
+	signal: PipelineSignal,
+	action: FieldAction,
+): PipelineStep | null {
 	const { field } = action;
 	switch (action.kind) {
 		case 'mask':
@@ -226,7 +244,11 @@ export function stepForField(action: FieldAction): PipelineStep | null {
 		case 'copy':
 			return { type: 'set', fields: [{ to: '', from: field }] };
 		case 'remove':
-			return { type: 'remove', fields: [{ from: field }] };
+			return {
+				type: 'remove',
+				fields: [{ from: field }],
+				...(signal === 'metrics' ? { combine: 'sum' } : {}),
+			};
 		case 'map':
 			return { type: 'map', from: field, to: '', values: [{ from: [], to: '' }] };
 		case 'drop':

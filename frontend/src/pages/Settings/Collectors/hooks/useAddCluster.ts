@@ -6,9 +6,9 @@ import {
 	CreateClusterInput,
 	createSource,
 	SourceKind,
-	updateSource,
 } from 'api/collectors';
 
+import { changeSource } from '../sources/change';
 import { freeName } from '../sources/form';
 import { sourceKindOf } from '../sources/kinds';
 import { useCollectorMutation } from './useCollectors';
@@ -33,12 +33,9 @@ async function addSource(
 ): Promise<unknown> {
 	const saved = sources.find((source) => source.kind === kind && source.enabled);
 	if (saved) {
-		return updateSource(saved.id, {
-			name: saved.name,
-			enabled: true,
-			spec: saved.spec,
-			clusterIds: [...saved.clusterIds, clusterId],
-		});
+		return changeSource(saved.id, ({ clusterIds }) => ({
+			clusterIds: [...clusterIds, clusterId],
+		}));
 	}
 	return createSource({
 		kind,

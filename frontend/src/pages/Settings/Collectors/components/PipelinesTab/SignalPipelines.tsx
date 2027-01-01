@@ -9,7 +9,6 @@ import {
 	reorderPipelines,
 } from 'api/collectors';
 import { AppLink } from 'lib/router/AppLink';
-import { useQueryState } from 'nuqs';
 import { useAppContext } from 'providers/App/App';
 import { USER_ROLES } from 'types/roles';
 
@@ -20,6 +19,7 @@ import {
 	usePipelines,
 	useTelemetry,
 } from '../../hooks/useCollectors';
+import { usePageParams } from '../../hooks/usePageParams';
 import { tabLink } from '../../links';
 import { getErrorMessage } from '../../utils';
 import ConfirmDialog from '../ConfirmDialog';
@@ -41,7 +41,7 @@ interface SignalPipelinesProps {
 function SignalPipelines({ signal }: SignalPipelinesProps): JSX.Element {
 	const { user } = useAppContext();
 	const isAdmin = user.role === USER_ROLES.ADMIN;
-	const [openId, setOpenId] = useQueryState('pipeline');
+	const [{ pipeline: openId }, setParams] = usePageParams();
 	const [deleting, setDeleting] = useState<CollectorPipeline | null>(null);
 	const { data: clusters, error: clustersError } = useClusters();
 	const { data: pipelines, error: pipelinesError } = usePipelines(signal);
@@ -76,7 +76,7 @@ function SignalPipelines({ signal }: SignalPipelinesProps): JSX.Element {
 				pipeline={open}
 				clusters={clusters}
 				isAdmin={isAdmin}
-				onClose={(): void => void setOpenId(null)}
+				onClose={(): void => setParams({ pipeline: null })}
 			/>
 		);
 	}
@@ -93,7 +93,7 @@ function SignalPipelines({ signal }: SignalPipelinesProps): JSX.Element {
 			color="primary"
 			size="sm"
 			prefix={isAdmin ? <Plus size={14} /> : undefined}
-			onClick={(): void => void setOpenId('new')}
+			onClick={(): void => setParams({ pipeline: 'new' }, { push: true })}
 			testId="add-pipeline"
 		>
 			{isAdmin ? 'Add pipeline' : 'Try one'}
@@ -176,7 +176,9 @@ function SignalPipelines({ signal }: SignalPipelinesProps): JSX.Element {
 										isAdmin={isAdmin}
 										isMoving={isMoving}
 										onMove={(by): void => move(index, by)}
-										onOpen={(): void => void setOpenId(pipeline.id)}
+										onOpen={(): void =>
+											setParams({ pipeline: pipeline.id }, { push: true })
+										}
 										onDelete={(): void => setDeleting(pipeline)}
 									/>
 								))}

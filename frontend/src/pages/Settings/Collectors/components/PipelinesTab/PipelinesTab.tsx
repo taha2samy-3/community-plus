@@ -1,26 +1,21 @@
 import { ToggleGroup } from '@signozhq/ui/toggle-group';
 import { Typography } from '@signozhq/ui/typography';
-import type { PipelineSignal } from 'api/collectors';
 import ROUTES from 'constants/routes';
 import { AppLink } from 'lib/router/AppLink';
-import { parseAsStringLiteral, useQueryStates } from 'nuqs';
 
+import { SIGNAL_KEYS, usePageParams } from '../../hooks/usePageParams';
 import { SIGNAL_TITLES } from '../../pipelines/constants';
 import SignalPipelines from './SignalPipelines';
 
 import styles from '../../Collectors.module.scss';
 
-const SIGNAL_KEYS: PipelineSignal[] = ['logs', 'traces', 'metrics'];
 const SIGNALS = SIGNAL_KEYS.map((value) => ({
 	value,
 	label: SIGNAL_TITLES[value],
 }));
 
 function PipelinesTab(): JSX.Element {
-	const [{ signal }, setParams] = useQueryStates({
-		signal: parseAsStringLiteral(SIGNAL_KEYS).withDefault('logs'),
-		pipeline: { parse: String },
-	});
+	const [{ signal }, setParams] = usePageParams();
 
 	return (
 		<section className={styles.tab} data-testid="pipelines-tab">
@@ -34,10 +29,7 @@ function PipelinesTab(): JSX.Element {
 					items={SIGNALS}
 					value={signal}
 					onChange={(next): void =>
-						void setParams({
-							signal: SIGNAL_KEYS.find((value) => value === next) ?? signal,
-							pipeline: null,
-						})
+						setParams({ signal: next || signal, pipeline: null })
 					}
 					testId="pipelines-signal"
 				/>

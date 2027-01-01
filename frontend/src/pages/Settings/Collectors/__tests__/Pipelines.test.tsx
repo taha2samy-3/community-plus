@@ -1,4 +1,5 @@
 import {
+	act,
 	NO_DELAY_USER_EVENT,
 	render,
 	screen,
@@ -138,6 +139,49 @@ describe('SignalPipelines', () => {
 		expect(screen.getByTestId('pipeline-editor')).toBeInTheDocument();
 		await user.click(await screen.findByTestId('leave-pipeline-confirm'));
 		expect(await screen.findByTestId('pipelines-table')).toBeInTheDocument();
+	});
+
+	it('keeps changes when the browser goes back', async () => {
+		open();
+		await user.click(await screen.findByTestId('pipeline-open-checkout'));
+		await user.type(await screen.findByTestId('pipeline-name-field'), '2');
+
+		act(() => window.history.back());
+		await user.click(await screen.findByTestId('leave-pipeline-cancel'));
+		expect(screen.getByTestId('pipeline-name-field')).toHaveValue('checkout2');
+
+		// The router puts the address back in a later task.
+		await waitFor(() => expect(window.location.search).toContain('pipeline=p1'));
+		act(() => window.history.back());
+		await user.click(await screen.findByTestId('leave-pipeline-confirm'));
+		expect(await screen.findByTestId('pipelines-table')).toBeInTheDocument();
+	});
+
+	it('counts a step where it stands now, before the next preview', async () => {
+		open('pipeline=p1');
+		await waitFor(() =>
+			expect(screen.getByTestId('step-2-effect')).toHaveTextContent('15K'),
+		);
+
+		await user.click(screen.getByTestId('step-1-toggle'));
+		await user.click(screen.getByTestId('step-1-delete'));
+		expect(screen.getByTestId('step-1-effect')).toHaveTextContent('15K');
+	});
+
+	it('removes the right row of a map', async () => {
+		const values = [
+			{ from: ['500'], to: 'failed' },
+			{ from: ['200'], to: 'fine' },
+		];
+		api.listPipelines.mockResolvedValue([
+			{ ...pipeline, steps: [{ type: 'map', from: 'code', values }] },
+		]);
+		open('pipeline=p1');
+
+		await user.click(await screen.findByTestId('step-1-toggle'));
+		await user.click(screen.getByTestId('step-1-remove-0'));
+		expect(screen.getByTestId('step-1-when-0')).toHaveTextContent('200');
+		expect(screen.getByTestId('step-1-value-0-field')).toHaveValue('fine');
 	});
 
 	it('shows where a pipeline failed, and switches it without touching its steps', async () => {

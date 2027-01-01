@@ -14,24 +14,41 @@ import { getErrorMessage } from '../utils';
 export interface UsePipelinePreviewReturn {
 	/** Stays while a newer one is on its way, or failed. */
 	result: PreviewResponse | undefined;
+	/** The steps of the result, in its order. They can be moved or gone by now. */
+	stepIds: number[];
+	/** The result is not the one of the request. */
+	isOutdated: boolean;
 	error: string | null;
 	isRunning: boolean;
 	refresh: () => void;
+}
+
+interface PreviewOptions {
+	enabled?: boolean;
+	stepIds?: number[];
+}
+
+interface PreviewRun {
+	request: PreviewRequest;
+	stepIds: number[];
 }
 
 /** Runs the pipeline on data that arrived, a moment after the last change. */
 export function usePipelinePreview(
 	signal: PipelineSignal,
 	request: PreviewRequest,
-	enabled = true,
+	{ enabled = true, stepIds = [] }: PreviewOptions = {},
 ): UsePipelinePreviewReturn {
 	// A new object each time, so only its text tells if something changed.
-	const key = useDebounce(JSON.stringify(request), PREVIEW_DELAY_MS);
-	const { data, error, isFetching, refetch } = useQuery(
+	const run: PreviewRun = { request, stepIds };
+	const latest = JSON.stringify(run);
+	const key = useDebounce(latest, PREVIEW_DELAY_MS);
+	const { data, error, isFetching, isPreviousData, refetch } = useQuery(
 		['collectors', 'preview', signal, key],
-		({ signal: abort }) => {
-			const input: PreviewRequest = JSON.parse(key);
-			return previewPipeline(signal, input, abort);
+		async ({ signal: abort }) => {
+			const asked: PreviewRun = JSON.parse(key);
+			const response = await previewPipeline(signal, asked.request, abort);
+			return { response, stepIds: asked.stepIds };
 		},
 		{
 			enabled,
@@ -41,18 +58,23 @@ export function usePipelinePreview(
 			cacheTime: 60_000,
 		},
 	);
-	const [last, setLast] = useState<PreviewResponse>();
+	const [last, setLast] = useState<typeof data>();
 	useEffect(() => {
-		if (data && !data.error) {
+		if (data && !data.response.error) {
 			setLast(data);
 		}
 	}, [data]);
+	const shown = data && !data.response.error ? data : last;
 
 	return {
-		result: data && !data.error ? data : last,
+		result: shown?.response,
+		stepIds: shown?.stepIds ?? [],
+		isOutdated:
+			shown !== undefined &&
+			(latest !== key || isPreviousData || shown !== data || Boolean(error)),
 		error: error
 			? getErrorMessage(error, 'The preview failed.')
-			: (data?.error ?? null),
+			: (data?.response.error ?? null),
 		isRunning: isFetching,
 		refresh: (): void => void refetch(),
 	};

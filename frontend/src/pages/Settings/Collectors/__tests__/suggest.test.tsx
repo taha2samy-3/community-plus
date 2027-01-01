@@ -1,10 +1,18 @@
 import { act, renderHook } from '@testing-library/react';
 import { rest, server } from 'mocks-server/server';
 import type { ReactNode } from 'react';
-import { AllTheProviders } from 'tests/test-utils';
+import type { CompletionResult } from '@codemirror/autocomplete';
+import {
+	AllTheProviders,
+	NO_DELAY_USER_EVENT,
+	render,
+	screen,
+	userEvent,
+} from 'tests/test-utils';
 
 import { expectationAt, fieldsOf } from '../suggest/filterContext';
 import { fieldsBefore, quote, rank, unquote } from '../suggest/options';
+import SuggestInput from '../suggest/SuggestInput';
 import { useSuggestions } from '../suggest/useSuggestions';
 
 const at = (text: string): ReturnType<typeof expectationAt> =>
@@ -121,5 +129,35 @@ describe('Suggestions', () => {
 				options: [{ label: 'app.user', detail: 'from step 1', apply: 'app.user ' }],
 			});
 		});
+	});
+});
+
+describe('SuggestInput', () => {
+	const user = userEvent.setup(NO_DELAY_USER_EVENT);
+
+	it('lets the Tab key leave the field when nothing was typed', async () => {
+		render(
+			<>
+				<SuggestInput
+					label="Field"
+					value=""
+					onChange={jest.fn()}
+					suggest={async (): Promise<CompletionResult> => ({
+						from: 0,
+						options: [{ label: 'service.name' }],
+					})}
+					testId="field"
+				/>
+				<button type="button" data-testid="after">
+					After
+				</button>
+			</>,
+		);
+
+		await user.click(screen.getByTestId('field'));
+		expect(await screen.findByText('service.name')).toBeInTheDocument();
+		await user.tab();
+		expect(screen.getByTestId('field')).toHaveTextContent('');
+		expect(screen.getByTestId('after')).toHaveFocus();
 	});
 });
