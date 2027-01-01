@@ -1,6 +1,6 @@
-import { Badge } from '@signozhq/ui/badge';
-
 import type { StatusView } from '../types';
+
+import styles from '../Collectors.module.scss';
 
 interface StatusBadgeProps {
 	status: StatusView;
@@ -9,14 +9,9 @@ interface StatusBadgeProps {
 
 function StatusBadge({ status, testId }: StatusBadgeProps): JSX.Element {
 	return (
-		<Badge
-			color={status.color}
-			variant="outlined"
-			textTransform="none"
-			testId={testId}
-		>
+		<span className={styles.status} data-tone={status.color} data-testid={testId}>
 			{status.label}
-		</Badge>
+		</span>
 	);
 }
 

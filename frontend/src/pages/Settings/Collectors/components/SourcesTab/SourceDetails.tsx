@@ -1,11 +1,8 @@
 import { useMemo, useState } from 'react';
-import { Button } from '@signozhq/ui/button';
-import { Dialog } from '@signozhq/ui/dialog';
 import { Select } from '@signozhq/ui/select';
 import { Skeleton } from '@signozhq/ui/skeleton';
 import { ToggleGroup } from '@signozhq/ui/toggle-group';
 import type { CollectorCluster, CollectorSource } from 'api/collectors';
-import CodeBlock from 'components/CodeBlock/CodeBlock';
 
 import { STATUS_WINDOWS } from '../../constants';
 import { useSourceStatus } from '../../hooks/useCollectors';
@@ -13,6 +10,7 @@ import { getErrorMessage } from '../../utils';
 import ErrorCallout from '../ErrorCallout';
 import Text from '../Text';
 import SampleMetricsTable from './SampleMetricsTable';
+import SourceYaml from './SourceYaml';
 import TargetsTable from './TargetsTable';
 
 import styles from '../../Collectors.module.scss';
@@ -28,7 +26,6 @@ interface SourceDetailsProps {
 function SourceDetails({ source, clusters }: SourceDetailsProps): JSX.Element {
 	const [window, setWindow] = useState(STATUS_WINDOWS[0]);
 	const [cluster, setCluster] = useState(ALL_CLUSTERS);
-	const [isYamlOpen, setIsYamlOpen] = useState(false);
 	const { data: status, error } = useSourceStatus(
 		source.id,
 		window,
@@ -78,17 +75,7 @@ function SourceDetails({ source, clusters }: SourceDetailsProps): JSX.Element {
 						/>
 					)}
 				</div>
-				{source.yaml && (
-					<Button
-						variant="ghost"
-						color="secondary"
-						size="sm"
-						onClick={(): void => setIsYamlOpen(true)}
-						testId="source-yaml"
-					>
-						View YAML
-					</Button>
-				)}
+				<SourceYaml source={source} />
 			</div>
 
 			<ErrorCallout
@@ -102,7 +89,7 @@ function SourceDetails({ source, clusters }: SourceDetailsProps): JSX.Element {
 			{!status && !error && <Skeleton active paragraph={{ rows: 4 }} />}
 			{isEmpty && !status?.error && (
 				<Text testId="source-no-data">
-					{`No metrics arrived in the last ${window}. Check that the change is applied, that the collector is connected, and that the target answers on ${source.spec.metricsPath}.`}
+					{`No metrics arrived in the last ${window}. Check that the change is applied, that the collector is connected, and that the address answers on ${source.spec.metricsPath ?? '/metrics'}.`}
 				</Text>
 			)}
 			{status && status.targets.length > 0 && (
@@ -110,18 +97,6 @@ function SourceDetails({ source, clusters }: SourceDetailsProps): JSX.Element {
 			)}
 			{status && status.sampleMetrics.length > 0 && (
 				<SampleMetricsTable metrics={status.sampleMetrics} />
-			)}
-
-			{isYamlOpen && (
-				<Dialog
-					open
-					title={`YAML of ${source.name}`}
-					width="wide"
-					onClose={(): void => setIsYamlOpen(false)}
-					testId="source-yaml-dialog"
-				>
-					<CodeBlock code={source.yaml} language="yaml" />
-				</Dialog>
 			)}
 		</div>
 	);

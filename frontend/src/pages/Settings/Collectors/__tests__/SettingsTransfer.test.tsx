@@ -13,7 +13,7 @@ import { USER_ROLES } from 'types/roles';
 
 import SettingsTransfer from '../components/SettingsTransfer/SettingsTransfer';
 import CollectorsPage from '../index';
-import { cluster } from './fixtures';
+import { cluster, telemetry } from './fixtures';
 
 jest.mock('api/collectors');
 jest.mock('lib/exportData/downloadFile', () => ({
@@ -49,6 +49,8 @@ describe('SettingsTransfer', () => {
 		api.listClusters.mockResolvedValue([cluster]);
 		api.listSources.mockResolvedValue([]);
 		api.listSecrets.mockResolvedValue([]);
+		api.listPipelines.mockResolvedValue([]);
+		api.getTelemetry.mockResolvedValue(telemetry);
 		api.importSettings.mockResolvedValue(result);
 	});
 
@@ -161,7 +163,7 @@ describe('SettingsTransfer', () => {
 	it('is not offered to a viewer', async () => {
 		render(<CollectorsPage />, undefined, { role: USER_ROLES.VIEWER });
 
-		expect(await screen.findByTestId('cluster-prod-eu')).toBeInTheDocument();
+		expect(await screen.findByTestId('overview-tab')).toBeInTheDocument();
 		expect(screen.queryByTestId('import-settings')).not.toBeInTheDocument();
 		expect(screen.queryByTestId('export-settings')).not.toBeInTheDocument();
 	});

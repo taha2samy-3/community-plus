@@ -1,0 +1,79 @@
+.flows {
+	border-top: 1px solid var(--l1-border);
+}
+
+.signal {
+	display: grid;
+	grid-template-columns: 88px minmax(140px, 220px) minmax(0, 1fr) minmax(
+			180px,
+			260px
+		);
+	gap: var(--spacing-5);
+	padding: var(--spacing-8) 0;
+	border-bottom: 1px solid var(--l1-border);
+
+	@media (max-width: 860px) {
+		grid-template-columns: minmax(110px, 1fr) minmax(0, 1fr) minmax(130px, 1fr);
+	}
+}
+
+.title {
+	@media (max-width: 860px) {
+		grid-column: 1 / -1;
+	}
+}
+
+.nothing {
+	grid-column: 2 / -1;
+
+	@media (max-width: 860px) {
+		grid-column: 1 / -1;
+	}
+}
+
+.labels {
+	position: relative;
+	font-size: var(--paragraph-base-400-font-size);
+	line-height: 20px;
+}
+
+.label {
+	position: absolute;
+	right: 0;
+	left: 0;
+	display: flex;
+	justify-content: space-between;
+	gap: var(--spacing-4);
+	transform: translateY(-50%);
+	font-variant-numeric: tabular-nums;
+}
+
+.labelName {
+	overflow: hidden;
+	color: var(--l1-foreground);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.labelCount {
+	flex-shrink: 0;
+	color: var(--l2-foreground);
+}
+
+.chart {
+	display: block;
+	width: 100%;
+}
+
+.source,
+.result {
+	fill: color-mix(in srgb, var(--accent-primary) 30%, transparent);
+}
+
+.result[data-kind='dropped'] {
+	fill: color-mix(in srgb, var(--l3-foreground) 24%, transparent);
+}
+
+.result[data-kind='failed'] {
+	fill: color-mix(in srgb, var(--danger-background) 40%, transparent);
+}

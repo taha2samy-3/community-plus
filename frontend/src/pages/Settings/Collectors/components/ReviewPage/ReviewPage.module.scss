@@ -1,0 +1,75 @@
+.change {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-4);
+	padding: var(--spacing-7) 0;
+	border-bottom: 1px solid var(--l1-border);
+}
+
+.lines {
+	display: flex;
+	flex-direction: column;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.line {
+	display: grid;
+	grid-template-columns: 16px 150px minmax(0, 1fr);
+	gap: var(--spacing-4);
+	padding: var(--spacing-2) var(--spacing-4);
+	color: var(--l1-foreground);
+	font-size: var(--paragraph-base-400-font-size);
+	line-height: 20px;
+}
+
+.lineText {
+	color: var(--l2-foreground);
+	overflow-wrap: anywhere;
+}
+
+.isAdded {
+	background: color-mix(in srgb, var(--success-background) 14%, transparent);
+}
+
+.isRemoved {
+	background: color-mix(in srgb, var(--danger-background) 14%, transparent);
+}
+
+.rounds {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--spacing-12);
+}
+
+.round {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-3);
+	max-width: 240px;
+}
+
+.squares {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 3px;
+}
+
+.square {
+	width: 10px;
+	height: 10px;
+	background: var(--l3-background);
+
+	&[data-state='applied'] {
+		background: var(--success-background);
+	}
+
+	&[data-state='failed'] {
+		background: var(--danger-background);
+	}
+
+	&[data-state='waiting'] {
+		background: var(--warning-background);
+	}
+}

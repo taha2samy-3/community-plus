@@ -1,0 +1,19 @@
+.field {
+	min-width: 0;
+	min-height: 32px;
+	border: 1px solid var(--l2-border);
+	border-radius: var(--radius-1);
+	background: var(--l2-background);
+
+	&:hover {
+		border-color: var(--l3-foreground);
+	}
+
+	&:focus-within {
+		border-color: var(--accent-primary);
+	}
+}
+
+.hasError {
+	border-color: var(--callout-error-border);
+}

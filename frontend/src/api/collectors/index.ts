@@ -24,6 +24,32 @@ export interface CollectorInstance {
 	configVersion: number;
 	configState: ConfigVersionState | '';
 	configError: string;
+	details: CollectorDetails;
+	firstSeenAt: string;
+}
+
+/** What a collector told about itself. Empty until it does. */
+export interface CollectorDetails {
+	role?: string;
+	host?: string;
+	os?: string;
+	osDetails?: string;
+	arch?: string;
+	address?: string;
+	distribution?: string;
+	node?: string;
+	pod?: string;
+	/** It sends its state and never takes settings. */
+	readOnly?: boolean;
+}
+
+/** How far the newest version is. Collectors get it in rounds. */
+export interface ClusterRollout {
+	total: number;
+	applied: number;
+	failed: number;
+	waiting: number;
+	stopped: boolean;
 }
 
 export interface CollectorCluster {
@@ -39,6 +65,7 @@ export interface CollectorCluster {
 	collectors?: CollectorInstance[];
 	configVersion: number;
 	configState: ConfigVersionState | '';
+	rollout?: ClusterRollout;
 	unappliedChanges: boolean;
 	createdAt: string;
 	updatedAt: string;
@@ -48,13 +75,34 @@ export interface CollectorClusterWithToken extends CollectorCluster {
 	token: string;
 }
 
-export interface PrometheusSourceSpec {
-	targets: string[];
-	metricsPath: string;
-	scheme: 'http' | 'https';
-	scrapeInterval: string;
+export type SourceKind =
+	| 'prometheus'
+	| 'http_check'
+	| 'host_metrics'
+	| 'log_files'
+	| 'windows_events'
+	| 'kubernetes_logs'
+	| 'kubernetes_metrics'
+	| 'kubernetes_events'
+	| 'kubernetes_cluster_metrics'
+	| 'postgresql'
+	| 'mysql'
+	| 'mongodb'
+	| 'redis'
+	| 'memcached'
+	| 'rabbitmq'
+	| 'elasticsearch'
+	| 'nginx'
+	| 'apache';
+
+/** Each kind of source uses some of these. */
+export interface SourceSpec {
+	targets?: string[];
+	metricsPath?: string;
+	scheme?: 'http' | 'https';
+	scrapeInterval?: string;
 	scrapeTimeout?: string;
-	authKind: PrometheusAuthKind;
+	authKind?: PrometheusAuthKind;
 	secretName?: string;
 	username?: string;
 	clientId?: string;
@@ -63,15 +111,23 @@ export interface PrometheusSourceSpec {
 	certFile?: string;
 	keyFile?: string;
 	labels?: Record<string, string>;
+	tls?: boolean;
+	paths?: string[];
+	excludePaths?: string[];
+	lineStart?: string;
+	fromStart?: boolean;
+	namespaces?: string[];
+	excludeNamespaces?: string[];
+	channels?: string[];
 }
 
 export interface CollectorSource {
 	id: string;
 	orgId: string;
-	kind: 'prometheus';
+	kind: SourceKind;
 	name: string;
 	enabled: boolean;
-	spec: PrometheusSourceSpec;
+	spec: SourceSpec;
 	clusterIds: string[];
 	yaml: string;
 	createdAt: string;
@@ -96,6 +152,80 @@ export interface CollectorConfigVersion {
 	createdBy: string;
 	createdAt: string;
 	updatedAt: string;
+}
+
+export interface VersionChange {
+	kind: 'pipeline' | 'source' | 'address' | 'labels' | 'other';
+	action: 'added' | 'removed' | 'changed' | 'moved';
+	name?: string;
+	signal?: PipelineSignal;
+	before?: PipelineSpec;
+	after?: PipelineSpec;
+}
+
+export interface ClusterChanges {
+	/** 0 when nothing was applied yet. */
+	fromVersion: number;
+	/** 0 for the saved settings. */
+	toVersion: number;
+	changes: VersionChange[];
+	/** How many collectors get the settings in each round. */
+	rounds: number[];
+	fromYaml?: string;
+	toYaml?: string;
+}
+
+/** Counts of records in the time range, from the collectors themselves. */
+export interface SignalTelemetry {
+	signal: PipelineSignal;
+	received: number;
+	refused: number;
+	sent: number;
+	failed: number;
+}
+
+export interface SourceTelemetry {
+	/** Empty for apps, and for Prometheus sources, which share one receiver. */
+	sourceId?: string;
+	name: string;
+	kind: SourceKind | 'otlp';
+	signal: PipelineSignal;
+	received: number;
+	refused: number;
+	errors: number;
+}
+
+export interface UsagePoint {
+	at: string;
+	value: number;
+}
+
+export interface CollectorUsage {
+	instanceUid: string;
+	/** In cores. */
+	cpu: number;
+	memoryBytes: number;
+	queueBytes: number;
+	queueCapacity: number;
+	received: number;
+	sent: number;
+	failed: number;
+	cpuPoints?: UsagePoint[];
+	memoryPoints?: UsagePoint[];
+}
+
+export interface CollectorTelemetry {
+	window: SourceStatusWindow;
+	checkedAt: string;
+	signals: SignalTelemetry[];
+	sources: SourceTelemetry[];
+	pipelines: {
+		id: string;
+		dropped: number;
+		steps: { step: number; dropped: number }[];
+	}[];
+	collectors: CollectorUsage[];
+	error?: string;
 }
 
 export interface TargetScrapeStatus {
@@ -149,10 +279,10 @@ export interface CreateClusterInput {
 }
 
 export interface CreateSourceInput {
-	kind: 'prometheus';
+	kind: SourceKind;
 	name: string;
 	enabled?: boolean;
-	spec: PrometheusSourceSpec;
+	spec: SourceSpec;
 	clusterIds: string[];
 }
 
@@ -212,234 +342,147 @@ export const deleteSource = async (id: string): Promise<void> => {
 };
 
 export const previewSource = async (input: {
-	kind: 'prometheus';
+	kind: SourceKind;
 	name: string;
-	spec: PrometheusSourceSpec;
+	spec: SourceSpec;
 }): Promise<PreviewSourceResponse> =>
 	unwrap(await axios.post('/collectors/sources/preview', input));
 
-export type MetricRuleType =
-	| 'drop_metric'
-	| 'keep_metric'
-	| 'drop_label'
-	| 'keep_label'
-	| 'rename_label'
-	| 'set_label';
+export type StepType =
+	| 'parse'
+	| 'severity'
+	| 'time'
+	| 'set'
+	| 'map'
+	| 'rename'
+	| 'remove'
+	| 'mask'
+	| 'drop'
+	| 'keep'
+	| 'sample'
+	| 'rename_metric';
 
-export interface MetricSample {
-	name: string;
-	labels?: Record<string, string>;
-	value: number;
-	timestamp?: string;
-}
-
-export interface MetricProcessingRule {
-	type: MetricRuleType;
-	match?: string;
-	label?: string;
-	target?: string;
+/** A row of set (`to` gets `value` or `from`), rename or remove. */
+export interface StepField {
+	from?: string;
+	to?: string;
 	value?: string;
+	valueType?: 'string' | 'number' | 'bool';
+	ifExists?: 'replace' | 'keep' | 'only';
 }
 
-/** The pipeline that is edited. Without an ID it is a new one, which runs last. */
-export interface PreviewTarget {
-	id?: string;
+export interface StepValue {
+	from: string[];
+	to: string;
+}
+
+export interface SampleRule {
+	where: string;
+	percent: number;
+}
+
+/** The server documents the fields, as `PipelineStep`. */
+export interface PipelineStep {
+	type: StepType;
+	note?: string;
+	disabled?: boolean;
+	/** In the language of the Explorer, as is the filter of the pipeline. */
+	where?: string;
+	format?: string;
+	from?: string;
+	pattern?: string;
+	prefix?: string;
+	keepExisting?: boolean;
+	fields?: StepField[];
+	to?: string;
+	values?: StepValue[];
+	else?: string;
+	removeFrom?: boolean;
+	onlyListed?: boolean;
+	includeResource?: boolean;
+	combine?: 'sum' | 'mean' | 'max' | 'min';
+	data?: string[];
+	patterns?: string[];
+	skipFields?: string[];
+	maskWith?: 'text' | 'hash';
+	rules?: SampleRule[];
+	percent?: number;
+	maxSpansPerSecond?: number;
+	countRequests?: boolean;
+}
+
+export interface PipelineSpec {
+	filter?: string;
+	steps: PipelineStep[];
+}
+
+/** A log, a span or a series. */
+export interface PreviewRecord {
+	timestamp: string;
+	body?: string;
+	severityText?: string;
+	severityNumber?: number;
+	traceId?: string;
+	spanId?: string;
 	name?: string;
+	kind?: string;
+	statusCode?: string;
+	durationMs?: number;
+	value?: number;
+	attributes?: Record<string, unknown>;
+	resource?: Record<string, string>;
 }
 
-/** What a rule did to a sample. `rule` is 0 for what collectors do after all rules. */
-export interface PreviewStep {
+export interface PreviewRequest extends PipelineSpec {
+	/** Adds the other saved pipelines. Without an ID it is a new one, which runs last. */
+	pipeline?: { id?: string; name?: string };
+	window?: SourceStatusWindow;
+	limit?: number;
+	search?: string;
+	clusterIds?: string[];
+}
+
+/** What a step of the edited pipeline does. `step` counts from 1. */
+export interface PreviewStepCount {
+	step: number;
+	arrived: number;
+	changed: number;
+	dropped: number;
+	merged?: number;
+	left: number;
+}
+
+/** Something that a step did to a sample. */
+export interface PreviewEvent {
 	pipelineId?: string;
 	pipeline?: string;
-	rule: number;
-	text: string;
+	step: number;
+	fields?: string[];
+	text?: string;
 	dropped?: boolean;
 }
 
-export interface MetricPreviewRequest {
-	/** Adds the other saved pipelines to the preview. */
-	pipeline?: PreviewTarget;
-	window?: SourceStatusWindow;
-	limit?: number;
-	metricName?: string;
-	jobName?: string;
-	clusterName?: string;
-	clusterIds?: string[];
-	samples?: MetricSample[];
-	rules: MetricProcessingRule[];
-}
-
-export interface MetricSampleDiff {
-	before: MetricSample;
-	after?: MetricSample;
-	dropped: boolean;
-	steps?: PreviewStep[];
-}
-
-export interface MetricPreviewResponse {
-	sampleSource: 'live' | 'provided';
-	beforeCount: number;
-	afterCount: number;
-	droppedCount: number;
-	uniqueSeriesBefore: number;
-	uniqueSeriesAfter: number;
-	reductionPercent: number;
-	diffs: MetricSampleDiff[];
-	generatedYaml?: string;
-	notes?: string[];
-	error?: string;
-}
-
-export type TraceRuleType =
-	| 'drop_span'
-	| 'keep_span'
-	| 'set_attribute'
-	| 'remove_attribute'
-	| 'rename_attribute'
-	| 'redact_attribute'
-	| 'tail_sample';
-
-export interface TraceSampleSpan {
-	traceId: string;
-	spanId: string;
-	serviceName: string;
-	name: string;
-	kind?: string;
-	durationMs: number;
-	statusCode: string;
-	attributes?: Record<string, unknown>;
-	resource?: Record<string, string>;
-	timestamp?: string;
-}
-
-/** Limits a rule to data with an attribute, on the record or on its resource. */
-export interface AttributeCondition {
-	attribute?: string;
-	/** A regex. Any value when it is empty. */
-	attributeMatch?: string;
-	/** Inclusive limits. Only numbers are within them. */
-	attributeMin?: number;
-	attributeMax?: number;
-}
-
-export interface TraceProcessingRule extends AttributeCondition {
-	type: TraceRuleType;
-	service?: string;
-	nameMatch?: string;
-	key?: string;
-	target?: string;
-	value?: string;
-	keepErrors?: boolean;
-	minDurationMs?: number;
-	samplePercent?: number;
-}
-
-export interface TracePreviewRequest {
-	/** Adds the other saved pipelines to the preview. */
-	pipeline?: PreviewTarget;
-	window?: SourceStatusWindow;
-	limit?: number;
-	service?: string;
-	filter?: string;
-	clusterIds?: string[];
-	spans?: TraceSampleSpan[];
-	rules: TraceProcessingRule[];
-}
-
-export interface TraceSpanDiff {
-	before: TraceSampleSpan;
-	after?: TraceSampleSpan;
-	dropped: boolean;
-	steps?: PreviewStep[];
-	/** From before the time range, because rules that already run drop new ones. */
+export interface PreviewSample {
+	before: PreviewRecord;
+	after?: PreviewRecord;
+	dropped?: boolean;
+	/** It is part of another sample now. */
+	merged?: boolean;
+	events?: PreviewEvent[];
+	/** From before the time range, because steps that already run drop new ones. */
 	older?: boolean;
 }
 
-export interface TracePreviewResponse {
-	sampleSource: 'live' | 'provided';
-	beforeCount: number;
-	afterCount: number;
-	droppedCount: number;
-	reductionPercent: number;
-	diffs: TraceSpanDiff[];
-	generatedYaml?: string;
-	notes?: string[];
-	error?: string;
-}
-
-export type LogRuleType =
-	| 'drop_log'
-	| 'keep_log'
-	| 'sample_log'
-	| 'hide_data'
-	| 'redact_attribute'
-	| 'parse_json'
-	| 'parse_regex'
-	| 'set_attribute'
-	| 'rename_attribute'
-	| 'remove_attribute';
-
-export interface LogSample {
-	timestamp: string;
-	serviceName: string;
-	severity: string;
-	severityNumber: number;
-	body: string;
-	attributes?: Record<string, unknown>;
-	resource?: Record<string, string>;
-}
-
-export interface LogProcessingRule extends AttributeCondition {
-	type: LogRuleType;
-	service?: string;
-	bodyMatch?: string;
-	belowSeverity?: string;
-	samplePercent?: number;
-	data?: string;
-	pattern?: string;
-	key?: string;
-	target?: string;
-	value?: string;
-}
-
-export interface LogPreviewRequest {
-	/** Adds the other saved pipelines to the preview. */
-	pipeline?: PreviewTarget;
-	window?: SourceStatusWindow;
-	limit?: number;
-	service?: string;
-	filter?: string;
-	clusterIds?: string[];
-	logs?: LogSample[];
-	rules: LogProcessingRule[];
-}
-
-export interface LogSampleDiff {
-	before: LogSample;
-	after?: LogSample;
-	dropped: boolean;
-	steps?: PreviewStep[];
-	/** From before the time range, because rules that already run drop new ones. */
-	older?: boolean;
-}
-
-/** Counts all logs of the time range, not only the samples. */
-export interface LogEffect {
+export interface PreviewResponse {
+	unit: 'logs' | 'spans' | 'series';
 	total: number;
-	dropped: number;
+	arrived: number;
+	stored: number;
 	reductionPercent: number;
-	/** How many of the newest logs it was estimated from, when they could not all be counted. */
+	/** How many samples stand for `total`, when not everything was read. */
 	estimatedFrom?: number;
-}
-
-export interface LogPreviewResponse {
-	sampleSource: 'live' | 'provided';
-	beforeCount: number;
-	afterCount: number;
-	droppedCount: number;
-	reductionPercent: number;
-	effect?: LogEffect;
-	diffs: LogSampleDiff[];
+	steps: PreviewStepCount[];
+	samples: PreviewSample[];
 	generatedYaml?: string;
 	notes?: string[];
 	error?: string;
@@ -465,13 +508,10 @@ export interface PipelineClusterStatus {
 	error?: string;
 }
 
-export interface UpdatePipelineInput {
+export interface UpdatePipelineInput extends PipelineSpec {
 	name: string;
 	description?: string;
 	enabled: boolean;
-	metricRules?: MetricProcessingRule[];
-	traceRules?: TraceProcessingRule[];
-	logRules?: LogProcessingRule[];
 	allClusters: boolean;
 	clusterIds?: string[];
 }
@@ -539,15 +579,33 @@ export const restoreClusterVersion = async (
 ): Promise<CollectorConfigVersion> =>
 	unwrap(await axios.post(`/collectors/clusters/${id}/versions`, { version }));
 
-export const previewMetricsRules = async (
-	input: MetricPreviewRequest,
-): Promise<MetricPreviewResponse> =>
-	unwrap(await axios.post('/collectors/preview/metrics', input));
+/** Compares the newest version with another one, or with what is saved and not applied. */
+export const getClusterChanges = async (
+	id: string,
+	version?: number,
+): Promise<ClusterChanges> =>
+	unwrap(
+		await axios.get(`/collectors/clusters/${id}/changes`, {
+			params: version ? { version } : {},
+		}),
+	);
 
-export const previewTracesRules = async (
-	input: TracePreviewRequest,
-): Promise<TracePreviewResponse> =>
-	unwrap(await axios.post('/collectors/preview/traces', input));
+export const previewPipeline = async (
+	signal: PipelineSignal,
+	input: PreviewRequest,
+	abort?: AbortSignal,
+): Promise<PreviewResponse> =>
+	unwrap(
+		await axios.post(`/collectors/preview/${signal}`, input, { signal: abort }),
+	);
+
+export const getTelemetry = async (
+	window: SourceStatusWindow,
+	scope: { cluster?: string; collector?: string } = {},
+): Promise<CollectorTelemetry> =>
+	unwrap(
+		await axios.get('/collectors/telemetry', { params: { window, ...scope } }),
+	);
 
 export const getSourceStatus = async (
 	id: string,
@@ -577,11 +635,6 @@ export const replaceSecret = async (
 export const deleteSecret = async (id: string): Promise<void> => {
 	await axios.delete(`/collectors/secrets/${id}`);
 };
-
-export const previewLogsRules = async (
-	input: LogPreviewRequest,
-): Promise<LogPreviewResponse> =>
-	unwrap(await axios.post('/collectors/preview/logs', input));
 
 export type SettingsKind =
 	| 'cluster'

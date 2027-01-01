@@ -6,42 +6,19 @@ import {
 	waitFor,
 } from 'tests/test-utils';
 import * as collectorsApi from 'api/collectors';
-import type { CollectorPipeline } from 'api/collectors';
 import { USER_ROLES } from 'types/roles';
 
 import SignalPipelines from '../components/PipelinesTab/SignalPipelines';
-import { cluster, version } from './fixtures';
+import { cluster, pipeline, preview, telemetry, version } from './fixtures';
 
 jest.mock('api/collectors');
 
 const api = jest.mocked(collectorsApi);
 
-const pipeline: CollectorPipeline = {
-	id: 'p1',
-	signal: 'metrics',
-	name: 'no-pods',
-	description: '',
-	enabled: true,
-	metricRules: [{ type: 'drop_label', label: 'pod', match: '^http_' }],
-	allClusters: true,
-	clusterIds: [],
-	clusters: [
-		{
-			clusterId: 'c1',
-			clusterName: 'prod-eu',
-			state: 'failed',
-			error: 'cannot start',
-		},
-	],
-	createdBy: 'admin@example.com',
-	updatedBy: 'admin@example.com',
-	createdAt: '2027-01-01T00:00:00Z',
-	updatedAt: '2027-01-01T00:00:00Z',
-};
-
-const asAdmin = (): void => {
-	render(<SignalPipelines signal="metrics" />, undefined, {
-		role: USER_ROLES.ADMIN,
+const open = (query = '', role: string = USER_ROLES.ADMIN): void => {
+	render(<SignalPipelines signal="logs" />, undefined, {
+		role,
+		initialRoute: `/?${query}`,
 	});
 };
 
@@ -52,197 +29,149 @@ describe('SignalPipelines', () => {
 		jest.resetAllMocks();
 		api.listClusters.mockResolvedValue([cluster]);
 		api.listPipelines.mockResolvedValue([pipeline]);
+		api.getTelemetry.mockResolvedValue(telemetry);
+		api.previewPipeline.mockResolvedValue(preview);
 	});
 
-	it('tries the rules, then saves them', async () => {
-		api.listPipelines.mockResolvedValue([]);
-		api.createPipeline.mockResolvedValue(pipeline);
-		api.previewMetricsRules.mockResolvedValue({
-			sampleSource: 'live',
-			beforeCount: 4,
-			afterCount: 4,
-			droppedCount: 0,
-			uniqueSeriesBefore: 4,
-			uniqueSeriesAfter: 1,
-			reductionPercent: 75,
-			diffs: [],
-			generatedYaml: '',
-		});
-		asAdmin();
+	it('shows what each step does to real data', async () => {
+		open('pipeline=p1');
 
-		await user.click(await screen.findByTestId('add-pipeline'));
-		await user.click(screen.getByTestId('pipeline-name-field'));
-		await user.paste('no-go');
-		await user.click(screen.getByTestId('rule-match-0-field'));
-		await user.paste('^go_');
-		await user.click(screen.getByTestId('preview-metric-field'));
-		await user.paste('go_threads');
-		await user.click(screen.getByTestId('preview-run'));
-
-		const rules = [{ type: 'drop_metric', match: '^go_' }];
-		expect(await screen.findByTestId('preview-summary')).toHaveTextContent(
-			'4 series become 1 (75% fewer), 0 of 4 samples dropped',
-		);
-		expect(api.previewMetricsRules.mock.calls[0][0]).toMatchObject({
-			metricName: 'go_threads',
-			rules,
-		});
-
-		await user.click(screen.getByTestId('collectors-form-submit'));
 		await waitFor(() =>
-			expect(api.createPipeline.mock.calls[0][0]).toMatchObject({
-				signal: 'metrics',
-				name: 'no-go',
-				enabled: true,
-				allClusters: true,
-				metricRules: rules,
-			}),
+			expect(screen.getByTestId('step-2-effect')).toHaveTextContent('15K'),
 		);
-		expect(await screen.findByTestId('collectors-empty')).toBeInTheDocument();
+		expect(screen.getByTestId('steps-arrived')).toHaveTextContent('20K');
+		expect(screen.getByTestId('steps-left')).toHaveTextContent('5,000');
+		expect(screen.getByTestId('steps-reduction')).toHaveTextContent(
+			'75% fewer logs',
+		);
+		expect(screen.getByTestId('after-user')).toHaveTextContent('42');
+		expect(api.previewPipeline.mock.calls[0][1]).toMatchObject({
+			filter: pipeline.filter,
+			steps: pipeline.steps,
+			pipeline: { id: 'p1' },
+		});
 	});
 
-	it('does not send values of a rule type that was replaced', async () => {
-		asAdmin();
+	it('turns a click on a field into a step, and saves it', async () => {
+		api.updatePipeline.mockResolvedValue(pipeline);
+		open('pipeline=p1');
 
-		await user.click(await screen.findByTestId('pipeline-open-no-pods'));
-		await user.click(screen.getByTestId('rule-type-0'));
-		await user.click(await screen.findByRole('option', { name: 'Drop metric' }));
-		await user.click(screen.getByTestId('preview-run'));
+		await user.click(await screen.findByTestId('field-user'));
+		await user.click(await screen.findByTestId('field-mask'));
+		expect(screen.getByTestId('step-3')).toHaveTextContent('hide user');
 
+		await user.click(screen.getByTestId('save-pipeline'));
 		await waitFor(() =>
-			expect(api.previewMetricsRules.mock.calls[0][0].rules).toStrictEqual([
+			expect(api.updatePipeline).toHaveBeenCalledWith(
+				'p1',
 				expect.objectContaining({
-					type: 'drop_metric',
-					match: '^http_',
-					label: undefined,
+					filter: pipeline.filter,
+					enabled: true,
+					steps: [
+						...pipeline.steps.map((step) => expect.objectContaining(step)),
+						expect.objectContaining({
+							type: 'set',
+							fields: [{ to: 'user', value: '****', ifExists: 'only' }],
+						}),
+					],
 				}),
-			]),
+			),
+		);
+		expect(await screen.findByTestId('pipelines-table')).toBeInTheDocument();
+	});
+
+	it('does not save a step that is not ready', async () => {
+		open('pipeline=new');
+
+		await user.type(await screen.findByTestId('pipeline-name-field'), 'noise');
+		await user.click(screen.getByTestId('add-step'));
+		await user.click(await screen.findByTestId('add-step-drop'));
+
+		expect(screen.getByText('Step 1: Enter what to drop')).toBeInTheDocument();
+		expect(screen.getByTestId('save-pipeline')).toHaveAttribute(
+			'aria-disabled',
+			'true',
+		);
+		expect(api.createPipeline).not.toHaveBeenCalled();
+	});
+
+	it('starts from a template', async () => {
+		api.createPipeline.mockResolvedValue(pipeline);
+		open('pipeline=new');
+
+		await user.click(await screen.findByTestId('template-0'));
+		await user.click(screen.getByTestId('save-pipeline'));
+		await waitFor(() =>
+			expect(api.createPipeline).toHaveBeenCalledWith(
+				expect.objectContaining({
+					signal: 'logs',
+					name: 'Read JSON logs',
+					allClusters: true,
+					steps: [
+						expect.objectContaining({ type: 'parse', format: 'json' }),
+						expect.objectContaining({ type: 'severity', from: 'level' }),
+					],
+				}),
+			),
 		);
 	});
 
-	it('shows the reason when the preview is refused', async () => {
-		api.previewMetricsRules.mockRejectedValue(new Error('invalid regex'));
-		asAdmin();
+	it('keeps the last result when a later preview fails', async () => {
+		open('pipeline=p1');
+		await waitFor(() =>
+			expect(screen.getByTestId('step-2-effect')).toHaveTextContent('15K'),
+		);
 
-		await user.click(await screen.findByTestId('pipeline-open-no-pods'));
-		await user.click(screen.getByTestId('preview-run'));
+		api.previewPipeline.mockRejectedValue(new Error('invalid regex'));
+		await user.click(screen.getByTestId('preview-refresh'));
 		expect(await screen.findByTestId('preview-error')).toHaveTextContent(
 			'invalid regex',
 		);
+		expect(screen.getByTestId('steps-left')).toHaveTextContent('5,000');
 	});
 
-	it('only tries the rules on the clusters of the pipeline', async () => {
+	it('asks before it leaves changes behind', async () => {
+		open('pipeline=p1');
+
+		await user.type(await screen.findByTestId('pipeline-name-field'), '2');
+		await user.click(screen.getByTestId('pipeline-back'));
+		expect(screen.getByTestId('pipeline-editor')).toBeInTheDocument();
+		await user.click(await screen.findByTestId('leave-pipeline-confirm'));
+		expect(await screen.findByTestId('pipelines-table')).toBeInTheDocument();
+	});
+
+	it('shows where a pipeline failed, and switches it without touching its steps', async () => {
 		api.listPipelines.mockResolvedValue([
-			{ ...pipeline, allClusters: false, clusterIds: ['c1'] },
+			{
+				...pipeline,
+				clusters: [
+					{
+						clusterId: 'c1',
+						clusterName: 'prod-eu',
+						state: 'failed',
+						error: 'cannot start',
+					},
+				],
+			},
 		]);
-		api.previewMetricsRules.mockRejectedValue(new Error('no data'));
-		asAdmin();
-
-		await user.click(await screen.findByTestId('pipeline-open-no-pods'));
-		expect(screen.getByTestId('preview-scope')).toHaveTextContent(
-			'Only data of prod-eu.',
-		);
-		await user.click(screen.getByTestId('preview-run'));
-		await waitFor(() =>
-			expect(api.previewMetricsRules.mock.calls[0][0].clusterIds).toStrictEqual([
-				'c1',
-			]),
-		);
-	});
-
-	it('does not try the rules on all clusters when the chosen one was deleted', async () => {
-		api.listPipelines.mockResolvedValue([
-			{ ...pipeline, allClusters: false, clusterIds: ['deleted'] },
-		]);
-		asAdmin();
-
-		await user.click(await screen.findByTestId('pipeline-open-no-pods'));
-		expect(screen.getByTestId('preview-scope')).toHaveTextContent(
-			'No cluster is chosen',
-		);
-		await user.click(screen.getByTestId('preview-run'));
-		expect(api.previewMetricsRules).not.toHaveBeenCalled();
-	});
-
-	it('shows where a pipeline failed and changes nothing else when it is turned off', async () => {
 		api.switchPipeline.mockResolvedValue(pipeline);
-		asAdmin();
+		open();
 
 		expect(
-			await screen.findByTestId('pipeline-state-no-pods-prod-eu'),
+			await screen.findByTestId('pipeline-state-checkout-prod-eu'),
 		).toHaveTextContent('Failed');
 		expect(screen.getByText('cannot start')).toBeInTheDocument();
-		expect(screen.getByText('Drop label: pod, ^http_')).toBeInTheDocument();
+		await waitFor(() =>
+			expect(screen.getByTestId('pipeline-dropped-checkout')).toHaveTextContent(
+				'600',
+			),
+		);
 
-		await user.click(screen.getByRole('switch'));
+		await user.click(screen.getByTestId('pipeline-enabled-checkout'));
 		await waitFor(() =>
 			expect(api.switchPipeline).toHaveBeenCalledWith('p1', false),
 		);
 		expect(api.updatePipeline).not.toHaveBeenCalled();
-	});
-
-	it('shows where a pipeline that is off still runs', async () => {
-		api.listPipelines.mockResolvedValue([
-			{
-				...pipeline,
-				enabled: false,
-				clusters: [{ clusterId: 'c1', clusterName: 'prod-eu', state: 'removing' }],
-			},
-		]);
-		asAdmin();
-
-		expect(
-			await screen.findByTestId('pipeline-state-no-pods-prod-eu'),
-		).toHaveTextContent('Runs until you apply');
-	});
-
-	it('hides a result when the rules change', async () => {
-		api.previewMetricsRules.mockResolvedValue({
-			sampleSource: 'live',
-			beforeCount: 1,
-			afterCount: 1,
-			droppedCount: 0,
-			uniqueSeriesBefore: 1,
-			uniqueSeriesAfter: 1,
-			reductionPercent: 0,
-			diffs: [],
-		});
-		asAdmin();
-
-		await user.click(await screen.findByTestId('pipeline-open-no-pods'));
-		await user.click(screen.getByTestId('preview-run'));
-		expect(await screen.findByTestId('preview-result')).toBeInTheDocument();
-		await user.type(screen.getByTestId('rule-match-0-field'), 'x');
-		expect(screen.queryByTestId('preview-result')).not.toBeInTheDocument();
-	});
-
-	it('applies to the chosen cluster, or to all that do not have the saved settings', async () => {
-		api.listClusters.mockResolvedValue([
-			cluster,
-			{ ...cluster, id: 'c2', name: 'staging', unappliedChanges: true },
-			{ ...cluster, id: 'c3', name: 'dev', configState: 'failed' },
-		]);
-		api.applyClusterConfig.mockResolvedValue(version);
-		asAdmin();
-
-		expect(
-			await screen.findByTestId('pipelines-waiting-staging'),
-		).toHaveTextContent('not applied yet');
-		expect(
-			screen.queryByTestId('pipelines-waiting-prod-eu'),
-		).not.toBeInTheDocument();
-		await user.click(screen.getByTestId('pipelines-apply-staging'));
-		await waitFor(() =>
-			expect(api.applyClusterConfig.mock.calls).toStrictEqual([['c2']]),
-		);
-		await user.click(screen.getByTestId('pipelines-apply-all'));
-		await waitFor(() =>
-			expect(api.applyClusterConfig.mock.calls).toStrictEqual([
-				['c2'],
-				['c2'],
-				['c3'],
-			]),
-		);
 	});
 
 	it('moves a pipeline', async () => {
@@ -250,131 +179,44 @@ describe('SignalPipelines', () => {
 			pipeline,
 			{ ...pipeline, id: 'p2', name: 'second' },
 		]);
-		asAdmin();
+		open();
 
-		await user.click(await screen.findByTestId('pipeline-down-no-pods'));
+		await user.click(await screen.findByTestId('pipeline-down-checkout'));
 		await waitFor(() =>
-			expect(api.reorderPipelines).toHaveBeenCalledWith('metrics', ['p2', 'p1']),
+			expect(api.reorderPipelines).toHaveBeenCalledWith('logs', ['p2', 'p1']),
 		);
 	});
 
-	it('starts from a template and shows what it does to all logs', async () => {
-		api.listPipelines.mockResolvedValue([]);
-		api.createPipeline.mockResolvedValue({ ...pipeline, signal: 'logs' });
-		const log = {
-			timestamp: '2027-01-01T00:00:00Z',
-			serviceName: 'pay',
-			severity: 'INFO',
-			severityNumber: 9,
-			body: 'paid by a@b.com',
-		};
-		api.previewLogsRules.mockResolvedValue({
-			sampleSource: 'live',
-			beforeCount: 2,
-			afterCount: 1,
-			droppedCount: 1,
-			reductionPercent: 50,
-			effect: { total: 12000, dropped: 9000, reductionPercent: 75 },
-			diffs: [
-				{
-					before: log,
-					after: { ...log, body: 'paid by ****' },
-					dropped: false,
-					steps: [{ pipeline: 'first', rule: 3, text: 'hid email in the text' }],
-				},
-				{
-					before: log,
-					dropped: true,
-					steps: [
-						{
-							pipeline: 'Keep errors and 10% of the rest',
-							rule: 1,
-							text: 'not in the sample of 10%',
-							dropped: true,
-						},
-					],
-				},
-			],
-		});
-		render(<SignalPipelines signal="logs" />, undefined, {
-			role: USER_ROLES.ADMIN,
-		});
-
-		await user.click(await screen.findByTestId('add-pipeline'));
-		await user.click(
-			screen.getByTestId('template-Keep errors and 10% of the rest'),
-		);
-		await user.click(screen.getByTestId('rule-add'));
-		await user.click(screen.getByTestId('preview-run'));
-
-		expect(await screen.findByTestId('preview-summary')).toHaveTextContent(
-			'12,000 logs of the last 15m become 3,000 (75% fewer). This pipeline alone. Of the newest 2 logs, 1 dropped and 1 changed.',
-		);
-		expect(screen.getByText('paid by ****')).toBeInTheDocument();
-		expect(
-			screen.getAllByRole('listitem').map((e) => e.textContent),
-		).toStrictEqual(
-			expect.arrayContaining([
-				'first, rule 3: hid email in the text',
-				'Rule 1: not in the sample of 10%',
-			]),
-		);
-
-		await user.click(screen.getByLabelText('Remove rule 2'));
-		await user.click(screen.getByTestId('collectors-form-submit'));
-		await waitFor(() =>
-			expect(api.createPipeline.mock.calls[0][0]).toMatchObject({
-				signal: 'logs',
-				name: 'Keep errors and 10% of the rest',
-				logRules: [
-					{ type: 'sample_log', samplePercent: 10, belowSeverity: 'ERROR' },
-				],
-			}),
-		);
-	});
-
-	it('runs the rules in the order that the user sets', async () => {
-		const first = { type: 'drop_log' as const, bodyMatch: 'health' };
-		const second = { type: 'remove_attribute' as const, attribute: 'token' };
-		api.listPipelines.mockResolvedValue([
-			{ ...pipeline, signal: 'logs', logRules: [first, second] },
+	it('applies to every cluster that does not have the saved settings', async () => {
+		api.listClusters.mockResolvedValue([
+			cluster,
+			{ ...cluster, id: 'c2', name: 'staging', unappliedChanges: true },
+			{ ...cluster, id: 'c3', name: 'dev', configState: 'failed' },
 		]);
-		const onEditingChange = jest.fn();
-		render(
-			<SignalPipelines signal="logs" onEditingChange={onEditingChange} />,
-			undefined,
-			{ role: USER_ROLES.ADMIN },
-		);
+		api.applyClusterConfig.mockResolvedValue(version);
+		open();
 
-		await user.click(await screen.findByTestId('pipeline-open-no-pods'));
-		expect(onEditingChange).toHaveBeenLastCalledWith(true);
-		await user.click(screen.getByLabelText('Move rule 1 up'));
-		await user.click(screen.getByLabelText('Move rule 2 up'));
-		await user.click(screen.getByTestId('preview-run'));
-
+		expect(
+			await screen.findByTestId('pipelines-waiting-staging'),
+		).toHaveTextContent('not applied yet');
+		expect(
+			screen.queryByTestId('pipelines-waiting-prod-eu'),
+		).not.toBeInTheDocument();
+		await user.click(screen.getByTestId('pipelines-apply-all'));
 		await waitFor(() =>
-			expect(api.previewLogsRules.mock.calls[0][0]).toMatchObject({
-				pipeline: { id: 'p1', name: 'no-pods' },
-				rules: [second, first],
-			}),
+			expect(api.applyClusterConfig.mock.calls).toStrictEqual([['c2'], ['c3']]),
 		);
-		await user.click(screen.getByText('Cancel'));
-		expect(onEditingChange).toHaveBeenLastCalledWith(false);
 	});
 
 	it('lets a viewer look and try, but not change', async () => {
-		render(<SignalPipelines signal="metrics" />, undefined, {
-			role: USER_ROLES.VIEWER,
-		});
+		open('pipeline=p1', USER_ROLES.VIEWER);
 
-		await user.click(await screen.findByTestId('pipeline-open-no-pods'));
-		expect(screen.getByTestId('preview-run')).toBeInTheDocument();
-		expect(
-			screen.queryByTestId('collectors-form-submit'),
-		).not.toBeInTheDocument();
+		expect(await screen.findByTestId('steps')).toBeInTheDocument();
+		expect(screen.queryByTestId('save-pipeline')).not.toBeInTheDocument();
 		await user.click(screen.getByTestId('pipeline-back'));
+		expect(await screen.findByTestId('pipeline-checkout')).toBeInTheDocument();
 		expect(
-			screen.queryByTestId('pipeline-delete-no-pods'),
+			screen.queryByTestId('pipeline-delete-checkout'),
 		).not.toBeInTheDocument();
 	});
 });

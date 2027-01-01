@@ -6,7 +6,8 @@ import type {
 	UseSourceFormArgs,
 	UseSourceFormReturn,
 } from '../types';
-import { getErrorMessage, toSourceFormValues, toSourceSpec } from '../utils';
+import { toSourceFormValues, toSourceSpec } from '../sources/form';
+import { getErrorMessage } from '../utils';
 import { useCollectorMutation } from './useCollectors';
 
 export function useSourceForm({
@@ -29,7 +30,7 @@ export function useSourceForm({
 			};
 			return source
 				? updateSource(source.id, { ...input, enabled: source.enabled })
-				: createSource({ ...input, kind: 'prometheus' });
+				: createSource({ ...input, kind: form.kind });
 		},
 	);
 
@@ -43,7 +44,7 @@ export function useSourceForm({
 		setIsPreviewing(true);
 		try {
 			const result = await previewSource({
-				kind: 'prometheus',
+				kind: values.kind,
 				name: values.name,
 				spec: toSourceSpec(values, source?.spec),
 			});

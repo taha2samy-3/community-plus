@@ -13,14 +13,18 @@ import { STATUS_WINDOWS } from '../../constants';
 import {
 	useCollectorMutation,
 	useSourceStatus,
+	useTelemetry,
 } from '../../hooks/useCollectors';
+import { summarizeCounts, summarizeSpec } from '../../sources/form';
+import { sourceKindOf } from '../../sources/kinds';
 import { getErrorMessage, summarizeSource } from '../../utils';
 import StatusBadge from '../StatusBadge';
+import SourceCounts from './SourceCounts';
 import SourceDetails from './SourceDetails';
 
 import styles from '../../Collectors.module.scss';
 
-const COLUMN_COUNT = 8;
+const COLUMN_COUNT = 9;
 
 interface SourceRowProps {
 	source: CollectorSource;
@@ -38,13 +42,24 @@ function SourceRow({
 	onDelete,
 }: SourceRowProps): JSX.Element {
 	const [isOpen, setIsOpen] = useState(false);
+	const isPrometheus = source.kind === 'prometheus';
 	const { data: status } = useSourceStatus(
 		source.id,
 		STATUS_WINDOWS[0],
 		undefined,
-		source.enabled,
+		source.enabled && isPrometheus,
 	);
-	const summary = summarizeSource(source, status);
+	const { data: telemetry } = useTelemetry(
+		STATUS_WINDOWS[0],
+		{},
+		source.enabled && !isPrometheus,
+	);
+	const counts = telemetry?.sources.find(
+		({ sourceId }) => sourceId === source.id,
+	);
+	const summary = isPrometheus
+		? summarizeSource(source, status)
+		: summarizeCounts(source, counts, telemetry !== undefined);
 	const { mutateAsync: update, isLoading: isUpdating } = useCollectorMutation(
 		(enabled: boolean) =>
 			updateSource(source.id, {
@@ -91,7 +106,8 @@ function SourceRow({
 						<span className={styles.danger}>No cluster</span>
 					)}
 				</td>
-				<td className={styles.code}>{source.spec.targets.join(', ')}</td>
+				<td>{sourceKindOf(source.kind).label}</td>
+				<td className={styles.code}>{summarizeSpec(source)}</td>
 				<td>
 					<StatusBadge status={summary} testId={`source-state-${source.name}`} />
 				</td>
@@ -140,7 +156,11 @@ function SourceRow({
 			{isOpen && (
 				<tr>
 					<td colSpan={COLUMN_COUNT} className={styles.detailCell}>
-						<SourceDetails source={source} clusters={sourceClusters} />
+						{isPrometheus ? (
+							<SourceDetails source={source} clusters={sourceClusters} />
+						) : (
+							<SourceCounts source={source} counts={counts} />
+						)}
 					</td>
 				</tr>
 			)}

@@ -1,0 +1,213 @@
+import type {
+	CollectorSource,
+	SourceKind,
+	SourceSpec,
+	SourceTelemetry,
+} from 'api/collectors';
+
+import type { SourceFormValues, SourceSummary } from '../types';
+import { formatCount, parseLabelsInput, toLabelsInput } from '../utils';
+import { sourceKindOf } from './kinds';
+
+/** Names with commas or on lines of their own. */
+export function parseList(raw: string): string[] {
+	return raw
+		.split(/[\n,]+/)
+		.map((item) => item.trim())
+		.filter(Boolean);
+}
+
+export function toSourceFormValues(
+	source: CollectorSource | null,
+	defaultClusterIds: string[],
+): SourceFormValues {
+	const spec = source?.spec ?? {};
+	return {
+		kind: source?.kind ?? 'prometheus',
+		name: source?.name ?? '',
+		targets: spec.targets?.join('\n') ?? '',
+		metricsPath: spec.metricsPath ?? '/metrics',
+		scheme: spec.scheme ?? 'http',
+		scrapeInterval: spec.scrapeInterval ?? '30s',
+		labels: toLabelsInput(spec.labels),
+		authKind: spec.authKind ?? 'none',
+		secretName: spec.secretName ?? '',
+		username: spec.username ?? '',
+		clientId: spec.clientId ?? '',
+		tokenUrl: spec.tokenUrl ?? '',
+		caFile: spec.caFile ?? '',
+		certFile: spec.certFile ?? '',
+		keyFile: spec.keyFile ?? '',
+		tls: spec.tls ?? false,
+		paths: spec.paths?.join('\n') ?? '',
+		excludePaths: spec.excludePaths?.join('\n') ?? '',
+		lineStart: spec.lineStart ?? '',
+		fromStart: spec.fromStart ?? false,
+		namespaces: spec.namespaces?.join(', ') ?? '',
+		excludeNamespaces: spec.excludeNamespaces?.join(', ') ?? '',
+		channels: spec.channels?.join('\n') ?? '',
+		clusterIds: source?.clusterIds ?? defaultClusterIds,
+	};
+}
+
+function toPrometheusSpec(
+	values: SourceFormValues,
+	saved?: SourceSpec,
+): SourceSpec {
+	const spec: SourceSpec = {
+		targets: parseList(values.targets),
+		metricsPath: values.metricsPath,
+		scheme: values.scheme,
+		scrapeInterval: values.scrapeInterval,
+		scrapeTimeout: saved?.scrapeTimeout,
+		authKind: values.authKind,
+		labels: parseLabelsInput(values.labels),
+	};
+	const { secretName, username, clientId, tokenUrl } = values;
+	switch (values.authKind) {
+		case 'bearer':
+			return { ...spec, secretName };
+		case 'basic':
+			return { ...spec, secretName, username };
+		case 'oauth2':
+			return { ...spec, secretName, clientId, tokenUrl };
+		case 'mtls':
+			return {
+				...spec,
+				caFile: values.caFile || undefined,
+				certFile: values.certFile || undefined,
+				keyFile: values.keyFile || undefined,
+			};
+		default:
+			return spec;
+	}
+}
+
+/** Only the fields that the kind uses, and saved ones that the form does not show. */
+export function toSourceSpec(
+	values: SourceFormValues,
+	saved?: SourceSpec,
+): SourceSpec {
+	const { kind } = values;
+	const { address, login, hasInterval } = sourceKindOf(kind);
+	if (kind === 'prometheus') {
+		return toPrometheusSpec(values, saved);
+	}
+	const spec: SourceSpec = {};
+	if (hasInterval) {
+		spec.scrapeInterval = values.scrapeInterval;
+	}
+	if (address) {
+		spec.targets = parseList(values.targets);
+	}
+	if (address === 'host' && values.tls) {
+		spec.tls = true;
+	}
+	if (login) {
+		spec.username = values.username || undefined;
+		spec.secretName = values.secretName || undefined;
+	}
+	switch (kind) {
+		case 'log_files':
+			return {
+				...spec,
+				paths: parseList(values.paths),
+				excludePaths: parseList(values.excludePaths),
+				lineStart: values.lineStart || undefined,
+				fromStart: values.fromStart || undefined,
+			};
+		case 'kubernetes_logs':
+			return {
+				...spec,
+				namespaces: parseList(values.namespaces),
+				excludeNamespaces: parseList(values.excludeNamespaces),
+			};
+		case 'windows_events':
+			return { ...spec, channels: parseList(values.channels) };
+		default:
+			return spec;
+	}
+}
+
+export function missingInSource(values: SourceFormValues): string | null {
+	const { address, login } = sourceKindOf(values.kind);
+	if (!values.name.trim()) {
+		return 'Enter a name';
+	}
+	if (address && !values.targets.trim()) {
+		return 'Enter at least one address';
+	}
+	if (values.kind === 'log_files' && !values.paths.trim()) {
+		return 'Enter the path of a log file';
+	}
+	if (login === 'required' && !values.username.trim()) {
+		return 'Enter the user';
+	}
+	if (login === 'required' && !values.secretName) {
+		return 'Choose the password';
+	}
+	return null;
+}
+
+/** What a source reads, in one line. */
+export function summarizeSpec({ kind, spec }: CollectorSource): string {
+	if (spec.targets?.length) {
+		return spec.targets.join(', ');
+	}
+	switch (kind) {
+		case 'log_files':
+			return spec.paths?.join(', ') ?? '';
+		case 'windows_events':
+			return spec.channels?.join(', ') ?? '';
+		case 'kubernetes_logs':
+			if (spec.namespaces?.length) {
+				return `Namespaces ${spec.namespaces.join(', ')}`;
+			}
+			return spec.excludeNamespaces?.length
+				? `All namespaces except ${spec.excludeNamespaces.join(', ')}`
+				: 'All namespaces';
+		case 'kubernetes_metrics':
+			return 'Every node';
+		case 'host_metrics':
+			return 'Every machine';
+		default:
+			return 'The whole cluster';
+	}
+}
+
+/** The state of a source from what the collectors counted. */
+export function summarizeCounts(
+	source: CollectorSource,
+	counts: SourceTelemetry | undefined,
+	isKnown: boolean,
+): SourceSummary {
+	const empty = { samples: '-', duration: '-', lastScrape: '-' };
+	if (!source.enabled) {
+		return { ...empty, label: 'Off', color: 'secondary' };
+	}
+	if (!isKnown) {
+		return { ...empty, label: 'Checking', color: 'secondary' };
+	}
+	const samples = counts ? formatCount(counts.received) : '-';
+	if (counts && counts.errors > 0) {
+		return {
+			...empty,
+			samples,
+			label: counts.received > 0 ? 'Some reads fail' : 'Cannot read',
+			color: counts.received > 0 ? 'warning' : 'danger',
+		};
+	}
+	return counts && counts.received > 0
+		? { ...empty, samples, label: 'Receiving', color: 'success' }
+		: { ...empty, label: 'No data', color: 'secondary' };
+}
+
+/** A name that is free, for a source that is added with one click. */
+export function freeName(kind: SourceKind, taken: string[]): string {
+	const base = kind.replaceAll('_', '-');
+	let name = base;
+	for (let number = 2; taken.includes(name); number += 1) {
+		name = `${base}-${number}`;
+	}
+	return name;
+}

@@ -1,14 +1,10 @@
 import type {
 	CollectorCluster,
-	CollectorPipeline,
 	CollectorSource,
 	ImportSettingsResult,
-	LogRuleType,
-	MetricRuleType,
-	PipelineSignal,
 	PrometheusAuthKind,
-	PrometheusSourceSpec,
-	TraceRuleType,
+	SourceKind,
+	SourceSpec,
 } from 'api/collectors';
 
 import type { COLLECTORS_TABS } from './constants';
@@ -29,10 +25,11 @@ export interface SourceSummary extends StatusView {
 }
 
 export interface SourceFormValues {
+	kind: SourceKind;
 	name: string;
 	targets: string;
 	metricsPath: string;
-	scheme: PrometheusSourceSpec['scheme'];
+	scheme: NonNullable<SourceSpec['scheme']>;
 	scrapeInterval: string;
 	labels: string;
 	authKind: PrometheusAuthKind;
@@ -43,6 +40,14 @@ export interface SourceFormValues {
 	caFile: string;
 	certFile: string;
 	keyFile: string;
+	tls: boolean;
+	paths: string;
+	excludePaths: string;
+	lineStart: string;
+	fromStart: boolean;
+	namespaces: string;
+	excludeNamespaces: string;
+	channels: string;
 	clusterIds: string[];
 }
 
@@ -65,75 +70,12 @@ export interface UseSourceFormReturn {
 	save: () => Promise<void>;
 }
 
-export interface RuleFieldDefinition {
-	name: string;
-	label: string;
-	placeholder?: string;
-	kind?: 'number' | 'boolean' | 'select';
-	options?: { value: string; label: string }[];
-	/** Shows the field only while another one has this value, or any value without one. */
-	onlyWhen?: { name: string; value?: string };
-}
-
-export interface RuleTypeDefinition<TType extends string> {
-	type: TType;
-	label: string;
-	fields: RuleFieldDefinition[];
-}
-
-export interface RuleDraft<TType extends string> {
-	id: number;
-	type: TType;
-	values: Record<string, string>;
-}
-
-/** A ready pipeline to start from. */
-export interface PipelineTemplate<TType extends string> {
-	name: string;
-	description: string;
-	rules: Omit<RuleDraft<TType>, 'id'>[];
-}
-
-export interface UseRuleDraftsReturn<TType extends string> {
-	rules: RuleDraft<TType>[];
-	add: (type: TType) => void;
-	change: (rule: RuleDraft<TType>) => void;
-	remove: (id: number) => void;
-	/** Swaps the rule with the one `by` places further. */
-	move: (index: number, by: number) => void;
-	replace: (rules: Omit<RuleDraft<TType>, 'id'>[]) => void;
-}
-
-export interface UsePreviewReturn<TResult> {
-	result: TResult | undefined;
-	error: string | undefined;
-	isRunning: boolean;
-	run: () => void;
-}
-
 export interface PipelineFormValues {
 	name: string;
 	description: string;
+	filter: string;
 	allClusters: boolean;
 	clusterIds: string[];
-}
-
-export interface UsePipelineFormArgs {
-	signal: PipelineSignal;
-	pipeline: CollectorPipeline | null;
-	onSaved: () => void;
-}
-
-export interface UsePipelineFormReturn {
-	values: PipelineFormValues;
-	change: (patch: Partial<PipelineFormValues>) => void;
-	metricDrafts: UseRuleDraftsReturn<MetricRuleType>;
-	traceDrafts: UseRuleDraftsReturn<TraceRuleType>;
-	logDrafts: UseRuleDraftsReturn<LogRuleType>;
-	missing: string | null;
-	error: string | null;
-	isSaving: boolean;
-	save: () => Promise<void>;
 }
 
 export interface UseSettingsImportReturn {

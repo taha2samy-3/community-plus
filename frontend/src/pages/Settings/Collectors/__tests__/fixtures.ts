@@ -1,8 +1,12 @@
 import type {
 	CollectorCluster,
 	CollectorConfigVersion,
+	CollectorInstance,
+	CollectorPipeline,
 	CollectorSecret,
 	CollectorSource,
+	CollectorTelemetry,
+	PreviewResponse,
 	SourceStatusResponse,
 } from 'api/collectors';
 
@@ -23,6 +27,22 @@ export const cluster: CollectorCluster = {
 	unappliedChanges: false,
 	createdAt: NOW,
 	updatedAt: NOW,
+};
+
+export const collector: CollectorInstance = {
+	id: 'i1',
+	clusterId: 'c1',
+	instanceUid: 'uid-1',
+	version: '0.167.0',
+	state: 'connected',
+	lastSeenAt: NOW,
+	lastError: '',
+	configHash: 'hash',
+	configVersion: 1,
+	configState: 'applied',
+	configError: '',
+	details: { role: 'standalone', host: 'db-01', osDetails: 'Ubuntu 24.04' },
+	firstSeenAt: NOW,
 };
 
 export const source: CollectorSource = {
@@ -99,4 +119,72 @@ export const version: CollectorConfigVersion = {
 	createdBy: 'admin@example.com',
 	createdAt: NOW,
 	updatedAt: NOW,
+};
+
+export const telemetry: CollectorTelemetry = {
+	window: '1h',
+	checkedAt: NOW,
+	signals: [
+		{ signal: 'logs', received: 1000, refused: 0, sent: 400, failed: 0 },
+	],
+	sources: [
+		{
+			name: 'Apps',
+			kind: 'otlp',
+			signal: 'logs',
+			received: 1000,
+			refused: 0,
+			errors: 0,
+		},
+	],
+	pipelines: [{ id: 'p1', dropped: 600, steps: [{ step: 2, dropped: 600 }] }],
+	collectors: [],
+};
+
+export const pipeline: CollectorPipeline = {
+	id: 'p1',
+	signal: 'logs',
+	name: 'checkout',
+	description: '',
+	enabled: true,
+	filter: "service.name = 'checkout'",
+	steps: [
+		{ type: 'parse', format: 'json' },
+		{ type: 'drop', where: "severity_text = 'DEBUG'" },
+	],
+	allClusters: true,
+	clusterIds: [],
+	clusters: [{ clusterId: 'c1', clusterName: 'prod-eu', state: 'applied' }],
+	createdBy: 'admin@example.com',
+	updatedBy: 'admin@example.com',
+	createdAt: NOW,
+	updatedAt: NOW,
+};
+
+export const preview: PreviewResponse = {
+	unit: 'logs',
+	total: 20000,
+	arrived: 20000,
+	stored: 5000,
+	reductionPercent: 75,
+	steps: [
+		{ step: 1, arrived: 20000, changed: 20000, dropped: 0, left: 20000 },
+		{ step: 2, arrived: 20000, changed: 0, dropped: 15000, left: 5000 },
+	],
+	samples: [
+		{
+			before: { timestamp: NOW, body: '{"user":"42"}' },
+			after: {
+				timestamp: NOW,
+				body: '{"user":"42"}',
+				attributes: { user: '42' },
+			},
+			events: [{ pipelineId: 'p1', step: 1, fields: ['attribute.user'] }],
+		},
+		{
+			before: { timestamp: NOW, body: 'debug', severityText: 'DEBUG' },
+			dropped: true,
+			events: [{ pipelineId: 'p1', step: 2, dropped: true }],
+		},
+	],
 };

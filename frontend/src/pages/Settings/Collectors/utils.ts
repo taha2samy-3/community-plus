@@ -1,19 +1,11 @@
 import type {
-	AttributeCondition,
 	CollectorCluster,
 	CollectorSource,
 	ConfigVersionState,
-	LogProcessingRule,
-	LogRuleType,
-	MetricProcessingRule,
-	MetricRuleType,
 	PipelineState,
-	PrometheusSourceSpec,
 	SettingsChange,
 	SourceStatusResponse,
 	TargetState,
-	TraceProcessingRule,
-	TraceRuleType,
 } from 'api/collectors';
 import { isAxiosError } from 'axios';
 import APIError from 'types/api/error';
@@ -21,14 +13,7 @@ import type { RenderErrorResponseDTO } from 'api/generated/services/sigNoz.schem
 import { getBaseUrl } from 'utils/basePath';
 import { toAPIError } from 'utils/errorUtils';
 
-import type {
-	RuleDraft,
-	RuleFieldDefinition,
-	RuleTypeDefinition,
-	SourceFormValues,
-	SourceSummary,
-	StatusView,
-} from './types';
+import type { SourceSummary, StatusView } from './types';
 
 export function formatRelativeTime(iso?: string): string {
 	if (!iso) {
@@ -70,6 +55,18 @@ export function formatSampleCount(count?: number): string {
 	return Math.round(count).toLocaleString('en-US');
 }
 
+const COUNT = new Intl.NumberFormat('en-US', {
+	notation: 'compact',
+	maximumFractionDigits: 1,
+});
+
+/** For example 12.3K. */
+export function formatCount(count: number): string {
+	return count < 10_000
+		? Math.round(count).toLocaleString('en-US')
+		: COUNT.format(count);
+}
+
 export function formatMetricValue(value: number): string {
 	if (!Number.isFinite(value)) {
 		return String(value);
@@ -78,13 +75,6 @@ export function formatMetricValue(value: number): string {
 		return value.toLocaleString('en-US');
 	}
 	return value.toLocaleString('en-US', { maximumFractionDigits: 4 });
-}
-
-export function parseTargetsInput(raw: string): string[] {
-	return raw
-		.split(/[\n,]+/)
-		.map((item) => item.trim())
-		.filter(Boolean);
 }
 
 export function getErrorMessage(error: unknown, fallback: string): string {
@@ -243,200 +233,6 @@ const TARGET_STATES: Record<TargetState, StatusView> = {
 
 export function describeTarget(state: TargetState): StatusView {
 	return TARGET_STATES[state];
-}
-
-export function toSourceFormValues(
-	source: CollectorSource | null,
-	defaultClusterIds: string[],
-): SourceFormValues {
-	const spec = source?.spec;
-	return {
-		name: source?.name ?? '',
-		targets: spec?.targets.join('\n') ?? '',
-		metricsPath: spec?.metricsPath ?? '/metrics',
-		scheme: spec?.scheme ?? 'http',
-		scrapeInterval: spec?.scrapeInterval ?? '30s',
-		labels: toLabelsInput(spec?.labels),
-		authKind: spec?.authKind ?? 'none',
-		secretName: spec?.secretName ?? '',
-		username: spec?.username ?? '',
-		clientId: spec?.clientId ?? '',
-		tokenUrl: spec?.tokenUrl ?? '',
-		caFile: spec?.caFile ?? '',
-		certFile: spec?.certFile ?? '',
-		keyFile: spec?.keyFile ?? '',
-		clusterIds: source?.clusterIds ?? defaultClusterIds,
-	};
-}
-
-/** Keeps the fields of the chosen authentication, and saved ones the form does not show. */
-export function toSourceSpec(
-	values: SourceFormValues,
-	saved?: PrometheusSourceSpec,
-): PrometheusSourceSpec {
-	const spec: PrometheusSourceSpec = {
-		targets: parseTargetsInput(values.targets),
-		metricsPath: values.metricsPath,
-		scheme: values.scheme,
-		scrapeInterval: values.scrapeInterval,
-		scrapeTimeout: saved?.scrapeTimeout,
-		authKind: values.authKind,
-		labels: parseLabelsInput(values.labels),
-	};
-	switch (values.authKind) {
-		case 'bearer':
-			return { ...spec, secretName: values.secretName };
-		case 'basic':
-			return {
-				...spec,
-				secretName: values.secretName,
-				username: values.username,
-			};
-		case 'oauth2':
-			return {
-				...spec,
-				secretName: values.secretName,
-				clientId: values.clientId,
-				tokenUrl: values.tokenUrl,
-			};
-		case 'mtls':
-			return {
-				...spec,
-				caFile: values.caFile || undefined,
-				certFile: values.certFile || undefined,
-				keyFile: values.keyFile || undefined,
-			};
-		default:
-			return spec;
-	}
-}
-
-/** Form values of saved rules, or one empty rule to start with. */
-export function toRuleDrafts<TType extends string>(
-	rules: { type: TType }[] | undefined,
-	firstType: TType,
-): Omit<RuleDraft<TType>, 'id'>[] {
-	if (!rules) {
-		return [{ type: firstType, values: {} }];
-	}
-	return rules.map(({ type, ...fields }) => ({
-		type,
-		values: Object.fromEntries(
-			Object.entries(fields).map(([name, value]) => [name, String(value)]),
-		),
-	}));
-}
-
-/** One line for each rule: its type and the fields that are set. */
-export function summarizeRules<TType extends string>(
-	rules: { type: TType }[],
-	definitions: RuleTypeDefinition<TType>[],
-): string[] {
-	return rules.map((rule) => {
-		const [{ values }] = toRuleDrafts([rule], rule.type);
-		const definition = definitions.find(({ type }) => type === rule.type);
-		const parts = (definition?.fields ?? [])
-			.filter(({ name }) => values[name] && values[name] !== 'false')
-			.map(({ name, label, kind, options }) => {
-				if (kind === 'boolean') {
-					return label;
-				}
-				if (kind === 'select') {
-					return (
-						options?.find(({ value }) => value === values[name])?.label ??
-						values[name]
-					);
-				}
-				return kind === 'number' ? `${label} ${values[name]}` : values[name];
-			});
-		return `${definition?.label ?? rule.type}: ${parts.join(', ')}`;
-	});
-}
-
-export function isFieldShown(
-	{ onlyWhen }: RuleFieldDefinition,
-	values: Record<string, string>,
-): boolean {
-	if (!onlyWhen) {
-		return true;
-	}
-	const value = values[onlyWhen.name];
-	return onlyWhen.value === undefined
-		? Boolean(value)
-		: value === onlyWhen.value;
-}
-
-function toAttributeCondition(
-	values: Record<string, string>,
-): AttributeCondition {
-	const { attribute, attributeMatch, attributeMin, attributeMax } = values;
-	if (!attribute) {
-		return {};
-	}
-	return {
-		attribute,
-		attributeMatch,
-		attributeMin: attributeMin ? Number(attributeMin) : undefined,
-		attributeMax: attributeMax ? Number(attributeMax) : undefined,
-	};
-}
-
-export function toMetricRule(
-	draft: RuleDraft<MetricRuleType>,
-): MetricProcessingRule {
-	const { match, label, target, value } = draft.values;
-	return { type: draft.type, match, label, target, value };
-}
-
-export function toTraceRule(
-	draft: RuleDraft<TraceRuleType>,
-): TraceProcessingRule {
-	const { service, nameMatch, key, target, value } = draft.values;
-	const rule = { type: draft.type, service, nameMatch, key, target, value };
-	if (draft.type !== 'tail_sample') {
-		return { ...rule, ...toAttributeCondition(draft.values) };
-	}
-	return {
-		...rule,
-		minDurationMs: Number(draft.values.minDurationMs ?? 0),
-		samplePercent: Number(draft.values.samplePercent ?? 0),
-		keepErrors: draft.values.keepErrors === 'true',
-	};
-}
-
-export function toLogRule(draft: RuleDraft<LogRuleType>): LogProcessingRule {
-	const {
-		service,
-		bodyMatch,
-		belowSeverity,
-		data,
-		pattern,
-		key,
-		target,
-		value,
-	} = draft.values;
-	const rule = {
-		type: draft.type,
-		service,
-		bodyMatch,
-		belowSeverity,
-		...toAttributeCondition(draft.values),
-	};
-	switch (draft.type) {
-		case 'sample_log':
-			return { ...rule, samplePercent: Number(draft.values.samplePercent ?? 0) };
-		case 'hide_data':
-			return {
-				type: draft.type,
-				data,
-				pattern: data === 'custom' ? pattern : undefined,
-			};
-		case 'drop_log':
-		case 'keep_log':
-			return rule;
-		default:
-			return { ...rule, key, target, value, pattern };
-	}
 }
 
 const LOCAL_ADDRESS =
