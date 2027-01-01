@@ -131,6 +131,16 @@ jobs:
             --label org.opencontainers.image.version="$VERSION" \
             --label org.opencontainers.image.licenses=MIT \
             -t "$IMAGE:$VERSION" -t "$IMAGE:latest" .
+      - name: publish the collector image
+        run: |
+          docker buildx build --push --platform linux/amd64,linux/arm64 \
+            --label maintainer="$GITHUB_REPOSITORY_OWNER" \
+            --label org.opencontainers.image.title=community-plus-collector \
+            --label org.opencontainers.image.description="The OpenTelemetry Collector and its OpAMP supervisor, for community-plus." \
+            --label org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label org.opencontainers.image.revision="$GITHUB_SHA" \
+            --label org.opencontainers.image.licenses=Apache-2.0 \
+            -t "$(scripts/collectors/image.sh)" deploy/collector
       - name: publish release
         run: |
           mkdir dist

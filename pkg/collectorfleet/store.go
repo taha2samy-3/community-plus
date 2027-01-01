@@ -231,6 +231,8 @@ func (s *sqlStore) ListInstancesByClusters(ctx context.Context, clusterIDs []val
 	return instances, nil
 }
 
+const forgetInstanceAfter = 7 * 24 * time.Hour
+
 func (s *sqlStore) UpsertInstance(ctx context.Context, update InstanceHeartbeat) error {
 	return s.sqlstore.RunInTxCtx(ctx, nil, func(txCtx context.Context) error {
 		db := s.sqlstore.BunDBCtx(txCtx)
@@ -262,6 +264,13 @@ func (s *sqlStore) UpsertInstance(ctx context.Context, update InstanceHeartbeat)
 				ConfigState:   update.ConfigState,
 				ConfigError:   update.ConfigError,
 				Details:       update.Details,
+			}
+			// Pods and containers that were replaced never come back under their old ID.
+			if _, err := db.NewDelete().Model((*collectorfleettypes.CollectorInstance)(nil)).
+				Where("cluster_id = ?", update.ClusterID).
+				Where("last_seen_at < ?", update.SeenAt.Add(-forgetInstanceAfter)).
+				Exec(txCtx); err != nil {
+				return err
 			}
 			_, insertErr := db.NewInsert().Model(inst).Exec(txCtx)
 			return insertErr

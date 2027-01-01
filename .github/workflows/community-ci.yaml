@@ -137,19 +137,41 @@ jobs:
           go run ./cmd/community metastore migrate sync up
 
   collector-install:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: docker, runner: ubuntu-latest}
+          - {platform: linux, runner: ubuntu-latest}
+          - {platform: linux, runner: ubuntu-24.04-arm}
+          - {platform: kubernetes, runner: ubuntu-latest}
+          - {platform: windows, runner: windows-latest}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - run: go build -o "$RUNNER_TEMP/signoz" ./cmd/community
-      - name: install a collector with the command from the UI
-        run: python3 scripts/collectors/install-check.py "$RUNNER_TEMP/signoz"
+      - run: go build -o "$RUNNER_TEMP/signoz.exe" ./cmd/community
+      - name: build the collector image under the tag that the install commands use
+        if: matrix.platform == 'docker' || matrix.platform == 'kubernetes'
+        run: docker build -t "$(scripts/collectors/image.sh)" deploy/collector
+      - name: settings start the collector, and the preview shows what it does
+        if: matrix.platform == 'docker'
+        env:
+          SIGNOZ_TEST_COLLECTOR_IMAGE: otel/opentelemetry-collector-contrib:0.167.0
+        run: go test ./pkg/types/collectorfleettypes
+      - name: create a Kubernetes cluster
+        if: matrix.platform == 'kubernetes'
+        run: |
+          kind create cluster --wait 120s
+          kind load docker-image "$(scripts/collectors/image.sh)"
+      - name: install with the command from the UI
+        run: python3 scripts/collectors/install-check.py "$RUNNER_TEMP/signoz.exe" ${{ matrix.platform }}
 
   go-generated:
     runs-on: ubuntu-latest

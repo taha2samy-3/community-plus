@@ -3009,6 +3009,93 @@ components:
       required:
       - config
       type: object
+    CollectorfleettypesCollectorDetails:
+      properties:
+        address:
+          type: string
+        arch:
+          type: string
+        distribution:
+          type: string
+        host:
+          type: string
+        node:
+          type: string
+        os:
+          type: string
+        osDetails:
+          type: string
+        pod:
+          type: string
+        readOnly:
+          type: boolean
+        role:
+          type: string
+      type: object
+    CollectorfleettypesCollectorTelemetry:
+      properties:
+        checkedAt:
+          format: date-time
+          type: string
+        collectors:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesCollectorUsage'
+          nullable: true
+          type: array
+        error:
+          type: string
+        pipelines:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesPipelineVolume'
+          nullable: true
+          type: array
+        signals:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesSignalVolume'
+          nullable: true
+          type: array
+        sources:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesSourceVolume'
+          nullable: true
+          type: array
+        window:
+          type: string
+      type: object
+    CollectorfleettypesCollectorUsage:
+      properties:
+        cpu:
+          format: double
+          type: number
+        cpuPoints:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesUsagePoint'
+          type: array
+        failed:
+          format: double
+          type: number
+        instanceUid:
+          type: string
+        memoryBytes:
+          format: double
+          type: number
+        memoryPoints:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesUsagePoint'
+          type: array
+        queueBytes:
+          format: double
+          type: number
+        queueCapacity:
+          format: double
+          type: number
+        received:
+          format: double
+          type: number
+        sent:
+          format: double
+          type: number
+      type: object
     CollectorfleettypesGettableCluster:
       properties:
         collectorCount:
@@ -3043,6 +3130,8 @@ components:
           type: string
         orgId:
           type: string
+        rollout:
+          $ref: '#/components/schemas/CollectorfleettypesRollout'
         state:
           type: string
         unappliedChanges:
@@ -3085,6 +3174,8 @@ components:
           type: string
         orgId:
           type: string
+        rollout:
+          $ref: '#/components/schemas/CollectorfleettypesRollout'
         state:
           type: string
         token:
@@ -3107,6 +3198,11 @@ components:
           type: string
         configVersion:
           type: integer
+        details:
+          $ref: '#/components/schemas/CollectorfleettypesCollectorDetails'
+        firstSeenAt:
+          format: date-time
+          type: string
         id:
           type: string
         instanceUid:
@@ -3134,6 +3230,10 @@ components:
           type: string
         id:
           type: string
+        roleYaml:
+          additionalProperties:
+            type: string
+          type: object
         state:
           type: string
         updatedAt:
@@ -3234,7 +3334,7 @@ components:
         orgId:
           type: string
         spec:
-          $ref: '#/components/schemas/CollectorfleettypesPrometheusSourceSpec'
+          $ref: '#/components/schemas/CollectorfleettypesSourceSpec'
         updatedAt:
           format: date-time
           type: string
@@ -3367,6 +3467,19 @@ components:
       required:
       - enabled
       type: object
+    CollectorfleettypesPipelineVolume:
+      properties:
+        dropped:
+          format: double
+          type: number
+        id:
+          type: string
+        steps:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesStepVolume'
+          nullable: true
+          type: array
+      type: object
     CollectorfleettypesPostableCluster:
       properties:
         dataEndpoint:
@@ -3428,7 +3541,7 @@ components:
         name:
           type: string
         spec:
-          $ref: '#/components/schemas/CollectorfleettypesPrometheusSourceSpec'
+          $ref: '#/components/schemas/CollectorfleettypesSourceSpec'
       type: object
     CollectorfleettypesPreviewRequest:
       properties:
@@ -3523,7 +3636,7 @@ components:
         name:
           type: string
         spec:
-          $ref: '#/components/schemas/CollectorfleettypesPrometheusSourceSpec'
+          $ref: '#/components/schemas/CollectorfleettypesSourceSpec'
       type: object
     CollectorfleettypesPreviewSourceResponse:
       properties:
@@ -3580,42 +3693,6 @@ components:
         name:
           type: string
       type: object
-    CollectorfleettypesPrometheusSourceSpec:
-      properties:
-        authKind:
-          type: string
-        caFile:
-          type: string
-        certFile:
-          type: string
-        clientId:
-          type: string
-        keyFile:
-          type: string
-        labels:
-          additionalProperties:
-            type: string
-          type: object
-        metricsPath:
-          type: string
-        scheme:
-          type: string
-        scrapeInterval:
-          type: string
-        scrapeTimeout:
-          type: string
-        secretName:
-          type: string
-        targets:
-          items:
-            type: string
-          nullable: true
-          type: array
-        tokenUrl:
-          type: string
-        username:
-          type: string
-      type: object
     CollectorfleettypesRecord:
       properties:
         attributes:
@@ -3654,6 +3731,19 @@ components:
     CollectorfleettypesRestoreVersionRequest:
       properties:
         version:
+          type: integer
+      type: object
+    CollectorfleettypesRollout:
+      properties:
+        applied:
+          type: integer
+        failed:
+          type: integer
+        stopped:
+          type: boolean
+        total:
+          type: integer
+        waiting:
           type: integer
       type: object
     CollectorfleettypesSampleMetricPoint:
@@ -3740,6 +3830,84 @@ components:
         saved:
           type: boolean
       type: object
+    CollectorfleettypesSignalVolume:
+      properties:
+        failed:
+          format: double
+          type: number
+        received:
+          format: double
+          type: number
+        refused:
+          format: double
+          type: number
+        sent:
+          format: double
+          type: number
+        signal:
+          type: string
+      type: object
+    CollectorfleettypesSourceSpec:
+      properties:
+        authKind:
+          type: string
+        caFile:
+          type: string
+        certFile:
+          type: string
+        channels:
+          items:
+            type: string
+          type: array
+        clientId:
+          type: string
+        excludeNamespaces:
+          items:
+            type: string
+          type: array
+        excludePaths:
+          items:
+            type: string
+          type: array
+        fromStart:
+          type: boolean
+        keyFile:
+          type: string
+        labels:
+          additionalProperties:
+            type: string
+          type: object
+        lineStart:
+          type: string
+        metricsPath:
+          type: string
+        namespaces:
+          items:
+            type: string
+          type: array
+        paths:
+          items:
+            type: string
+          type: array
+        scheme:
+          type: string
+        scrapeInterval:
+          type: string
+        scrapeTimeout:
+          type: string
+        secretName:
+          type: string
+        targets:
+          items:
+            type: string
+          type: array
+        tls:
+          type: boolean
+        tokenUrl:
+          type: string
+        username:
+          type: string
+      type: object
     CollectorfleettypesSourceStatusResponse:
       properties:
         checkedAt:
@@ -3768,6 +3936,26 @@ components:
         targetsUp:
           type: integer
         window:
+          type: string
+      type: object
+    CollectorfleettypesSourceVolume:
+      properties:
+        errors:
+          format: double
+          type: number
+        kind:
+          type: string
+        name:
+          type: string
+        received:
+          format: double
+          type: number
+        refused:
+          format: double
+          type: number
+        signal:
+          type: string
+        sourceId:
           type: string
       type: object
     CollectorfleettypesStepField:
@@ -3800,6 +3988,14 @@ components:
           type: array
         to:
           type: string
+      type: object
+    CollectorfleettypesStepVolume:
+      properties:
+        dropped:
+          format: double
+          type: number
+        step:
+          type: integer
       type: object
     CollectorfleettypesTargetScrapeStatus:
       properties:
@@ -3874,7 +4070,16 @@ components:
         name:
           type: string
         spec:
-          $ref: '#/components/schemas/CollectorfleettypesPrometheusSourceSpec'
+          $ref: '#/components/schemas/CollectorfleettypesSourceSpec'
+      type: object
+    CollectorfleettypesUsagePoint:
+      properties:
+        at:
+          format: date-time
+          type: string
+        value:
+          format: double
+          type: number
       type: object
     CommonJSONRef:
       properties:
@@ -18495,6 +18700,88 @@ paths:
       security:
       - tokenizer: []
       summary: Preview collector source YAML
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/telemetry:
+    get:
+      deprecated: false
+      description: Returns how much data the collectors received, dropped and sent
+        in a time range, and what CPU, memory and disk they use. The numbers are metrics
+        of the collectors themselves.
+      operationId: GetCollectorTelemetry
+      parameters:
+      - description: How far back to look.
+        in: query
+        name: window
+        schema:
+          default: 15m
+          description: How far back to look.
+          enum:
+          - 15m
+          - 1h
+          - 6h
+          type: string
+      - description: ID of a cluster. All clusters when empty.
+        in: query
+        name: cluster
+        schema:
+          description: ID of a cluster. All clusters when empty.
+          type: string
+      - description: UID of a collector. All collectors when empty.
+        in: query
+        name: collector
+        schema:
+          description: UID of a collector. All collectors when empty.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesCollectorTelemetry'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Show the work of the collectors
       tags:
       - collectors
       x-signoz-stability: alpha
