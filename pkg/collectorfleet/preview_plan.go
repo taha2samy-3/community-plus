@@ -61,9 +61,14 @@ func planPreview[R any](ctx context.Context, s *service, orgID valuer.UUID, req 
 	if err != nil {
 		return previewPlan[R]{}, err
 	}
-	ids := make(map[string]string, len(clusters))
-	for _, cluster := range clusters {
-		ids[cluster.Name] = cluster.ID.StringValue()
+	delivered, err := s.store.ListDeliveredClusters(ctx, orgID)
+	if err != nil {
+		return previewPlan[R]{}, err
+	}
+	// Data keeps the name that its cluster had.
+	ids := make(map[string][]string, len(clusters))
+	for _, cluster := range slices.Concat(clusters, delivered) {
+		ids[cluster.Name] = append(ids[cluster.Name], cluster.ID.StringValue())
 	}
 
 	draft := collectorfleettypes.PreviewPipeline[R]{PreviewTarget: *req.target, Draft: true, Rules: req.draft}
@@ -101,7 +106,7 @@ func planPreview[R any](ctx context.Context, s *service, orgID valuer.UUID, req 
 			PreviewTarget: collectorfleettypes.PreviewTarget{ID: view.ID.StringValue(), Name: view.Name},
 			Rules:         rules,
 			RunsIn: func(cluster string) bool {
-				return view.AllClusters || slices.Contains(view.ClusterIDs, ids[cluster])
+				return view.AllClusters || slices.ContainsFunc(ids[cluster], func(id string) bool { return slices.Contains(view.ClusterIDs, id) })
 			},
 			Done: done,
 		})

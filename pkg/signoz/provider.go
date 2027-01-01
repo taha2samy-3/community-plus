@@ -300,6 +300,7 @@ func NewSQLMigrationProviderFactories(
 		sqlmigration.NewAddCollectorFleetFactory(sqlstore, sqlschema),
 		sqlmigration.NewAddCollectorPipelineFactory(sqlstore, sqlschema),
 		sqlmigration.NewAddSAMLSigningKeyFactory(),
+		sqlmigration.NewAddCollectorVersionClusterFactory(sqlschema),
 	)
 }
 

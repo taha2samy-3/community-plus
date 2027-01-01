@@ -111,6 +111,9 @@ type CollectorConfigVersion struct {
 	CreatedBy string      `bun:"created_by,type:text,notnull"`
 	// Pipelines holds the revision of every pipeline in this config, by pipeline ID.
 	Pipelines map[string]string `bun:"pipelines,type:text"`
+	// What the collectors put on their data with this version. Settings can change later.
+	ClusterName   string            `bun:"cluster_name,type:text"`
+	ClusterLabels map[string]string `bun:"cluster_labels,type:text"`
 }
 
 // DeliveryHash identifies this version to the collectors. A retry or a restore has the
