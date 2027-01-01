@@ -27,7 +27,7 @@ function describeScope(clusters?: CollectorCluster[]): string {
 		return 'Data of all clusters.';
 	}
 	if (clusters.length === 0) {
-		return 'Choose a cluster to try the rules.';
+		return 'No cluster is chosen, so there is no data to try.';
 	}
 	return `Only data of ${clusters.map(({ name }) => name).join(' or ')}.`;
 }
@@ -71,7 +71,7 @@ function PreviewForm({
 					size="sm"
 					loading={isRunning}
 					disabled={clusters?.length === 0}
-					disabledTooltip="Choose a cluster first"
+					disabledTooltip="No cluster is chosen"
 					onClick={onRun}
 					testId="preview-run"
 				>

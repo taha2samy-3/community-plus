@@ -9,6 +9,7 @@ import type {
 	MetricRuleType,
 	PipelineState,
 	PrometheusSourceSpec,
+	SettingsChange,
 	SourceStatusResponse,
 	TargetState,
 	TraceProcessingRule,
@@ -448,4 +449,20 @@ export function isLocalAddress(address: string): boolean {
 /** In a container, localhost is the container itself. */
 export function toContainerAddress(address: string): string {
 	return address.trim().replace(LOCAL_ADDRESS, `$1${DOCKER_HOST}`);
+}
+
+const SETTINGS_KIND_LABELS: Record<SettingsChange['kind'], string> = {
+	cluster: 'Cluster',
+	secret: 'Secret',
+	source: 'Source',
+	pipeline: 'pipeline',
+	order: 'pipelines',
+};
+
+/** For example "Logs pipeline". */
+export function describeSettingsKind({ kind, signal }: SettingsChange): string {
+	const label = SETTINGS_KIND_LABELS[kind];
+	return signal
+		? `${signal.charAt(0).toUpperCase()}${signal.slice(1)} ${label}`
+		: label;
 }

@@ -158,7 +158,7 @@ describe('SignalPipelines', () => {
 
 		await user.click(await screen.findByTestId('pipeline-open-no-pods'));
 		expect(screen.getByTestId('preview-scope')).toHaveTextContent(
-			'Choose a cluster',
+			'No cluster is chosen',
 		);
 		await user.click(screen.getByTestId('preview-run'));
 		expect(api.previewMetricsRules).not.toHaveBeenCalled();

@@ -550,3 +550,58 @@ export const previewLogsRules = async (
 	input: LogPreviewRequest,
 ): Promise<LogPreviewResponse> =>
 	unwrap(await axios.post('/collectors/preview/logs', input));
+
+export type SettingsKind =
+	| 'cluster'
+	| 'secret'
+	| 'source'
+	| 'pipeline'
+	| 'order';
+
+export interface SettingsChange {
+	kind: SettingsKind;
+	signal?: PipelineSignal;
+	name?: string;
+	action: 'add' | 'change' | 'same';
+	/** What is different, when the action is `change`. */
+	fields?: string[];
+}
+
+export interface MissingCluster {
+	name: string;
+	/** False when the file has only the name of the cluster, and not its settings. */
+	canCreate: boolean;
+}
+
+export interface ImportSettingsInput {
+	yaml: string;
+	/** From the name of a cluster that is not here to the name of one that is. */
+	clusters?: Record<string, string>;
+	secretValues?: Record<string, string>;
+	/** Of the dry run. The import is refused when the settings changed after it. */
+	revision?: string;
+	dryRun: boolean;
+}
+
+export interface ImportSettingsResult {
+	saved: boolean;
+	changes: SettingsChange[];
+	missingClusters: MissingCluster[];
+	missingSecrets: string[];
+	revision: string;
+}
+
+/** Everything, or only the pipelines of a signal. */
+export const exportSettings = async (
+	signal?: PipelineSignal,
+): Promise<{ yaml: string }> =>
+	unwrap(
+		await axios.get('/collectors/settings', {
+			params: signal ? { signal } : {},
+		}),
+	);
+
+export const importSettings = async (
+	input: ImportSettingsInput,
+): Promise<ImportSettingsResult> =>
+	unwrap(await axios.post('/collectors/settings', input));

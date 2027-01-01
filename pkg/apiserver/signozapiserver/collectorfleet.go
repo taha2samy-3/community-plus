@@ -493,6 +493,43 @@ func (provider *provider) addCollectorFleetRoutes(router *mux.Router) error {
 		return err
 	}
 
+	if err := router.Handle("/api/v1/collectors/settings", handler.New(
+		provider.authzMiddleware.AdminAccess(provider.collectorFleetHandler.ExportSettings),
+		handler.OpenAPIDef{
+			ID:                  "ExportCollectorSettings",
+			Tags:                []string{"collectors"},
+			Summary:             "Export collector settings",
+			Description:         "Returns the clusters, sources and pipelines as YAML, or only the pipelines of a signal. Secrets are named, and their values are left out.",
+			RequestQuery:        new(collectorfleettypes.SettingsExportParams),
+			Response:            new(collectorfleettypes.SettingsExport),
+			ResponseContentType: "application/json",
+			SuccessStatusCode:   http.StatusOK,
+			ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusForbidden},
+			SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+		},
+	)).Methods(http.MethodGet).GetError(); err != nil {
+		return err
+	}
+
+	if err := router.Handle("/api/v1/collectors/settings", handler.New(
+		provider.authzMiddleware.AdminAccess(provider.collectorFleetHandler.ImportSettings),
+		handler.OpenAPIDef{
+			ID:                  "ImportCollectorSettings",
+			Tags:                []string{"collectors"},
+			Summary:             "Import collector settings",
+			Description:         "Adds what is new in an exported file and changes what has the same name. It deletes nothing, and collectors get the settings after their cluster is applied. A dry run only returns the changes.",
+			Request:             new(collectorfleettypes.SettingsImportRequest),
+			RequestContentType:  "application/json",
+			Response:            new(collectorfleettypes.SettingsImportResult),
+			ResponseContentType: "application/json",
+			SuccessStatusCode:   http.StatusOK,
+			ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusConflict, http.StatusForbidden},
+			SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+		},
+	)).Methods(http.MethodPost).GetError(); err != nil {
+		return err
+	}
+
 	if err := router.Handle("/api/v1/collectors/secrets", handler.New(
 		provider.authzMiddleware.AdminAccess(provider.collectorFleetHandler.ListSecrets),
 		handler.OpenAPIDef{

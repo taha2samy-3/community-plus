@@ -3475,6 +3475,13 @@ components:
         dropped:
           type: boolean
       type: object
+    CollectorfleettypesMissingCluster:
+      properties:
+        canCreate:
+          type: boolean
+        name:
+          type: string
+      type: object
     CollectorfleettypesPipelineClusterStatus:
       properties:
         clusterId:
@@ -3648,6 +3655,65 @@ components:
         value:
           format: double
           type: number
+      type: object
+    CollectorfleettypesSettingsChange:
+      properties:
+        action:
+          type: string
+        fields:
+          items:
+            type: string
+          type: array
+        kind:
+          type: string
+        name:
+          type: string
+        signal:
+          type: string
+      type: object
+    CollectorfleettypesSettingsExport:
+      properties:
+        yaml:
+          type: string
+      type: object
+    CollectorfleettypesSettingsImportRequest:
+      properties:
+        clusters:
+          additionalProperties:
+            type: string
+          type: object
+        dryRun:
+          type: boolean
+        revision:
+          type: string
+        secretValues:
+          additionalProperties:
+            type: string
+          type: object
+        yaml:
+          type: string
+      type: object
+    CollectorfleettypesSettingsImportResult:
+      properties:
+        changes:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesSettingsChange'
+          nullable: true
+          type: array
+        missingClusters:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesMissingCluster'
+          nullable: true
+          type: array
+        missingSecrets:
+          items:
+            type: string
+          nullable: true
+          type: array
+        revision:
+          type: string
+        saved:
+          type: boolean
       type: object
     CollectorfleettypesSourceStatusResponse:
       properties:
@@ -17934,6 +18000,131 @@ paths:
       security:
       - tokenizer: []
       summary: Replace collector secret value
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/settings:
+    get:
+      deprecated: false
+      description: Returns the clusters, sources and pipelines as YAML, or only the
+        pipelines of a signal. Secrets are named, and their values are left out.
+      operationId: ExportCollectorSettings
+      parameters:
+      - description: Exports only the pipelines of this signal.
+        in: query
+        name: signal
+        required: false
+        schema:
+          description: Exports only the pipelines of this signal.
+          enum:
+          - logs
+          - metrics
+          - traces
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesSettingsExport'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Export collector settings
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+    post:
+      deprecated: false
+      description: Adds what is new in an exported file and changes what has the same
+        name. It deletes nothing, and collectors get the settings after their cluster
+        is applied. A dry run only returns the changes.
+      operationId: ImportCollectorSettings
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CollectorfleettypesSettingsImportRequest'
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesSettingsImportResult'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Import collector settings
       tags:
       - collectors
       x-signoz-stability: alpha

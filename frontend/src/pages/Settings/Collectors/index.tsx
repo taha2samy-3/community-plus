@@ -9,6 +9,7 @@ import { USER_ROLES } from 'types/roles';
 
 import ClustersTab from './components/ClustersTab/ClustersTab';
 import PipelinesTab from './components/PipelinesTab/PipelinesTab';
+import SettingsTransfer from './components/SettingsTransfer/SettingsTransfer';
 import SecretsTab from './components/SecretsTab/SecretsTab';
 import SourcesTab from './components/SourcesTab/SourcesTab';
 import { COLLECTORS_TABS } from './constants';
@@ -100,6 +101,7 @@ function CollectorsPage(): JSX.Element {
 					Control the OpenTelemetry collectors in your clusters: what they collect,
 					which credentials they use, and which version of the settings they run.
 				</Typography>
+				{isAdmin && <SettingsTransfer />}
 			</header>
 
 			{Boolean(error) && (

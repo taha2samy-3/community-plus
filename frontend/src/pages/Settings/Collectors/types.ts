@@ -2,6 +2,7 @@ import type {
 	CollectorCluster,
 	CollectorPipeline,
 	CollectorSource,
+	ImportSettingsResult,
 	LogRuleType,
 	MetricRuleType,
 	PipelineSignal,
@@ -131,4 +132,27 @@ export interface UsePipelineFormReturn {
 	error: string | null;
 	isSaving: boolean;
 	save: () => Promise<void>;
+}
+
+export interface UseSettingsImportReturn {
+	/** What the file would change. */
+	result: ImportSettingsResult | undefined;
+	/** From the name of a cluster that is not here to the name of one that is. */
+	clusters: Record<string, string>;
+	secretValues: Record<string, string>;
+	isPreviewing: boolean;
+	/** The result is the one of an earlier choice. */
+	isOutdated: boolean;
+	isSaving: boolean;
+	missing: string | null;
+	error: string | null;
+	/** What is typed or was loaded, so that it can be corrected. */
+	text: string;
+	setText: (text: string) => void;
+	/** An empty text goes back to choosing a file. */
+	load: (yaml: string) => void;
+	/** An empty name creates the cluster. */
+	chooseCluster: (name: string, instead: string) => void;
+	setSecretValue: (name: string, value: string) => void;
+	save: () => void;
 }

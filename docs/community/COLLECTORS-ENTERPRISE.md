@@ -109,7 +109,7 @@ The network check on the server is a first step only, because a name can point t
 ## 7. Everything as code
 
 - The full API is documented in OpenAPI, as the rest of SigNoz.
-- Export and import as YAML, without secret values.
+- [Export and import as YAML](collector-settings.md), without secret values: done.
 - **Git mode** for a group: Git is the source of truth and the UI is read only. A command, `apply -f`, runs in the company's own CI and shows the difference first.
 - A Terraform provider later, on the same API.
 
