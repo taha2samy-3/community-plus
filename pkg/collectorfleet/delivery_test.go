@@ -618,7 +618,7 @@ func TestOpAMP_RejectedConfigIsNotSentAgain(t *testing.T) {
 	latest, err := fleet.store.GetLatestConfigVersion(ctx, created.ID)
 	require.NoError(t, err)
 	require.Equal(t, second.Version, latest.Version)
-	hash, err := hex.DecodeString(latest.DeliveryHash())
+	hash, err := hex.DecodeString(latest.DeliveryHash(collectorfleettypes.RoleStandalone))
 	require.NoError(t, err)
 
 	report(session, hash, protobufs.RemoteConfigStatuses_RemoteConfigStatuses_FAILED, "no such file")

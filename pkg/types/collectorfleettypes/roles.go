@@ -113,15 +113,22 @@ func (c *roleConfig) pipeline(name string, receivers, processors, exporters []st
 	c.pipelines[name] = map[string]any{"receivers": receivers, "processors": processors, "exporters": exporters}
 }
 
+// The install commands for machines set these, and everything else keeps the usual address.
+const (
+	otlpAnyHost  = "${env:SIGNOZ_OTLP_HOST:-0.0.0.0}"
+	otlpGRPCPort = "${env:SIGNOZ_OTLP_GRPC_PORT:-4317}"
+	otlpHTTPPort = "${env:SIGNOZ_OTLP_HTTP_PORT:-4318}"
+)
+
 func otlpReceiver(host string) map[string]any {
 	return map[string]any{"protocols": map[string]any{
-		"grpc": map[string]any{"endpoint": host + ":4317"},
-		"http": map[string]any{"endpoint": host + ":4318"},
+		"grpc": map[string]any{"endpoint": host + ":" + otlpGRPCPort},
+		"http": map[string]any{"endpoint": host + ":" + otlpHTTPPort},
 	}}
 }
 
 func buildRoleConfig(role collectorRole, cluster CollectorCluster, sources []ClusterConfigSource, steps ClusterProcessors, secretFiles map[string]string) (map[string]any, error) {
-	otlpHost := "0.0.0.0"
+	otlpHost := otlpAnyHost
 	if role.name == RoleNode || role.name == RoleCluster {
 		// Apps send to the gateway. A config without any receiver would not start.
 		otlpHost = "127.0.0.1"
@@ -165,13 +172,18 @@ func buildRoleConfig(role collectorRole, cluster CollectorCluster, sources []Clu
 	}
 	first = append(first, clusterProcessorName)
 	for _, signal := range []string{PipelineSignalMetrics, PipelineSignalLogs, PipelineSignalTraces} {
-		names, count := slices.Clone(first), -1
+		names, count, labels := slices.Clone(first), -1, false
 		for _, processor := range steps[signal] {
-			if processor.CountBefore {
+			if processor.CountBefore && count < 0 {
 				count = len(names)
 			}
+			labels = labels || processor.RemovesLabels
 			c.processors[processor.Name] = processor.Config
 			names = append(names, processor.Name)
+		}
+		if labels {
+			c.processors[clusterProcessorName+"_again"] = c.processors[clusterProcessorName]
+			names = append(names, clusterProcessorName+"_again")
 		}
 		names = append(names, "batch")
 		if signal == PipelineSignalTraces {

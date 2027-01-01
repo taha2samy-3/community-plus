@@ -42,6 +42,20 @@ type opampSession struct {
 	knownHash string
 	// offeredHash is the version last sent on this connection, whatever the collector reports later.
 	offeredHash string
+	// variant is the role that the collector told, which it does only once.
+	variant string
+}
+
+func (s *opampSession) role() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.variant
+}
+
+func (s *opampSession) setRole(variant string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.variant = variant
 }
 
 func (s *opampSession) setKnownHash(hash string) {
@@ -166,6 +180,9 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 	}
 
 	details := collectorDetails(msg, session.address)
+	if details != nil {
+		session.setRole(collectorfleettypes.RoleVariant(details.Role, details.OS))
+	}
 	heartbeat := InstanceHeartbeat{
 		ClusterID:   session.cluster.ID,
 		InstanceUID: uid,
@@ -190,13 +207,16 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 	}
 	rejected := ""
 	var stored collectorfleettypes.CollectorInstance
-	if latest != nil && (heartbeat.ConfigHash != "" || !session.hasConfig(latest.DeliveryHash())) {
+	if latest != nil && (heartbeat.ConfigHash != "" || !session.hasConfig(latest.DeliveryHash(session.role()))) {
 		if stored, err = s.storedInstance(ctx, session.cluster.ID, uid); err != nil {
 			return s.skipReport(ctx, session, msg, err)
 		}
+		if session.role() == "" {
+			session.setRole(stored.RoleVariant())
+		}
 		// Only a newer version, such as the one of a retry, is worth sending to a collector
 		// that failed to run the newest one.
-		hash := latest.DeliveryHash()
+		hash := latest.DeliveryHash(session.role())
 		if hash != heartbeat.ConfigHash && hash == stored.ConfigHash && stored.RejectedConfig() {
 			rejected = hash
 		}
@@ -325,7 +345,7 @@ func mapRemoteConfigStatus(status protobufs.RemoteConfigStatuses) (string, bool)
 }
 
 func buildAgentRemoteConfig(ver *collectorfleettypes.CollectorConfigVersion, variant string) (*protobufs.AgentRemoteConfig, error) {
-	hashBytes, err := hex.DecodeString(ver.DeliveryHash())
+	hashBytes, err := hex.DecodeString(ver.DeliveryHash(variant))
 	if err != nil {
 		return nil, err
 	}

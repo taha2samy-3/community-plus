@@ -58,7 +58,7 @@ func TestPipelines_ShowWhatBecameOfThemInEachCluster(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, fleet.store.UpsertInstance(ctx, InstanceHeartbeat{
 			ClusterID: prod.ID, InstanceUID: "one", State: collectorfleettypes.StateConnected, HasHealth: true,
-			ConfigHash: latest.DeliveryHash(), ConfigState: state, ConfigError: reason, SeenAt: time.Now().UTC(),
+			ConfigHash: latest.DeliveryHash(collectorfleettypes.RoleStandalone), ConfigState: state, ConfigError: reason, SeenAt: time.Now().UTC(),
 		}))
 	}
 	report(collectorfleettypes.VersionStateFailed, "bad rule")
@@ -104,7 +104,7 @@ func TestPipelines_StateIsTheOneOfThePipeline(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, fleet.store.UpsertInstance(ctx, InstanceHeartbeat{
 			ClusterID: prod.ID, InstanceUID: "one", State: collectorfleettypes.StateConnected, HasHealth: true,
-			ConfigHash: latest.DeliveryHash(), ConfigState: state, SeenAt: time.Now().UTC(),
+			ConfigHash: latest.DeliveryHash(collectorfleettypes.RoleStandalone), ConfigState: state, SeenAt: time.Now().UTC(),
 		}))
 		require.NoError(t, fleet.refreshConfigVersionState(ctx, prod.ID))
 	}

@@ -194,9 +194,16 @@ func RoundSize(applied int) int {
 // Rollout counts the connected collectors that take settings.
 func (v CollectorConfigVersion) Rollout(instances []CollectorInstance, now time.Time, staleAfter time.Duration) Rollout {
 	var out Rollout
-	hash := v.DeliveryHash()
+	gone := 0
 	for _, inst := range instances {
-		if inst.IsReadOnly() || EffectiveInstanceState(inst.State, inst.LastSeenAt, now, staleAfter) == StateDisconnected {
+		if inst.IsReadOnly() {
+			continue
+		}
+		hash := v.DeliveryHash(inst.RoleVariant())
+		if EffectiveInstanceState(inst.State, inst.LastSeenAt, now, staleAfter) == StateDisconnected {
+			if inst.ConfigHash == hash && inst.RejectedConfig() {
+				gone++
+			}
 			continue
 		}
 		out.Total++
@@ -209,15 +216,33 @@ func (v CollectorConfigVersion) Rollout(instances []CollectorInstance, now time.
 			out.Failed++
 		}
 	}
+	// The waiting ones must not get what made another collector fail, even when that one is gone.
+	if out.Waiting > 0 {
+		out.Total += gone
+		out.Failed += gone
+	}
 	out.Stopped = out.Failed > 0 && out.Waiting > 0
 	return out
 }
 
 // DeliveryHash identifies this version to the collectors. A retry or a restore has the
-// content of an earlier version, and must not be mistaken for it.
-func (v CollectorConfigVersion) DeliveryHash() string {
-	sum := sha256.Sum256([]byte(v.ID.StringValue() + v.Hash))
+// content of an earlier version, and must not be mistaken for it. Each role has its own, so
+// that a collector with a new role gets the settings of that role.
+func (v CollectorConfigVersion) DeliveryHash(variant string) string {
+	if variant == RoleStandalone {
+		variant = ""
+	}
+	sum := sha256.Sum256([]byte(v.ID.StringValue() + v.Hash + variant))
 	return hex.EncodeToString(sum[:])
+}
+
+// DeliveryHashes are those of all roles.
+func (v CollectorConfigVersion) DeliveryHashes() []string {
+	out := make([]string, len(collectorRoles))
+	for i, role := range collectorRoles {
+		out[i] = v.DeliveryHash(role.name)
+	}
+	return out
 }
 
 // SettingsState is what the collector reported, except that it cannot run settings while it

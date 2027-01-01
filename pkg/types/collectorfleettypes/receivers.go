@@ -53,6 +53,8 @@ const (
 
 	loginOptional = "optional"
 	loginPassword = "password"
+	// loginBoth is optional, but a name needs a password and a password needs a name.
+	loginBoth = "both"
 )
 
 func tlsOf(spec SourceSpec) map[string]any {
@@ -103,7 +105,7 @@ var receiverKinds = map[string]receiverKind{
 		},
 	},
 	"mongodb": {
-		receiver: "mongodb", signal: PipelineSignalMetrics, runs: runsOnce, address: addressHost, login: loginOptional,
+		receiver: "mongodb", signal: PipelineSignalMetrics, runs: runsOnce, address: addressHost, login: loginBoth,
 		config: func(spec SourceSpec, target, password string) map[string]any {
 			return withLogin(map[string]any{"hosts": []any{map[string]any{"endpoint": EscapeCollectorDollar(target)}}, "tls": tlsOf(spec)}, spec, password)
 		},
@@ -127,7 +129,7 @@ var receiverKinds = map[string]receiverKind{
 		},
 	},
 	"elasticsearch": {
-		receiver: "elasticsearch", signal: PipelineSignalMetrics, runs: runsOnce, address: addressURL, login: loginOptional,
+		receiver: "elasticsearch", signal: PipelineSignalMetrics, runs: runsOnce, address: addressURL, login: loginBoth,
 		config: func(spec SourceSpec, target, password string) map[string]any {
 			return withLogin(map[string]any{"endpoint": EscapeCollectorDollar(target)}, spec, password)
 		},
@@ -185,6 +187,9 @@ func normalizeReceiver(kind string, spec SourceSpec) (SourceSpec, error) {
 		}
 		if definition.login == loginPassword && (out.Username == "" || out.SecretName == "") {
 			return SourceSpec{}, invalidSource("username and secretName are required for %s", kind)
+		}
+		if out.Username != "" && out.SecretName == "" || definition.login == loginBoth && out.Username == "" && out.SecretName != "" {
+			return SourceSpec{}, invalidSource("%s needs both username and secretName, or none of them", kind)
 		}
 	}
 	switch kind {
@@ -258,7 +263,7 @@ func cleanPaths(raw []string) ([]string, error) {
 			continue
 		}
 		isWindows := len(path) > 2 && path[1] == ':'
-		if containsExpansion(path) || strings.ContainsAny(path, "\n\r\x00") || strings.Contains(path, "..") || !strings.HasPrefix(path, "/") && !isWindows {
+		if path == "/" || containsExpansion(path) || strings.ContainsAny(path, "\n\r\x00") || strings.Contains(path, "..") || !strings.HasPrefix(path, "/") && !isWindows {
 			return nil, invalidSource("path %q must be a full path, such as /var/log/app/*.log", path)
 		}
 		out = append(out, path)
@@ -320,7 +325,7 @@ func (s ClusterConfigSource) receivers(secretFilePath, platform string) ([]Named
 		var out []NamedProcessor
 		for _, channel := range s.Spec.Channels {
 			out = append(out, NamedProcessor{
-				Name:   name + "_" + strings.Map(func(r rune) rune { return map[bool]rune{true: '-', false: r}[strings.ContainsRune(" /", r)] }, channel),
+				Name:   name + "/" + strings.ReplaceAll(channel, " ", "%20"),
 				Config: map[string]any{"channel": channel, "start_at": "end", "storage": storageExtension},
 			})
 		}
@@ -352,7 +357,8 @@ func (s ClusterConfigSource) receivers(secretFilePath, platform string) ([]Named
 	for i, target := range s.Spec.Targets {
 		out[i] = NamedProcessor{Name: name, Config: interval(definition.config(s.Spec, target, password))}
 		if i > 0 {
-			out[i].Name += "_" + strconv.Itoa(i+1)
+			// The name of a source cannot have a slash, so this is never the one of another source.
+			out[i].Name += "/" + strconv.Itoa(i+1)
 		}
 	}
 	return out, nil
@@ -383,7 +389,7 @@ func (s ClusterConfigSource) logFiles(platform string) map[string]any {
 	paths := func(all []string) []string {
 		out := []string{}
 		for _, path := range all {
-			if isWindows := path[1] == ':'; isWindows != (platform == platformWindows) {
+			if isWindows := !strings.HasPrefix(path, "/"); isWindows != (platform == platformWindows) {
 				continue
 			} else if !isWindows {
 				path = hostRoot + EscapeCollectorDollar(path)

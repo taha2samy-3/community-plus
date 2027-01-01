@@ -16,6 +16,7 @@ import http.server
 import json
 import os
 import pathlib
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -271,7 +272,7 @@ def check_machine(work):
     for kind, spec in sources.items():
         call("POST", f"{api}/sources", {"kind": kind, "name": kind.replace("_", "-"), "enabled": True, "clusterIds": [cluster["id"]], "spec": spec})
     call("POST", f"{cluster_url}/apply")
-    subprocess.run(install_command(cluster, SERVER), check=True, cwd=work)
+    subprocess.run(install_command(cluster, SERVER, grpcPort=14317, httpPort=14318), check=True, cwd=work)
     if PLATFORM == "kubernetes":
         subprocess.run(["kubectl", "run", "check", "--image=busybox:1.37", "--", "sh", "-c", "while sleep 2; do echo check-log; done"], check=True)
 
@@ -282,6 +283,17 @@ def check_machine(work):
     wait_for(f"settings applied by {collectors}", applied, 240)
     for text in wanted:
         wait_for(f"{text.decode()} arrived", lambda t=text: any(t in body for body in received), 120)
+    if PLATFORM != "kubernetes":
+        call("POST", "http://127.0.0.1:14318/v1/logs", telemetry()["logs"])
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("192.0.2.1", 9))
+            address = probe.getsockname()[0]
+        try:
+            socket.create_connection((address, 14318), timeout=5).close()
+        except OSError:
+            print("ok: only this machine can send data", flush=True)
+        else:
+            raise SystemExit(f"{address}:14318 is open for other machines")
     for collector in call("GET", cluster_url)["collectors"]:
         print("collector", collector["details"], flush=True)
 

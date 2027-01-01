@@ -42,10 +42,14 @@ SIGNOZ_OPAMP_URL={{.OpAMPURL}}
 SIGNOZ_CLUSTER_TOKEN={{.Token}}
 SIGNOZ_COLLECTOR_ROLE={{.Role}}
 SIGNOZ_STORAGE_DIR=/var/lib/signoz-collector/queue
+SIGNOZ_OTLP_HOST={{if eq .Access "network"}}0.0.0.0{{else}}127.0.0.1{{end}}
+SIGNOZ_OTLP_GRPC_PORT={{.GRPCPort}}
+SIGNOZ_OTLP_HTTP_PORT={{.HTTPPort}}
 EOF
 cat > "$DIR/collector" <<'EOF'
 #!/bin/sh
-curl -fsS -m 20 -H "Authorization: Bearer $SIGNOZ_CLUSTER_TOKEN" \
+# As an argument, every user of the machine could read the token.
+printf 'header = "Authorization: Bearer %s"\n' "$SIGNOZ_CLUSTER_TOKEN" | curl -fsS -m 20 -K - \
   "$SIGNOZ_URL/api/v1/collectors/opamp/secrets?format=tar" | tar -xf - -C /etc/signoz-secrets
 [ "$1" = refresh-secrets ] || exec /opt/signoz-collector/otelcol-contrib "$@"
 EOF

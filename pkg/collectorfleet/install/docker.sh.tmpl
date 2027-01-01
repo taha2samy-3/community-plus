@@ -38,5 +38,7 @@ services:
 volumes:
   state:
 EOF
+# An earlier command can have run it as another user.
+docker compose run --rm --no-deps --user 0:0 --entrypoint chown collector -R {{if .ReadsHost}}0:0{{else}}10001:10001{{end}} /var/lib/otelcol/supervisor
 docker compose up -d
 echo "The collector is starting. It shows up in SigNoz in a few seconds."

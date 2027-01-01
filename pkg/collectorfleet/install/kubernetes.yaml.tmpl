@@ -20,28 +20,35 @@ stringData:
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: signoz-collector
+  name: signoz-collector-gateway
   namespace: {{.Namespace}}
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: signoz-collector-cluster
+  namespace: {{.Namespace}}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: signoz-collector-node
+  namespace: {{.Namespace}}
+---
+# Every collector adds the names of the pod, the workload and the node to the data.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: signoz-collector
 rules:
   - apiGroups: [""]
-    resources: [events, namespaces, namespaces/status, nodes, nodes/spec, nodes/stats, nodes/proxy, nodes/metrics, pods, pods/status, replicationcontrollers, replicationcontrollers/status, resourcequotas, services, persistentvolumes, persistentvolumeclaims]
-    verbs: [get, list, watch]
-  - apiGroups: [events.k8s.io]
-    resources: [events]
+    resources: [namespaces, nodes, pods]
     verbs: [get, list, watch]
   - apiGroups: [apps]
     resources: [daemonsets, deployments, replicasets, statefulsets]
     verbs: [get, list, watch]
   - apiGroups: [batch]
     resources: [jobs, cronjobs]
-    verbs: [get, list, watch]
-  - apiGroups: [autoscaling]
-    resources: [horizontalpodautoscalers]
     verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -50,7 +57,49 @@ metadata:
   name: signoz-collector
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: signoz-collector}
 subjects:
-  - {kind: ServiceAccount, name: signoz-collector, namespace: {{.Namespace}}}
+  - {kind: ServiceAccount, name: signoz-collector-gateway, namespace: {{.Namespace}}}
+  - {kind: ServiceAccount, name: signoz-collector-cluster, namespace: {{.Namespace}}}
+  - {kind: ServiceAccount, name: signoz-collector-node, namespace: {{.Namespace}}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: signoz-collector-node
+rules:
+  - apiGroups: [""]
+    resources: [nodes/stats]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: signoz-collector-node
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: signoz-collector-node}
+subjects:
+  - {kind: ServiceAccount, name: signoz-collector-node, namespace: {{.Namespace}}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: signoz-collector-cluster
+rules:
+  - apiGroups: [""]
+    resources: [events, namespaces/status, nodes/spec, persistentvolumeclaims, persistentvolumes, pods/status, replicationcontrollers, replicationcontrollers/status, resourcequotas, services]
+    verbs: [get, list, watch]
+  - apiGroups: [events.k8s.io]
+    resources: [events]
+    verbs: [get, list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: signoz-collector-cluster
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: signoz-collector-cluster}
+subjects:
+  - {kind: ServiceAccount, name: signoz-collector-cluster, namespace: {{.Namespace}}}
 ---
 apiVersion: v1
 kind: Service
@@ -83,9 +132,9 @@ spec:
   replicas: {{.Replicas}}
   selector: {matchLabels: {app: signoz-collector-gateway}}
   template:
-    metadata: {labels: {app: signoz-collector-gateway}}
+    metadata: {labels: {app: signoz-collector-gateway}, annotations: {signoz.io/access: "{{.Checksum}}"}}
     spec:
-      serviceAccountName: signoz-collector
+      serviceAccountName: signoz-collector-gateway
       securityContext: {runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001}
       containers:
         - name: collector
@@ -116,9 +165,9 @@ spec:
   strategy: {type: Recreate}
   selector: {matchLabels: {app: signoz-collector-cluster}}
   template:
-    metadata: {labels: {app: signoz-collector-cluster}}
+    metadata: {labels: {app: signoz-collector-cluster}, annotations: {signoz.io/access: "{{.Checksum}}"}}
     spec:
-      serviceAccountName: signoz-collector
+      serviceAccountName: signoz-collector-cluster
       securityContext: {runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001}
       containers:
         - name: collector
@@ -143,9 +192,9 @@ metadata:
 spec:
   selector: {matchLabels: {app: signoz-collector-node}}
   template:
-    metadata: {labels: {app: signoz-collector-node}}
+    metadata: {labels: {app: signoz-collector-node}, annotations: {signoz.io/access: "{{.Checksum}}"}}
     spec:
-      serviceAccountName: signoz-collector
+      serviceAccountName: signoz-collector-node
       tolerations: [{operator: Exists}]
       containers:
         - name: collector

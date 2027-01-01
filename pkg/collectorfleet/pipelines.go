@@ -193,7 +193,7 @@ func (s *service) pipelineRollout(ctx context.Context, cluster collectorfleettyp
 		return rollout, nil
 	}
 	for _, instance := range instances {
-		if instance.ConfigHash != latest.DeliveryHash() || instance.SettingsState() != collectorfleettypes.VersionStateFailed {
+		if instance.ConfigHash != latest.DeliveryHash(instance.RoleVariant()) || instance.SettingsState() != collectorfleettypes.VersionStateFailed {
 			continue
 		}
 		if rollout.Error = instance.ConfigError; rollout.Error == "" {

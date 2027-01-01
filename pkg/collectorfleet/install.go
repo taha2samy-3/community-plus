@@ -3,7 +3,9 @@ package collectorfleet
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -56,6 +58,8 @@ type installValues struct {
 	GRPCPort, HTTPPort int
 	ReadsHost          bool
 	Replicas           int
+	// Checksum changes with the address and the token, so that running pods take new ones.
+	Checksum string
 }
 
 // renderInstall returns the script or file that adds collectors to a cluster.
@@ -94,6 +98,11 @@ func renderInstall(cluster *collectorfleettypes.CollectorCluster, token string, 
 	if !slices.Contains([]string{"machine", "network", "containers"}, values.Access) {
 		return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "access must be machine, network or containers")
 	}
+	if values.Access == "containers" && query.Get("platform") != "docker" {
+		return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "only the docker platform has containers that can send data")
+	}
+	sum := sha256.Sum256([]byte(values.URL + token))
+	values.Checksum = hex.EncodeToString(sum[:8])
 	// The end of the ID is random. The start is a time, which clusters can share.
 	id := cluster.ID.StringValue()
 	values.Project = "signoz-collector-" + id[len(id)-8:]

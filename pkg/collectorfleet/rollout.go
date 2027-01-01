@@ -65,7 +65,7 @@ func (s *service) takeTurn(ctx context.Context, clusterID valuer.UUID, uid strin
 	if err != nil {
 		return nil, self, err
 	}
-	now, hash := s.now(), latest.DeliveryHash()
+	now := s.now()
 	taken := 0
 	for _, inst := range instances {
 		if inst.InstanceUID == uid {
@@ -75,14 +75,19 @@ func (s *service) takeTurn(ctx context.Context, clusterID valuer.UUID, uid strin
 		if inst.IsReadOnly() || collectorfleettypes.EffectiveInstanceState(inst.State, inst.LastSeenAt, now, s.staleAfter) == collectorfleettypes.StateDisconnected {
 			continue
 		}
+		hash := latest.DeliveryHash(inst.RoleVariant())
 		given := s.offers.get(lostReportKey{clusterID, inst.InstanceUID})
 		if inst.ConfigHash == hash || given.hash == hash && now.Sub(given.at) < offerTimeout {
 			taken++
 		}
 	}
+	// Its report was not stored, so its role is not known.
+	if self.InstanceUID == "" {
+		return nil, self, nil
+	}
 	rollout := latest.Rollout(instances, now, s.staleAfter)
 	if rollout.Failed == 0 && taken < collectorfleettypes.RoundSize(rollout.Applied) {
-		s.offers.set(lostReportKey{clusterID, uid}, hash, now)
+		s.offers.set(lostReportKey{clusterID, uid}, latest.DeliveryHash(self.RoleVariant()), now)
 		return latest, self, nil
 	}
 	if self.ConfigHash != "" {
@@ -110,17 +115,18 @@ func (s *service) offerConfig(ctx context.Context, session *opampSession, uid st
 		}
 		return err
 	}
-	if session.hasConfig(latest.DeliveryHash()) {
+	if session.hasConfig(latest.DeliveryHash(session.role())) {
 		return nil
 	}
 	version, self, err := s.takeTurn(ctx, clusterID, uid)
-	if err != nil || version == nil || session.hasConfig(version.DeliveryHash()) {
+	variant := self.RoleVariant()
+	if err != nil || version == nil || session.hasConfig(version.DeliveryHash(variant)) {
 		return err
 	}
-	if resp.RemoteConfig, err = buildAgentRemoteConfig(version, self.RoleVariant()); err != nil {
+	if resp.RemoteConfig, err = buildAgentRemoteConfig(version, variant); err != nil {
 		return err
 	}
-	session.markOffered(version.DeliveryHash())
+	session.markOffered(version.DeliveryHash(variant))
 	return s.store.MarkConfigVersionSent(ctx, version.ID, s.now())
 }
 
@@ -144,19 +150,20 @@ func (s *service) continueRollout(ctx context.Context, clusterID valuer.UUID) (b
 		}
 		return false, err
 	}
-	hash, sent := latest.DeliveryHash(), false
+	sent := false
 	for _, entry := range entries {
-		if entry.session.hasConfig(hash) {
+		if entry.session.hasConfig(latest.DeliveryHash(entry.session.role())) {
 			continue
 		}
 		version, self, err := s.takeTurn(ctx, clusterID, entry.instanceUID)
 		if err != nil {
 			return sent, err
 		}
-		if self.InstanceUID == "" || self.IsReadOnly() || version == nil || entry.session.hasConfig(version.DeliveryHash()) {
+		variant := self.RoleVariant()
+		if self.IsReadOnly() || version == nil || entry.session.hasConfig(version.DeliveryHash(variant)) {
 			continue
 		}
-		config, err := buildAgentRemoteConfig(version, self.RoleVariant())
+		config, err := buildAgentRemoteConfig(version, variant)
 		if err != nil {
 			return sent, err
 		}
@@ -168,7 +175,7 @@ func (s *service) continueRollout(ctx context.Context, clusterID valuer.UUID) (b
 			s.logger.Errorf(ctx, "failed to send the config to collector %s: %v", entry.instanceUID, err)
 			continue
 		}
-		entry.session.markOffered(version.DeliveryHash())
+		entry.session.markOffered(version.DeliveryHash(variant))
 		if err := s.store.MarkConfigVersionSent(ctx, version.ID, s.now()); err != nil {
 			return sent, err
 		}

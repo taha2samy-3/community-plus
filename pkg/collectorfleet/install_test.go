@@ -35,9 +35,10 @@ func TestInstallScript(t *testing.T) {
 		"docker":                             {"127.0.0.1:4317:4317", "SIGNOZ_COLLECTOR_ROLE=standalone", "10001"},
 		"docker&access=network&grpcPort=9":   {`"9:4317"`},
 		"docker&access=containers&host=true": {"/:/hostfs:ro", `user: "0:0"`},
-		"linux&role=machine":                 {"SIGNOZ_COLLECTOR_ROLE=machine", "wss://signoz.example.com/base/api/v1/collectors/opamp", "http://signoz:4318/v1/logs"},
-		"windows":                            {"signoz.collector.role: 'standalone'"},
-		"kubernetes&replicas=3":              {"replicas: 3", "value: gateway", "value: node", "value: cluster"},
+		"linux&access=network&httpPort=9":    {"SIGNOZ_OTLP_HOST=0.0.0.0", "SIGNOZ_OTLP_HTTP_PORT=9"},
+		"linux&role=machine":                 {"SIGNOZ_OTLP_HOST=127.0.0.1", "SIGNOZ_COLLECTOR_ROLE=machine", "wss://signoz.example.com/base/api/v1/collectors/opamp", "http://signoz:4318/v1/logs"},
+		"windows":                            {"signoz.collector.role: 'standalone'", "SIGNOZ_OTLP_HOST: '127.0.0.1'", "SIGNOZ_OTLP_GRPC_PORT: '4317'"},
+		"kubernetes&replicas=3":              {"replicas: 3", "value: gateway", "value: node", "value: cluster", "signoz.io/access: "},
 		"own":                                {"endpoint: http://signoz:4318\n"},
 	} {
 		t.Run(query, func(t *testing.T) {
@@ -74,6 +75,7 @@ func TestInstallScript(t *testing.T) {
 		"role":           base + "linux&role=node",
 		"port":           base + "docker&grpcPort=0",
 		"access":         base + "docker&access=x",
+		"containers":     base + "linux&access=containers",
 	} {
 		code, _ := get(cluster.Token, query)
 		assert.Equal(t, http.StatusBadRequest, code, name)

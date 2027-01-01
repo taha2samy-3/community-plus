@@ -377,7 +377,9 @@ func (s *service) addConfigStatus(ctx context.Context, cluster collectorfleettyp
 	}
 	numbers := make(map[string]int, len(versions))
 	for _, ver := range versions {
-		numbers[ver.DeliveryHash()] = ver.Version
+		for _, hash := range ver.DeliveryHashes() {
+			numbers[hash] = ver.Version
+		}
 	}
 	for i := range view.Collectors {
 		view.Collectors[i].ConfigVersion = numbers[view.Collectors[i].ConfigHash]

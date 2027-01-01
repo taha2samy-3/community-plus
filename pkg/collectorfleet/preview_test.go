@@ -330,7 +330,7 @@ func TestPreview_RunsTheSavedPipelinesInTheirOrder(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, fleet.store.UpsertInstance(ctx, InstanceHeartbeat{
 			ClusterID: eu.ID, InstanceUID: "one", State: collectorfleettypes.StateConnected, HasHealth: true,
-			ConfigHash: latest.DeliveryHash(), ConfigState: collectorfleettypes.VersionStateApplied, SeenAt: now,
+			ConfigHash: latest.DeliveryHash(collectorfleettypes.RoleStandalone), ConfigState: collectorfleettypes.VersionStateApplied, SeenAt: now,
 		}))
 		return latest
 	}

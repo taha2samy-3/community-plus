@@ -158,10 +158,10 @@ func TestBuildClusterConfigs_EachSourceRunsWhereItBelongs(t *testing.T) {
 		require.NoError(t, yaml.Unmarshal([]byte(config), &doc))
 		receivers[role], pipelines[role] = slices.Sorted(maps.Keys(doc.Receivers)), doc.Service.Pipelines
 	}
-	databases := []string{"apache/apache", "elasticsearch/elastic", "memcached/cache", "mongodb/mongo", "mysql/my", "nginx/nginx", "postgresql/pg", "postgresql/pg_2", "rabbitmq/rabbit", "redis/redis"}
+	databases := []string{"apache/apache", "elasticsearch/elastic", "memcached/cache", "mongodb/mongo", "mysql/my", "nginx/nginx", "postgresql/pg", "postgresql/pg/2", "rabbitmq/rabbit", "redis/redis"}
 	sorted := func(names ...string) []string { return slices.Sorted(slices.Values(names)) }
 	once := append([]string{"http_check/web", "otlp", "prometheus"}, databases...)
-	windows := []string{"file_log/files", "host_metrics/host", "windows_event_log/events_My-App-Operational", "windows_event_log/events_System"}
+	windows := []string{"file_log/files", "host_metrics/host", "windows_event_log/events/My%20App/Operational", "windows_event_log/events/System"}
 	assert.Equal(t, map[string][]string{
 		"standalone":         sorted(append([]string{"file_log/files", "host_metrics/host"}, once...)...),
 		"machine":            {"file_log/files", "host_metrics/host", "otlp"},
@@ -187,6 +187,28 @@ func TestBuildClusterConfigs_EachSourceRunsWhereItBelongs(t *testing.T) {
 	assert.Empty(t, credentials)
 }
 
+func TestBuildClusterConfigs_StepsThatSampleTwiceOrRemoveLabels(t *testing.T) {
+	pipeline := func(signal, rules string) CollectorPipeline {
+		return CollectorPipeline{Identifiable: types.Identifiable{ID: valuer.GenerateUUID()}, Signal: signal, Enabled: true, AllClusters: true, Rules: rules}
+	}
+	steps, err := ProcessorsForCluster([]CollectorPipeline{
+		pipeline(PipelineSignalMetrics, `[{"type":"keep_label","label":"^app$"}]`),
+		pipeline(PipelineSignalTraces, `{"steps":[{"type":"sample","percent":50,"countRequests":true},{"type":"sample","percent":50,"countRequests":true}]}`),
+	}, valuer.GenerateUUID())
+	require.NoError(t, err)
+	config, _, _, err := BuildClusterConfigs(CollectorCluster{Name: "c", Labels: map[string]string{"env": "prod"}, DataEndpoint: "http://signoz:4318"}, nil, steps, nil)
+	require.NoError(t, err)
+	var doc struct {
+		Service struct {
+			Pipelines map[string]struct{ Processors []string }
+		}
+	}
+	require.NoError(t, yaml.Unmarshal([]byte(config), &doc))
+	metrics := doc.Service.Pipelines["metrics"].Processors
+	assert.Equal(t, []string{"resource/cluster_again", "batch"}, metrics[len(metrics)-2:], "the cluster keeps its labels")
+	assert.Equal(t, []string{"memory_limiter", "resource/cluster"}, doc.Service.Pipelines["traces"].Processors, "requests are counted before the first sampler")
+}
+
 func TestNormalizeReceiver(t *testing.T) {
 	_, spec, err := ValidateAndNormalizeSource("postgresql", "pg", SourceSpec{Targets: []string{" a:5432 ", "a:5432"}, Username: "u", SecretName: "s", Paths: []string{"/x"}})
 	require.NoError(t, err)
@@ -200,6 +222,9 @@ func TestNormalizeReceiver(t *testing.T) {
 	}{
 		"unknown":            {"nope", SourceSpec{}},
 		"no password":        {"mysql", SourceSpec{Targets: []string{"a:1"}, Username: "u"}},
+		"only a password":    {"mongodb", SourceSpec{Targets: []string{"a:1"}, SecretName: "s"}},
+		"only a name":        {"redis", SourceSpec{Targets: []string{"a:1"}, Username: "u"}},
+		"the root":           {SourceKindLogFiles, SourceSpec{Paths: []string{"/"}}},
 		"no target":          {"redis", SourceSpec{}},
 		"password in target": {"redis", SourceSpec{Targets: []string{"u:p@a:1"}}},
 		"not a URL":          {"nginx", SourceSpec{Targets: []string{"a:80"}}},

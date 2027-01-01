@@ -76,17 +76,17 @@ func TestRollout_GoesInRounds(t *testing.T) {
 	own := newAgent(100)
 	own.connect(ctx, "", "linux", protobufs.AgentCapabilities_AgentCapabilities_ReportsStatus)
 
-	apply := func() string {
+	apply := func() *collectorfleettypes.CollectorConfigVersion {
 		_, err := svc.ApplyClusterConfig(ctx, org, "u", created.ID)
 		require.NoError(t, err)
 		latest, err := fleet.store.GetLatestConfigVersion(ctx, created.ID)
 		require.NoError(t, err)
-		return latest.DeliveryHash()
+		return latest
 	}
-	has := func(hash string) int {
+	has := func(version *collectorfleettypes.CollectorConfigVersion) int {
 		count := 0
-		for _, agent := range agents {
-			if hex.EncodeToString(agent.config.GetConfigHash()) == hash {
+		for i, agent := range agents {
+			if hex.EncodeToString(agent.config.GetConfigHash()) == version.DeliveryHash(roleOf(i)) {
 				count++
 			}
 		}
@@ -120,8 +120,8 @@ func TestRollout_GoesInRounds(t *testing.T) {
 	}
 	assert.Equal(t, collectorfleettypes.Rollout{Total: 9, Applied: 9}, rollout())
 	assert.Nil(t, own.config, "a collector with settings of its own gets none")
-	assert.Contains(t, string(agents[0].config.GetConfig().GetConfigMap()[opampConfigFileName].GetBody()), "0.0.0.0:4317")
-	assert.Contains(t, string(agents[1].config.GetConfig().GetConfigMap()[opampConfigFileName].GetBody()), "127.0.0.1:4317", "a node has another config")
+	assert.Contains(t, string(agents[0].config.GetConfig().GetConfigMap()[opampConfigFileName].GetBody()), "${env:SIGNOZ_OTLP_HOST:-0.0.0.0}:")
+	assert.Contains(t, string(agents[1].config.GetConfig().GetConfigMap()[opampConfigFileName].GetBody()), "endpoint: 127.0.0.1:", "a node has another config")
 
 	rename("bad")
 	second := apply()
@@ -134,7 +134,15 @@ func TestRollout_GoesInRounds(t *testing.T) {
 	assert.Equal(t, collectorfleettypes.Rollout{Total: 9, Failed: 1, Waiting: 8, Stopped: true}, rollout())
 	late := newAgent(50)
 	late.connect(ctx, "", "linux", accepts)
-	assert.Equal(t, first, hex.EncodeToString(late.config.GetConfigHash()), "a new collector gets the version that works")
+	assert.Equal(t, first.DeliveryHash(""), hex.EncodeToString(late.config.GetConfigHash()), "a new collector gets the version that works")
+	id := formatInstanceUID(agents[0].uid)
+	require.NoError(t, fleet.store.MarkInstanceDisconnected(ctx, created.ID, id, now))
+	for _, agent := range agents[1:] {
+		agent.send(ctx, &protobufs.AgentToServer{})
+	}
+	assert.Equal(t, 1, has(second), "the failed collector is gone, and the version still does not go on")
+	assert.Equal(t, collectorfleettypes.Rollout{Total: 10, Failed: 1, Waiting: 9, Stopped: true}, rollout())
+	agents[0].send(ctx, &protobufs.AgentToServer{})
 
 	rename("good")
 	third := apply()
@@ -159,6 +167,36 @@ func TestRollout_GoesInRounds(t *testing.T) {
 		hosts[collector.Details.Host] = true
 	}
 	assert.True(t, hosts["host-of-node"])
+}
+
+func TestRollout_NewRoleGetsItsSettings(t *testing.T) {
+	ctx := t.Context()
+	svc, _, org, _ := newTestFleet(t)
+	fleet := svc.(*service)
+	created, err := svc.CreateCluster(ctx, org, &collectorfleettypes.PostableCluster{Name: "prod", DataEndpoint: "http://ingest:4318"})
+	require.NoError(t, err)
+	_, err = svc.ApplyClusterConfig(ctx, org, "u", created.ID)
+	require.NoError(t, err)
+	cluster, err := fleet.AuthenticateBearerToken(ctx, "Bearer "+created.Token)
+	require.NoError(t, err)
+	uid, err := valuer.GenerateUUID().MarshalBinary()
+	require.NoError(t, err)
+	const accepts = protobufs.AgentCapabilities_AgentCapabilities_AcceptsRemoteConfig
+	agent := &fakeAgent{fleet: fleet, session: &opampSession{cluster: cluster}, uid: uid}
+	agent.connect(ctx, collectorfleettypes.RoleStandalone, "linux", accepts)
+	require.NotNil(t, agent.config)
+	agent.answer(ctx, protobufs.RemoteConfigStatuses_RemoteConfigStatuses_APPLIED)
+	before := agent.config
+
+	again := &fakeAgent{fleet: fleet, session: &opampSession{cluster: cluster}, uid: uid}
+	again.connect(ctx, collectorfleettypes.RoleNode, "linux", accepts)
+	require.NotNil(t, again.config, "the same collector with another role")
+	assert.NotEqual(t, before.GetConfigHash(), again.config.GetConfigHash())
+	again.answer(ctx, protobufs.RemoteConfigStatuses_RemoteConfigStatuses_APPLIED)
+	view, err := svc.GetCluster(ctx, org, created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, collectorfleettypes.Rollout{Total: 1, Applied: 1}, *view.Rollout)
+	assert.Equal(t, view.ConfigVersion, view.Collectors[0].ConfigVersion)
 }
 
 // roleOf makes every other collector a node.

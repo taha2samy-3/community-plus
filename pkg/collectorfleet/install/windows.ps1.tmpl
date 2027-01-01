@@ -63,6 +63,9 @@ agent:
   collector_crash_log_snippet_kib: 1
   env:
     SIGNOZ_STORAGE_DIR: '$stateYaml/queue'
+    SIGNOZ_OTLP_HOST: '{{if eq .Access "network"}}0.0.0.0{{else}}127.0.0.1{{end}}'
+    SIGNOZ_OTLP_GRPC_PORT: '{{.GRPCPort}}'
+    SIGNOZ_OTLP_HTTP_PORT: '{{.HTTPPort}}'
   description:
     non_identifying_attributes:
       signoz.collector.role: '{{.Role}}'
