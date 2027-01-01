@@ -47,7 +47,11 @@ function summarize(
 	return `${formatSampleCount(effect.total)} logs of the last ${window} become ${formatSampleCount(left)} (${effect.reductionPercent}% fewer).${how} ${newest}`;
 }
 
-function LogsPreview({ rules, clusters, pipeline }: LogsPreviewProps): JSX.Element {
+function LogsPreview({
+	rules,
+	clusters,
+	pipeline,
+}: LogsPreviewProps): JSX.Element {
 	const [window, setWindow] = useState(STATUS_WINDOWS[0]);
 	const [service, setService] = useState('');
 	const [filter, setFilter] = useState('');

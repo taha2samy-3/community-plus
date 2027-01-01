@@ -3251,6 +3251,8 @@ components:
         dropped:
           format: int64
           type: integer
+        estimatedFrom:
+          type: integer
         reductionPercent:
           format: double
           type: number
@@ -3272,6 +3274,8 @@ components:
           items:
             $ref: '#/components/schemas/CollectorfleettypesLogSample'
           type: array
+        pipeline:
+          $ref: '#/components/schemas/CollectorfleettypesPreviewTarget'
         rules:
           items:
             $ref: '#/components/schemas/CollectorfleettypesLogProcessingRule'
@@ -3338,7 +3342,11 @@ components:
           type: number
         service:
           type: string
+        target:
+          type: string
         type:
+          type: string
+        value:
           type: string
       type: object
     CollectorfleettypesLogSample:
@@ -3368,14 +3376,14 @@ components:
           $ref: '#/components/schemas/CollectorfleettypesLogSample'
         before:
           $ref: '#/components/schemas/CollectorfleettypesLogSample'
-        changes:
-          items:
-            type: string
-          type: array
         dropped:
           type: boolean
-        reason:
-          type: string
+        older:
+          type: boolean
+        steps:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesPreviewStep'
+          type: array
       type: object
     CollectorfleettypesMetricPreviewRequest:
       properties:
@@ -3391,6 +3399,8 @@ components:
           type: integer
         metricName:
           type: string
+        pipeline:
+          $ref: '#/components/schemas/CollectorfleettypesPreviewTarget'
         rules:
           items:
             $ref: '#/components/schemas/CollectorfleettypesMetricProcessingRule'
@@ -3468,12 +3478,12 @@ components:
           $ref: '#/components/schemas/CollectorfleettypesMetricSample'
         before:
           $ref: '#/components/schemas/CollectorfleettypesMetricSample'
-        changes:
-          items:
-            type: string
-          type: array
         dropped:
           type: boolean
+        steps:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesPreviewStep'
+          type: array
       type: object
     CollectorfleettypesMissingCluster:
       properties:
@@ -3596,6 +3606,26 @@ components:
         valid:
           type: boolean
         yaml:
+          type: string
+      type: object
+    CollectorfleettypesPreviewStep:
+      properties:
+        dropped:
+          type: boolean
+        pipeline:
+          type: string
+        pipelineId:
+          type: string
+        rule:
+          type: integer
+        text:
+          type: string
+      type: object
+    CollectorfleettypesPreviewTarget:
+      properties:
+        id:
+          type: string
+        name:
           type: string
       type: object
     CollectorfleettypesPrometheusSourceSpec:
@@ -3777,6 +3807,8 @@ components:
           type: string
         limit:
           type: integer
+        pipeline:
+          $ref: '#/components/schemas/CollectorfleettypesPreviewTarget'
         rules:
           items:
             $ref: '#/components/schemas/CollectorfleettypesTraceProcessingRule'
@@ -3885,14 +3917,14 @@ components:
           $ref: '#/components/schemas/CollectorfleettypesTraceSampleSpan'
         before:
           $ref: '#/components/schemas/CollectorfleettypesTraceSampleSpan'
-        changes:
-          items:
-            type: string
-          type: array
         dropped:
           type: boolean
-        reason:
-          type: string
+        older:
+          type: boolean
+        steps:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesPreviewStep'
+          type: array
       type: object
     CollectorfleettypesUpdatableCluster:
       properties:

@@ -20,7 +20,11 @@ interface MetricsPreviewProps {
 	pipeline: PreviewTarget;
 }
 
-function MetricsPreview({ rules, clusters, pipeline }: MetricsPreviewProps): JSX.Element {
+function MetricsPreview({
+	rules,
+	clusters,
+	pipeline,
+}: MetricsPreviewProps): JSX.Element {
 	const [window, setWindow] = useState(STATUS_WINDOWS[0]);
 	const [metricName, setMetricName] = useState('');
 	const [jobName, setJobName] = useState('');

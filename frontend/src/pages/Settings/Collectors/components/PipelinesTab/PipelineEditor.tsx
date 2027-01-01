@@ -185,7 +185,11 @@ function PipelineEditor({
 						drafts={logDrafts}
 						{...section}
 					/>
-					<LogsPreview pipeline={target} clusters={targets} rules={logDrafts.rules.map(toLogRule)} />
+					<LogsPreview
+						pipeline={target}
+						clusters={targets}
+						rules={logDrafts.rules.map(toLogRule)}
+					/>
 				</>
 			)}
 		</div>

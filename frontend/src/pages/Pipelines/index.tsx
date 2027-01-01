@@ -61,8 +61,8 @@ function Pipelines(): JSX.Element {
 									In SigNoz
 								</Text>
 								<Text>
-									These run next, on every log that reaches SigNoz. Changes start when you
-									save them.
+									These run next, on every log that reaches SigNoz. Changes start when
+									you save them.
 								</Text>
 								<PipelinePage
 									refetchPipelineLists={refetchPipelineLists}

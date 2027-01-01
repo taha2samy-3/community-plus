@@ -96,6 +96,10 @@ def telemetry():
         {"timeUnixNano": now, "body": {"stringValue": "dropped-log"}, "attributes": [{"key": "size", "value": value}]}
         for value in ({"intValue": "500"}, {"doubleValue": 500.5}, {"stringValue": "501"})
     ]
+    json_logs = [
+        {"timeUnixNano": now, "body": {"stringValue": json.dumps({"kind": kind, "text": text})}}
+        for kind, text in (("noise", "dropped-log"), ("order", "json-log"))
+    ]
     span = {
         "traceId": "5b8efff798038103d269b633813fc60c",
         "spanId": "eee19b7ec3c1b174",
@@ -109,7 +113,7 @@ def telemetry():
         for name in ("dropped-metric", "check-metric")
     ]
     return {
-        "logs": {"resourceLogs": [{"scopeLogs": [{"logRecords": [log, *dropped_logs]}]}]},
+        "logs": {"resourceLogs": [{"scopeLogs": [{"logRecords": [log, *dropped_logs, *json_logs]}]}]},
         "traces": {"resourceSpans": [{"scopeSpans": [{"spans": [span]}]}]},
         "metrics": {"resourceMetrics": [{"scopeMetrics": [{"metrics": metrics}]}]},
     }
@@ -172,6 +176,10 @@ def main():
                     {"type": "drop_log", "attribute": "size", "attributeMin": 500},
                     {"type": "drop_log", "bodyMatch": "^check", "attribute": "region", "attributeMatch": "^us$"},
                     {"type": "keep_log", "attribute": "region", "attributeMatch": "^eu$"},
+                    {"type": "parse_json", "bodyMatch": "^{"},
+                    {"type": "drop_log", "attribute": "kind", "attributeMatch": "^noise$"},
+                    {"type": "rename_attribute", "key": "kind", "target": "event.kind"},
+                    {"type": "drop_log", "attribute": "kind"},
                     {"type": "sample_log", "samplePercent": 99.999},
                 ]
             },
@@ -199,7 +207,7 @@ def main():
         wait_for("labels on the metrics, log and trace", labelled, 60)
         out = subprocess.run(["docker", "logs", "sink"], capture_output=True, text=True).stderr
         left = [text for text in ("dropped-metric", "dropped-log", "must-not-leave", "hide-me", "4111111111111111", "signoz.sampling.saved", "signoz.sampling.id") if text in out]
-        missing = [text for text in ("[REDACTED]", "threshold-of-the-app", "signoz.sampling.percent: Double(0.0001)") if text not in out]
+        missing = [text for text in ("[REDACTED]", "threshold-of-the-app", "signoz.sampling.percent: Double(0.0001)", "event.kind: Str(order)") if text not in out]
         if left or missing:
             raise SystemExit(f"the pipelines did not change the data: {left} left, {missing} missing")
         print("ok: pipelines", flush=True)

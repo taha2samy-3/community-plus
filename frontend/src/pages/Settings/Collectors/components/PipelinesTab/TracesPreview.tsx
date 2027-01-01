@@ -20,7 +20,11 @@ interface TracesPreviewProps {
 	pipeline: PreviewTarget;
 }
 
-function TracesPreview({ rules, clusters, pipeline }: TracesPreviewProps): JSX.Element {
+function TracesPreview({
+	rules,
+	clusters,
+	pipeline,
+}: TracesPreviewProps): JSX.Element {
 	const [window, setWindow] = useState(STATUS_WINDOWS[0]);
 	const [service, setService] = useState('');
 	const [filter, setFilter] = useState('');
