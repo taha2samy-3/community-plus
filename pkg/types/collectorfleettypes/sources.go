@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,32 +36,46 @@ const (
 
 var (
 	jobNamePattern  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
-	labelKeyPattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+	labelKeyPattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_.-]{0,127}$`)
 	fileNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
+	k8sSelectorRe   = regexp.MustCompile(`^[A-Za-z0-9_./,=!\s()-]{1,256}$`)
+	k8sPortNameRe   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$`)
 )
+
+// KubernetesPodDiscovery discovers Prometheus scrape targets from Kubernetes pods.
+type KubernetesPodDiscovery struct {
+	Namespaces    []string `json:"namespaces,omitempty"`
+	LabelSelector string   `json:"labelSelector,omitempty"`
+	Port          string   `json:"port,omitempty"`
+}
 
 // SourceSpec is what a source collects. Its kind tells which fields it uses.
 type SourceSpec struct {
 	// Targets are host:port addresses, or URLs for the kinds that read a web page.
-	Targets        []string          `json:"targets,omitempty"`
-	MetricsPath    string            `json:"metricsPath,omitempty"`
-	Scheme         string            `json:"scheme,omitempty"`
-	ScrapeInterval string            `json:"scrapeInterval,omitempty"`
-	ScrapeTimeout  string            `json:"scrapeTimeout,omitempty"`
-	AuthKind       string            `json:"authKind,omitempty"`
-	SecretName     string            `json:"secretName,omitempty"`
-	Username       string            `json:"username,omitempty"`
-	ClientID       string            `json:"clientId,omitempty"`
-	TokenURL       string            `json:"tokenUrl,omitempty"`
-	CAFile         string            `json:"caFile,omitempty"`
-	CertFile       string            `json:"certFile,omitempty"`
-	KeyFile        string            `json:"keyFile,omitempty"`
-	Labels         map[string]string `json:"labels,omitempty"`
+	Targets        []string                     `json:"targets,omitempty"`
+	MetricsPath    string                       `json:"metricsPath,omitempty"`
+	Scheme         string                       `json:"scheme,omitempty"`
+	ScrapeInterval string                       `json:"scrapeInterval,omitempty"`
+	ScrapeTimeout  string                       `json:"scrapeTimeout,omitempty"`
+	AuthKind       string                       `json:"authKind,omitempty"`
+	SecretName     string                       `json:"secretName,omitempty"`
+	Username       string                       `json:"username,omitempty"`
+	ClientID       string                       `json:"clientId,omitempty"`
+	TokenURL       string                       `json:"tokenUrl,omitempty"`
+	CAFile         string                       `json:"caFile,omitempty"`
+	CertFile       string                       `json:"certFile,omitempty"`
+	KeyFile        string                       `json:"keyFile,omitempty"`
+	Labels         map[string]string            `json:"labels,omitempty"`
+	TargetLabels   map[string]map[string]string `json:"targetLabels,omitempty"`
 	// TLS encrypts the connection to a database.
 	TLS bool `json:"tls,omitempty"`
+	// InsecureSkipVerify skips TLS server certificate verification when TLS is used.
+	InsecureSkipVerify bool `json:"insecureSkipVerify,omitempty"`
 	// Databases limits PostgreSQL scraping to matching databases (supports * wildcards). All when empty.
 	Databases        []string `json:"databases,omitempty"`
 	ExcludeDatabases []string `json:"excludeDatabases,omitempty"`
+	// KubernetesPods enables Kubernetes pod discovery for Prometheus sources.
+	KubernetesPods *KubernetesPodDiscovery `json:"kubernetesPods,omitempty"`
 	// Paths of log files, with * for any name and ** for any folders.
 	Paths        []string `json:"paths,omitempty"`
 	ExcludePaths []string `json:"excludePaths,omitempty"`
@@ -224,13 +240,18 @@ func ValidateAndNormalizeSource(kind, name string, spec SourceSpec) (string, Sou
 	}
 
 	out := spec
-	if len(spec.Targets) == 0 {
-		return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "at least one target (host:port) is required")
+	if spec.KubernetesPods != nil {
+		k8sPods, err := validateKubernetesPods(spec.KubernetesPods)
+		if err != nil {
+			return "", SourceSpec{}, err
+		}
+		out.KubernetesPods = k8sPods
 	}
+
 	targets := make([]string, 0, len(spec.Targets))
 	for _, raw := range spec.Targets {
 		t := strings.TrimSpace(raw)
-		if t == "" {
+		if t == "" || slices.Contains(targets, t) {
 			continue
 		}
 		// Not with the target in the message, which would show the password.
@@ -242,8 +263,11 @@ func ValidateAndNormalizeSource(kind, name string, spec SourceSpec) (string, Sou
 		}
 		targets = append(targets, t)
 	}
-	if len(targets) == 0 {
-		return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "at least one target (host:port) is required")
+	if len(targets) == 0 && out.KubernetesPods == nil {
+		return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "at least one target (host:port) or Kubernetes pod discovery is required")
+	}
+	if len(targets) > 0 && out.KubernetesPods != nil {
+		return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "targets and kubernetesPods cannot be combined in one source")
 	}
 	out.Targets = targets
 
@@ -298,17 +322,27 @@ func ValidateAndNormalizeSource(kind, name string, spec SourceSpec) (string, Sou
 		}
 	}
 
+	if out.CAFile != "" {
+		if out.CAFile, err = ValidateSecretPath(out.CAFile); err != nil {
+			return "", SourceSpec{}, err
+		}
+	}
+
 	switch out.AuthKind {
 	case AuthKindNone:
+		out.CertFile, out.KeyFile = "", ""
 	case AuthKindBearer:
+		out.CertFile, out.KeyFile = "", ""
 		if out.SecretName == "" {
 			return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "secretName is required for bearer authentication")
 		}
 	case AuthKindBasic:
+		out.CertFile, out.KeyFile = "", ""
 		if out.Username == "" || out.SecretName == "" {
 			return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "username and secretName are required for basic authentication")
 		}
 	case AuthKindOAuth2:
+		out.CertFile, out.KeyFile = "", ""
 		if out.ClientID == "" || out.SecretName == "" || out.TokenURL == "" {
 			return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "clientId, secretName, and tokenUrl are required for oauth2 authentication")
 		}
@@ -319,11 +353,6 @@ func ValidateAndNormalizeSource(kind, name string, spec SourceSpec) (string, Sou
 	case AuthKindMTLS:
 		if out.CAFile == "" && (out.CertFile == "" || out.KeyFile == "") {
 			return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "mtls requires caFile or both certFile and keyFile under %s", SecretBaseDir)
-		}
-		if out.CAFile != "" {
-			if out.CAFile, err = ValidateSecretPath(out.CAFile); err != nil {
-				return "", SourceSpec{}, err
-			}
 		}
 		if (out.CertFile != "") != (out.KeyFile != "") {
 			return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "certFile and keyFile must both be provided")
@@ -340,20 +369,94 @@ func ValidateAndNormalizeSource(kind, name string, spec SourceSpec) (string, Sou
 		return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "unsupported authKind %q", out.AuthKind)
 	}
 
-	if len(spec.Labels) > 0 {
-		cleanLabels := make(map[string]string, len(spec.Labels))
-		for k, v := range spec.Labels {
-			if !labelKeyPattern.MatchString(k) || containsExpansion(k) || containsExpansion(v) {
-				return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "invalid label %q", k)
-			}
-			cleanLabels[k] = v
-		}
-		out.Labels = cleanLabels
-	} else {
-		out.Labels = nil
+	if out.Labels, err = validateLabelsMap(spec.Labels); err != nil {
+		return "", SourceSpec{}, err
+	}
+	if out.TargetLabels, err = validateTargetLabels(spec.TargetLabels, out.Targets); err != nil {
+		return "", SourceSpec{}, err
 	}
 
 	return name, out, nil
+}
+
+func validateLabelsMap(raw map[string]string) (map[string]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	clean := make(map[string]string, len(raw))
+	for k, v := range raw {
+		key := strings.TrimSpace(k)
+		val := strings.TrimSpace(v)
+		if !labelKeyPattern.MatchString(key) || containsExpansion(key) || containsExpansion(val) {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "invalid label %q", k)
+		}
+		if val == "" {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "label %q must have a value", key)
+		}
+		clean[key] = val
+	}
+	return clean, nil
+}
+
+func validateTargetLabels(raw map[string]map[string]string, validTargets []string) (map[string]map[string]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	clean := make(map[string]map[string]string, len(raw))
+	for target, labels := range raw {
+		t := strings.TrimSpace(target)
+		if t == "" || !slices.Contains(validTargets, t) {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "targetLabels entry %q must match one of the configured targets", target)
+		}
+		norm, err := validateLabelsMap(labels)
+		if err != nil {
+			return nil, err
+		}
+		if len(norm) > 0 {
+			clean[t] = norm
+		}
+	}
+	if len(clean) == 0 {
+		return nil, nil
+	}
+	return clean, nil
+}
+
+func validateKubernetesPods(raw *KubernetesPodDiscovery) (*KubernetesPodDiscovery, error) {
+	namespaces, err := cleanNames(raw.Namespaces, namespacePattern, "namespace")
+	if err != nil {
+		return nil, err
+	}
+	selector := strings.TrimSpace(raw.LabelSelector)
+	if selector != "" {
+		if containsExpansion(selector) || strings.ContainsAny(selector, "\n\r") || !k8sSelectorRe.MatchString(selector) {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "kubernetesPods labelSelector %q is not valid", raw.LabelSelector)
+		}
+	}
+	port := strings.TrimSpace(raw.Port)
+	if port == "" {
+		return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "kubernetesPods port is required")
+	}
+	if containsExpansion(port) {
+		return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "variable expansion syntax (${...}) is not allowed")
+	}
+	if n, err := strconv.Atoi(port); err == nil {
+		if n < 1 || n > 65535 {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "kubernetesPods port %q must be between 1 and 65535", port)
+		}
+	} else if !k8sPortNameRe.MatchString(port) {
+		return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "kubernetesPods port %q must be a port number (1-65535) or a Kubernetes port name", port)
+	}
+	return &KubernetesPodDiscovery{
+		Namespaces:    namespaces,
+		LabelSelector: selector,
+		Port:          port,
+	}, nil
+}
+
+func isNumericPort(port string) bool {
+	n, err := strconv.Atoi(port)
+	return err == nil && n >= 1 && n <= 65535
 }
 
 // BuildSourceYAML is the part of a collector config that a source stands for.
@@ -363,10 +466,20 @@ func BuildSourceYAML(source ClusterConfigSource, secretFilePath string) (string,
 		return "", err
 	}
 	byName := make(map[string]any, len(receivers))
+	processors := map[string]any{}
 	for _, receiver := range receivers {
 		byName[receiver.Name] = receiver.Config
+		if len(receiver.Labels) > 0 {
+			processors[sourceLabelProcessorName(receiver.Name)] = map[string]any{
+				"attributes": sortedUpsertAttributes(receiver.Labels),
+			}
+		}
 	}
-	encoded, err := yaml.Marshal(map[string]any{"receivers": byName})
+	doc := map[string]any{"receivers": byName}
+	if len(processors) > 0 {
+		doc["processors"] = processors
+	}
+	encoded, err := yaml.Marshal(doc)
 	if err != nil {
 		return "", errors.WrapInternalf(err, errors.CodeInternal, "failed to marshal the source")
 	}

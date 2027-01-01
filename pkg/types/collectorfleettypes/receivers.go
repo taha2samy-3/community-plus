@@ -2,6 +2,7 @@ package collectorfleettypes
 
 import (
 	"cmp"
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
@@ -58,7 +59,27 @@ const (
 )
 
 func tlsOf(spec SourceSpec) map[string]any {
-	return map[string]any{"insecure": !spec.TLS}
+	tls := map[string]any{"insecure": !spec.TLS}
+	if spec.TLS {
+		if spec.CAFile != "" {
+			tls["ca_file"] = spec.CAFile
+		}
+		if spec.InsecureSkipVerify {
+			tls["insecure_skip_verify"] = true
+		}
+	}
+	return tls
+}
+
+func mergedTargetLabels(spec SourceSpec, target string) map[string]string {
+	perTarget := spec.TargetLabels[target]
+	if len(spec.Labels) == 0 && len(perTarget) == 0 {
+		return nil
+	}
+	merged := make(map[string]string, len(spec.Labels)+len(perTarget))
+	maps.Copy(merged, spec.Labels)
+	maps.Copy(merged, perTarget)
+	return merged
 }
 
 func withLogin(config map[string]any, spec SourceSpec, password string) map[string]any {
@@ -193,7 +214,22 @@ func normalizeReceiver(kind string, spec SourceSpec) (SourceSpec, error) {
 		if out.Targets, err = cleanTargets(definition.address, spec.Targets); err != nil {
 			return SourceSpec{}, err
 		}
-		out.TLS = spec.TLS && definition.address == addressHost
+		supportsTLS := definition.address == addressHost && kind != "memcached"
+		if supportsTLS {
+			if ca := strings.TrimSpace(spec.CAFile); ca != "" {
+				if out.CAFile, err = ValidateSecretPath(ca); err != nil {
+					return SourceSpec{}, err
+				}
+			}
+			out.InsecureSkipVerify = spec.InsecureSkipVerify
+			out.TLS = spec.TLS || out.CAFile != "" || out.InsecureSkipVerify
+		}
+		if out.Labels, err = validateLabelsMap(spec.Labels); err != nil {
+			return SourceSpec{}, err
+		}
+		if out.TargetLabels, err = validateTargetLabels(spec.TargetLabels, out.Targets); err != nil {
+			return SourceSpec{}, err
+		}
 	}
 	if definition.login != "" {
 		out.Username, out.SecretName = strings.TrimSpace(spec.Username), strings.TrimSpace(spec.SecretName)
@@ -330,11 +366,26 @@ func (s ClusterConfigSource) receivers(secretFilePath, platform string) ([]Named
 		}
 		return []NamedProcessor{{Name: "prometheus", Config: map[string]any{"config": map[string]any{"scrape_configs": []any{job}}}}}, nil
 	case SourceKindHTTPCheck:
+		if len(s.Spec.TargetLabels) > 0 {
+			out := make([]NamedProcessor, len(s.Spec.Targets))
+			for i, target := range s.Spec.Targets {
+				recvName := name
+				if i > 0 {
+					recvName += "/" + strconv.Itoa(i+1)
+				}
+				out[i] = NamedProcessor{
+					Name:   recvName,
+					Config: interval(map[string]any{"targets": []any{map[string]any{"endpoint": EscapeCollectorDollar(target), "method": "GET"}}}),
+					Labels: mergedTargetLabels(s.Spec, target),
+				}
+			}
+			return out, nil
+		}
 		var targets []any
 		for _, target := range s.Spec.Targets {
 			targets = append(targets, map[string]any{"endpoint": EscapeCollectorDollar(target), "method": "GET"})
 		}
-		return one(interval(map[string]any{"targets": targets}))
+		return []NamedProcessor{{Name: name, Config: interval(map[string]any{"targets": targets}), Labels: maps.Clone(s.Spec.Labels)}}, nil
 	case SourceKindHostMetrics:
 		return one(interval(hostMetrics(platform)))
 	case SourceKindLogFiles:
@@ -377,7 +428,11 @@ func (s ClusterConfigSource) receivers(secretFilePath, platform string) ([]Named
 	}
 	out := make([]NamedProcessor, len(s.Spec.Targets))
 	for i, target := range s.Spec.Targets {
-		out[i] = NamedProcessor{Name: name, Config: interval(definition.config(s.Spec, target, password))}
+		out[i] = NamedProcessor{
+			Name:   name,
+			Config: interval(definition.config(s.Spec, target, password)),
+			Labels: mergedTargetLabels(s.Spec, target),
+		}
 		if i > 0 {
 			// The name of a source cannot have a slash, so this is never the one of another source.
 			out[i].Name += "/" + strconv.Itoa(i+1)

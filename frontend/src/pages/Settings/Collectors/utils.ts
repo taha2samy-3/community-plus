@@ -110,6 +110,56 @@ export function toLabelsInput(labels?: Record<string, string>): string {
 		.join('\n');
 }
 
+/** One `target key=value, key2=value2` entry on each line. */
+export function parseTargetLabelsInput(
+	raw: string,
+): Record<string, Record<string, string>> {
+	const result: Record<string, Record<string, string>> = {};
+	raw.split('\n').forEach((line) => {
+		const text = line.trim();
+		if (!text) {
+			return;
+		}
+		const match = /^(\S+)\s+(.+)$/.exec(text);
+		if (!match) {
+			throw new Error(`Target label "${text}" must look like target key=value.`);
+		}
+		const [, target, rest] = match;
+		const pairs = rest
+			.split(',')
+			.map((pair) => pair.trim())
+			.filter(Boolean);
+		if (pairs.length === 0) {
+			throw new Error(`Target label "${text}" must look like target key=value.`);
+		}
+		if (!result[target]) {
+			result[target] = {};
+		}
+		pairs.forEach((pair) => {
+			const at = pair.indexOf('=');
+			if (at < 1) {
+				throw new Error(`Label "${pair}" must look like name=value.`);
+			}
+			result[target][pair.slice(0, at).trim()] = pair.slice(at + 1).trim();
+		});
+	});
+	return result;
+}
+
+export function toTargetLabelsInput(
+	targetLabels?: Record<string, Record<string, string>>,
+): string {
+	return Object.entries(targetLabels ?? {})
+		.map(([target, labels]) => {
+			const pairs = Object.entries(labels)
+				.map(([key, value]) => `${key}=${value}`)
+				.join(', ');
+			return pairs ? `${target} ${pairs}` : '';
+		})
+		.filter(Boolean)
+		.join('\n');
+}
+
 export function formatLabels(labels?: Record<string, unknown>): string {
 	const entries = Object.entries(labels ?? {});
 	if (entries.length === 0) {

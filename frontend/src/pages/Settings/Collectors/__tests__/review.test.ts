@@ -13,9 +13,11 @@ import {
 	missingInSource,
 	parseList,
 	summarizeCounts,
+	summarizeSpec,
 	toSourceFormValues,
 	toSourceSpec,
 } from '../sources/form';
+import { parseTargetLabelsInput, toTargetLabelsInput } from '../utils';
 import { source } from './fixtures';
 
 describe('Changes of a version', () => {
@@ -289,5 +291,95 @@ describe('Source form', () => {
 		expect(freeName('host_metrics', ['host-metrics', 'host-metrics-2'])).toBe(
 			'host-metrics-3',
 		);
+	});
+
+	it('sends CA file and skip verify with basic auth and database TLS', () => {
+		const promValues = {
+			...toSourceFormValues(null, ['c1']),
+			kind: 'prometheus' as const,
+			targets: 'api:9090',
+			scheme: 'https' as const,
+			authKind: 'basic' as const,
+			username: 'metrics',
+			secretName: 'prom-pass',
+			caFile: '/etc/signoz-secrets/ca.pem',
+			insecureSkipVerify: true,
+		};
+		expect(toSourceSpec(promValues)).toMatchObject({
+			authKind: 'basic',
+			username: 'metrics',
+			secretName: 'prom-pass',
+			caFile: '/etc/signoz-secrets/ca.pem',
+			insecureSkipVerify: true,
+		});
+
+		const dbValues = {
+			...toSourceFormValues(null, ['c1']),
+			kind: 'postgresql' as const,
+			targets: 'db-1:5432\ndb-2:5432',
+			username: 'metrics',
+			secretName: 'db-pass',
+			tls: true,
+			caFile: '/etc/signoz-secrets/db-ca.pem',
+			insecureSkipVerify: true,
+			labels: 'db.cluster.name=core',
+			targetLabels: 'db-1:5432 db.role=primary\ndb-2:5432 db.role=replica',
+		};
+		expect(toSourceSpec(dbValues)).toStrictEqual({
+			scrapeInterval: '30s',
+			targets: ['db-1:5432', 'db-2:5432'],
+			labels: { 'db.cluster.name': 'core' },
+			targetLabels: {
+				'db-1:5432': { 'db.role': 'primary' },
+				'db-2:5432': { 'db.role': 'replica' },
+			},
+			tls: true,
+			caFile: '/etc/signoz-secrets/db-ca.pem',
+			insecureSkipVerify: true,
+			username: 'metrics',
+			secretName: 'db-pass',
+		});
+	});
+
+	it('round-trips per-target labels with host:port addresses', () => {
+		const parsed = parseTargetLabelsInput(
+			'db-1:5432 db.role=primary, env=prod\ndb-2:5432 db.role=replica',
+		);
+		expect(parsed).toStrictEqual({
+			'db-1:5432': { 'db.role': 'primary', env: 'prod' },
+			'db-2:5432': { 'db.role': 'replica' },
+		});
+		expect(toTargetLabelsInput(parsed)).toBe(
+			'db-1:5432 db.role=primary, env=prod\ndb-2:5432 db.role=replica',
+		);
+	});
+
+	it('supports Kubernetes pod discovery for Prometheus sources', () => {
+		const k8sValues = {
+			...toSourceFormValues(null, ['c1']),
+			name: 'workers',
+			kind: 'prometheus' as const,
+			discoveryMode: 'kubernetes_pods' as const,
+			podNamespaces: 'prod, staging',
+			podSelector: 'app=worker',
+			podPort: '',
+		};
+		expect(missingInSource(k8sValues)).toBe('Enter a pod port name or number');
+		expect(missingInSource({ ...k8sValues, podPort: '9090' })).toBeNull();
+		const spec = toSourceSpec({ ...k8sValues, podPort: '9090' });
+		expect(spec.kubernetesPods).toStrictEqual({
+			namespaces: ['prod', 'staging'],
+			labelSelector: 'app=worker',
+			port: '9090',
+		});
+		expect(spec.targets).toBeUndefined();
+		expect(summarizeSpec({ ...source, spec })).toBe(
+			'Pods :9090 in prod, staging (app=worker)',
+		);
+		const reloaded = toSourceFormValues({ ...source, spec }, []);
+		expect(reloaded.discoveryMode).toBe('kubernetes_pods');
+		expect(reloaded.podPort).toBe('9090');
+		expect(reloaded.podNamespaces).toBe('prod, staging');
+		expect(reloaded.podSelector).toBe('app=worker');
 	});
 });

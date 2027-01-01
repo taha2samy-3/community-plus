@@ -29,11 +29,12 @@ const (
 	storageDirectory = "${env:SIGNOZ_STORAGE_DIR:-/var/lib/otelcol/supervisor/queue}"
 	queueBytes       = 512 << 20
 
-	machinePipelines = "forward/machine"
-	sampledPipeline  = "forward/sampled"
-	requestCounter   = "span_metrics/requests"
-	traceBalancer    = "load_balancing/traces"
-	traceReceiver    = "otlp/traces"
+	machinePipelines     = "forward/machine"
+	sourceLabelPipelines = "forward/source_labels"
+	sampledPipeline      = "forward/sampled"
+	requestCounter       = "span_metrics/requests"
+	traceBalancer        = "load_balancing/traces"
+	traceReceiver        = "otlp/traces"
 )
 
 type collectorRole struct {
@@ -210,10 +211,15 @@ func buildRoleConfig(role collectorRole, cluster CollectorCluster, sources []Clu
 func (c *roleConfig) addSources(sources []ClusterConfigSource, secretFiles map[string]string) (map[string][]string, error) {
 	out := map[string][]string{PipelineSignalMetrics: {"otlp"}, PipelineSignalLogs: {"otlp"}, PipelineSignalTraces: {"otlp"}}
 	machine := map[string][]string{}
+	labeledSignals := map[string]bool{}
 	var jobs []any
 	for _, source := range sources {
-		definition := receiverKinds[SourceKindOf(source.Kind)]
+		kind := SourceKindOf(source.Kind)
+		definition := receiverKinds[kind]
 		if !c.role.reads(definition) {
+			continue
+		}
+		if kind == SourceKindPrometheus && source.Spec.KubernetesPods != nil && len(source.Spec.Targets) == 0 && !c.role.isKubernetes() {
 			continue
 		}
 		receivers, err := source.receivers(secretFiles[source.Spec.SecretName], c.role.platform)
@@ -228,10 +234,20 @@ func (c *roleConfig) addSources(sources []ClusterConfigSource, secretFiles map[s
 			c.receivers[receiver.Name] = receiver.Config
 			if definition.runs == runsOnMachine {
 				machine[definition.signal] = append(machine[definition.signal], receiver.Name)
+			} else if len(receiver.Labels) > 0 {
+				procName := sourceLabelProcessorName(receiver.Name)
+				c.processors[procName] = map[string]any{"attributes": sortedUpsertAttributes(receiver.Labels)}
+				c.connectors[sourceLabelPipelines] = map[string]any{}
+				safe := strings.ReplaceAll(receiver.Name, "/", "_")
+				c.pipeline(definition.signal+"/source_"+safe, []string{receiver.Name}, []string{"memory_limiter", procName}, []string{sourceLabelPipelines})
+				labeledSignals[definition.signal] = true
 			} else {
 				out[definition.signal] = append(out[definition.signal], receiver.Name)
 			}
 		}
+	}
+	for signal := range labeledSignals {
+		out[signal] = append(out[signal], sourceLabelPipelines)
 	}
 	if len(jobs) > 0 {
 		c.receivers["prometheus"] = map[string]any{"config": map[string]any{"scrape_configs": jobs}}

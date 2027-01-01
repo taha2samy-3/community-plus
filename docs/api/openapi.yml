@@ -3364,6 +3364,17 @@ components:
         yaml:
           type: string
       type: object
+    CollectorfleettypesKubernetesPodDiscovery:
+      properties:
+        labelSelector:
+          type: string
+        namespaces:
+          items:
+            type: string
+          type: array
+        port:
+          type: string
+      type: object
     CollectorfleettypesMissingCluster:
       properties:
         canCreate:
@@ -3952,8 +3963,12 @@ components:
           type: array
         fromStart:
           type: boolean
+        insecureSkipVerify:
+          type: boolean
         keyFile:
           type: string
+        kubernetesPods:
+          $ref: '#/components/schemas/CollectorfleettypesKubernetesPodDiscovery'
         labels:
           additionalProperties:
             type: string
@@ -3978,6 +3993,12 @@ components:
           type: string
         secretName:
           type: string
+        targetLabels:
+          additionalProperties:
+            additionalProperties:
+              type: string
+            type: object
+          type: object
         targets:
           items:
             type: string

@@ -32,6 +32,7 @@ export interface SourceFormValues {
 	scheme: NonNullable<SourceSpec['scheme']>;
 	scrapeInterval: string;
 	labels: string;
+	targetLabels: string;
 	authKind: PrometheusAuthKind;
 	secretName: string;
 	username: string;
@@ -41,8 +42,13 @@ export interface SourceFormValues {
 	certFile: string;
 	keyFile: string;
 	tls: boolean;
+	insecureSkipVerify: boolean;
 	databases: string;
 	excludeDatabases: string;
+	discoveryMode: 'static' | 'kubernetes_pods';
+	podNamespaces: string;
+	podSelector: string;
+	podPort: string;
 	paths: string;
 	excludePaths: string;
 	lineStart: string;

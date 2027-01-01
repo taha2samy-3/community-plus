@@ -96,6 +96,12 @@ export type SourceKind =
 	| 'nginx'
 	| 'apache';
 
+export interface KubernetesPodDiscovery {
+	namespaces?: string[];
+	labelSelector?: string;
+	port?: string;
+}
+
 /** Each kind of source uses some of these. */
 export interface SourceSpec {
 	targets?: string[];
@@ -112,9 +118,12 @@ export interface SourceSpec {
 	certFile?: string;
 	keyFile?: string;
 	labels?: Record<string, string>;
+	targetLabels?: Record<string, Record<string, string>>;
 	tls?: boolean;
+	insecureSkipVerify?: boolean;
 	databases?: string[];
 	excludeDatabases?: string[];
+	kubernetesPods?: KubernetesPodDiscovery;
 	paths?: string[];
 	excludePaths?: string[];
 	lineStart?: string;

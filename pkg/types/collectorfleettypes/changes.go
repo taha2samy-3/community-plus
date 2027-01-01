@@ -207,6 +207,9 @@ func readVersion(version CollectorConfigVersion) (versionContent, error) {
 					source = first
 				}
 				add(source, role, name, receiver)
+				if proc, ok := config.Processors[sourceLabelProcessorName(name)]; ok {
+					add(source, role, sourceLabelProcessorName(name), proc)
+				}
 			}
 		}
 		if cluster, ok := config.Processors[clusterProcessorName]; ok {
