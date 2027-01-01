@@ -97,4 +97,17 @@ describe('getRoutes for an unblocked workspace', () => {
 			expect(routeKeys(role as ROLES, false)).toContain(ROUTES.ORG_SETTINGS);
 		},
 	);
+
+	it.each([USER_ROLES.ADMIN, USER_ROLES.EDITOR, USER_ROLES.VIEWER])(
+		'shows Collectors to %s in an unblocked workspace',
+		(role) => {
+			expect(routeKeys(role as ROLES, false)).toContain(ROUTES.COLLECTORS);
+		},
+	);
+
+	it('hides Collectors when the workspace is blocked', () => {
+		expect(routeKeys(USER_ROLES.ADMIN as ROLES, true)).not.toContain(
+			ROUTES.COLLECTORS,
+		);
+	});
 });

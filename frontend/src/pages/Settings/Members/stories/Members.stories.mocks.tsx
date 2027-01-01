@@ -123,6 +123,13 @@ export const membersMocks = defineStoryMocks({
 			options: MUTATION_OUTCOMES,
 			value: 'success',
 		}),
+		twoFactorRemoval: choiceControl<MutationOutcome>('Two-factor removal', {
+			group: DRAWER,
+			description:
+				'How the DELETE behind "Remove Two-Factor" answers. `success` raises the "Two-factor authentication removed" toast, `loading` leaves the button busy, `error` opens the error modal.',
+			options: MUTATION_OUTCOMES,
+			value: 'success',
+		}),
 		resetLink: choiceControl<ResetLinkOutcome>('Generating a link', {
 			group: DRAWER,
 			description:
@@ -192,6 +199,11 @@ export const membersMocks = defineStoryMocks({
 		rest.delete(
 			'http://localhost/api/v2/users/:id',
 			mutationResolver(values.memberDelete),
+		),
+
+		rest.delete(
+			'http://localhost/api/v2/users/:id/factor_totp',
+			mutationResolver(values.twoFactorRemoval),
 		),
 
 		rest.post(
