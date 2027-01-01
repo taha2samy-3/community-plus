@@ -12,6 +12,7 @@ import http.server
 import json
 import os
 import pathlib
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -176,9 +177,10 @@ def main():
             raise SystemExit("the pipelines did not change the data")
         print("ok: pipelines", flush=True)
 
-        broken = spec | {"authKind": "mtls", "scheme": "https", "caFile": "/etc/signoz-secrets/missing.pem"}
-        broken.pop("secretName")
-        call("POST", f"{api}/sources", {"kind": "prometheus", "name": "broken", "enabled": True, "clusterIds": [cluster["id"]], "spec": broken})
+        call("POST", f"{api}/sources", {"kind": "prometheus", "name": "broken", "enabled": True, "clusterIds": [cluster["id"]], "spec": spec | {"targets": ["broken:1"]}})
+        # The server rejects every setting that is known to stop a collector.
+        with sqlite3.connect(work / "signoz.db") as db:
+            db.execute("UPDATE collector_source SET spec = replace(spec, 'broken:1', 'http://broken/')")
         call("POST", f"{cluster_url}/apply")
         wait_for("broken settings failed", lambda: call("GET", cluster_url)["configState"] == "failed")
         wait_for("collector works again", lambda: call("GET", cluster_url)["state"] == "connected")
