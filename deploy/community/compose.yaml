@@ -35,7 +35,7 @@ services:
     <<: *common
     image: ${IMAGE:-ghcr.io/taha2samy-3/community-plus}:${VERSION:-latest}
     ports:
-      - "${PORT:-8080}:8080"
+      - "${LISTEN_ADDRESS:-127.0.0.1}:${PORT:-8080}:8080"
     environment:
       SIGNOZ_GLOBAL_EXTERNAL__URL: ${EXTERNAL_URL:-http://localhost:8080}
       SIGNOZ_ALERTMANAGER_PROVIDER: signoz
@@ -74,8 +74,8 @@ services:
         --copy-path=/var/tmp/collector-config.yaml
     environment: *collector-env
     ports:
-      - "4317:4317" # OTLP over gRPC
-      - "4318:4318" # OTLP over HTTP
+      - "${OTLP_LISTEN_ADDRESS:-127.0.0.1}:4317:4317" # OTLP over gRPC
+      - "${OTLP_LISTEN_ADDRESS:-127.0.0.1}:4318:4318" # OTLP over HTTP
     configs:
       - source: collector
         target: /etc/otel-collector-config.yaml

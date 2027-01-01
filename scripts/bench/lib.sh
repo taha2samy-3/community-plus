@@ -27,6 +27,8 @@ start_server() {
   local begin
   begin=$(date +%s%3N)
   env "${web[@]}" \
+    SIGNOZ_APISERVER_ADDRESS=127.0.0.1:8080 \
+    SIGNOZ_PPROF_ADDRESS=127.0.0.1:6060 \
     SIGNOZ_SQLSTORE_SQLITE_PATH="$2/signoz.db" \
     SIGNOZ_TOKENIZER_JWT_SECRET=benchmark \
     SIGNOZ_ALERTMANAGER_PROVIDER=signoz \

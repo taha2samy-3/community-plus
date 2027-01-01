@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -36,7 +37,12 @@ const (
 var (
 	services = []string{"frontend", "checkout", "payment", "cart", "catalog", "shipping", "email", "auth", "search", "recommendation", "ads", "inventory"}
 	routes   = []string{"/api/orders", "/api/orders/{id}", "/api/cart", "/api/products", "/api/products/{id}", "/api/login", "/api/search", "/health"}
-	levels   = []struct {
+	tables   = map[string]string{
+		"traces":  "signoz_traces.distributed_signoz_index_v3",
+		"logs":    "signoz_logs.distributed_logs_v2",
+		"metrics": "signoz_metrics.distributed_samples_v4",
+	}
+	levels = []struct {
 		text   string
 		number logspb.SeverityNumber
 	}{
@@ -50,11 +56,17 @@ var (
 )
 
 type seeder struct {
-	rng        *rand.Rand
+	rng *rand.Rand
+	// run marks the records of this seed.
+	run        uint32
 	start, end time.Time
 	otlp       string
 	clickhouse string
+	// patience is how long the number of stored records may stand still.
+	patience time.Duration
 }
+
+var otlpClient = &http.Client{Timeout: time.Minute}
 
 func seed(args []string) error {
 	fs := flag.NewFlagSet("seed", flag.ExitOnError)
@@ -68,29 +80,43 @@ func seed(args []string) error {
 		return err
 	}
 
+	if *traces < 1 || *logs < 0 || *pods < 0 {
+		return errors.New("-traces must be at least 1, and -logs and -pods at least 0")
+	}
+
 	// The data ends a few minutes ago, so that no query depends on the current time.
 	end := time.Now().Add(-5 * time.Minute).Truncate(time.Minute)
 	s := &seeder{
 		rng:        rand.New(rand.NewSource(1)),
+		run:        rand.Uint32(),
 		start:      end.Add(-window),
 		end:        end,
 		otlp:       *otlp,
 		clickhouse: *clickhouse,
+		patience:   30 * time.Second,
 	}
-	m := manifest{StartMs: s.start.UnixMilli(), EndMs: end.UnixMilli(), Ingestion: map[string]ingest{}}
+	size := [3]int{*traces, *logs, *pods}
+	if s.isStored(*out, size) {
+		fmt.Println("the data of", *out, "is still stored")
+		return nil
+	}
+	if err := s.checkEmpty(); err != nil {
+		return err
+	}
+	m := manifest{Size: size, Run: s.run, StartMs: s.start.UnixMilli(), EndMs: end.UnixMilli(), Ingestion: map[string]ingest{}}
 
 	spanBatches, small, large := s.traces(*traces)
 	m.SmallTraceID, m.LargeTraceID = small, large
 
 	for _, signal := range []struct {
-		name, path, table string
-		batches           []batch
+		name, path string
+		batches    []batch
 	}{
-		{"traces", "/v1/traces", "signoz_traces.distributed_signoz_index_v3", spanBatches},
-		{"logs", "/v1/logs", "signoz_logs.distributed_logs_v2", s.logs(*logs)},
-		{"metrics", "/v1/metrics", "signoz_metrics.distributed_samples_v4", s.metrics(*pods)},
+		{"traces", "/v1/traces", spanBatches},
+		{"logs", "/v1/logs", s.logs(*logs)},
+		{"metrics", "/v1/metrics", s.metrics(*pods)},
 	} {
-		result, err := s.send(signal.path, signal.table, signal.batches)
+		result, err := s.send(signal.path, signal.name, signal.batches)
 		if err != nil {
 			return fmt.Errorf("%s: %w", signal.name, err)
 		}
@@ -116,9 +142,43 @@ type batch struct {
 	records int
 }
 
-// send posts the batches and waits until ClickHouse has stored all records, or
-// until the number of stored records stops growing.
-func (s *seeder) send(path, table string, batches []batch) (ingest, error) {
+// isStored tells whether ClickHouse still has all data of a manifest of the same size.
+func (s *seeder) isStored(path string, size [3]int) bool {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	var m manifest
+	if json.Unmarshal(raw, &m) != nil || m.Size != size {
+		return false
+	}
+	for signal := range tables {
+		stored, err := s.count(signal, m.Run)
+		if err != nil || stored < m.Ingestion[signal].Sent {
+			return false
+		}
+	}
+	return true
+}
+
+// checkEmpty keeps the data of one seed apart from any other, which the queries of the
+// benchmark cannot.
+func (s *seeder) checkEmpty() error {
+	for _, signal := range []string{"traces", "logs"} {
+		text, err := s.query("SELECT count() FROM " + tables[signal])
+		if err != nil {
+			return err
+		}
+		if text != "0" {
+			return fmt.Errorf("the storage already has %s rows of %s from another seed; remove it first: docker compose -f scripts/bench/stack/compose.yaml down -v", text, signal)
+		}
+	}
+	return nil
+}
+
+// send posts the batches and waits until ClickHouse has stored all records. It fails
+// when records are missing, because the results would describe other data.
+func (s *seeder) send(path, signal string, batches []batch) (ingest, error) {
 	var result ingest
 	var failed atomic.Int64
 	queue := make(chan batch)
@@ -144,9 +204,13 @@ func (s *seeder) send(path, table string, batches []batch) (ingest, error) {
 	close(queue)
 	wg.Wait()
 
+	if result.Errors = failed.Load(); result.Errors > 0 {
+		return result, fmt.Errorf("%d of %d batches failed", result.Errors, len(batches))
+	}
+
 	lastGrowth := time.Now()
-	for result.Stored < result.Sent && time.Since(lastGrowth) < 30*time.Second {
-		stored, err := s.count(table)
+	for result.Stored < result.Sent && time.Since(lastGrowth) < s.patience {
+		stored, err := s.count(signal, s.run)
 		if err != nil {
 			return result, err
 		}
@@ -156,9 +220,11 @@ func (s *seeder) send(path, table string, batches []batch) (ingest, error) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
+	if result.Stored < result.Sent {
+		return result, fmt.Errorf("only %d of %d records were stored", result.Stored, result.Sent)
+	}
 	result.Seconds = lastGrowth.Sub(started).Seconds()
 	result.PerSec = float64(result.Stored) / result.Seconds
-	result.Errors = failed.Load()
 	return result, nil
 }
 
@@ -181,7 +247,7 @@ func (s *seeder) post(path string, message proto.Message) error {
 	}
 	request.Header.Set("Content-Type", "application/x-protobuf")
 	request.Header.Set("Content-Encoding", "gzip")
-	response, err := http.DefaultClient.Do(request)
+	response, err := otlpClient.Do(request)
 	if err != nil {
 		return err
 	}
@@ -194,8 +260,13 @@ func (s *seeder) post(path string, message proto.Message) error {
 	return err
 }
 
-func (s *seeder) count(table string) (int64, error) {
-	text, err := s.query("SELECT count() FROM " + table)
+// count returns the stored records of one seed. Others can arrive at the same time.
+func (s *seeder) count(signal string, run uint32) (int64, error) {
+	own := fmt.Sprintf("startsWith(trace_id, '%08x')", run)
+	if signal == "metrics" {
+		own = fmt.Sprintf("env = '%s'", environment(run))
+	}
+	text, err := s.query("SELECT count() FROM " + tables[signal] + " WHERE " + own)
 	if err != nil {
 		return 0, err
 	}
@@ -259,7 +330,7 @@ func (s *seeder) traces(n int) (batches []batch, small, large string) {
 		for _, service := range services {
 			if spans := byService[service]; len(spans) > 0 {
 				data.ResourceSpans = append(data.ResourceSpans, &tracepb.ResourceSpans{
-					Resource:   resource(service, 0),
+					Resource:   s.resource(service, 0),
 					ScopeSpans: []*tracepb.ScopeSpans{{Scope: scope(), Spans: spans}},
 				})
 			}
@@ -287,7 +358,7 @@ func (s *seeder) traces(n int) (batches []batch, small, large string) {
 
 // trace emits a call tree with the given number of spans and returns its ID.
 func (s *seeder) trace(size int, add func(string, *tracepb.Span)) string {
-	traceID := s.id(16)
+	traceID := s.traceID()
 	type node struct {
 		id      []byte
 		service int
@@ -358,7 +429,7 @@ func (s *seeder) trace(size int, add func(string, *tracepb.Span)) string {
 }
 
 func (s *seeder) logs(n int) (batches []batch) {
-	step := int64(window) / int64(n)
+	step := int64(window) / int64(max(n, 1))
 	for from := 0; from < n; from += batchRecords {
 		count := min(batchRecords, n-from)
 		byService := map[string][]*logspb.LogRecord{}
@@ -386,7 +457,7 @@ func (s *seeder) logs(n int) (batches []batch) {
 				SeverityText:         level.text,
 				SeverityNumber:       level.number,
 				Body:                 &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: body}},
-				TraceId:              s.id(16),
+				TraceId:              s.traceID(),
 				SpanId:               s.id(8),
 				Attributes: []*commonpb.KeyValue{
 					str("http.route", routes[s.rng.Intn(len(routes))]),
@@ -399,7 +470,7 @@ func (s *seeder) logs(n int) (batches []batch) {
 		for _, service := range services {
 			if records := byService[service]; len(records) > 0 {
 				data.ResourceLogs = append(data.ResourceLogs, &logspb.ResourceLogs{
-					Resource:  resource(service, s.rng.Intn(5)),
+					Resource:  s.resource(service, s.rng.Intn(5)),
 					ScopeLogs: []*logspb.ScopeLogs{{Scope: scope(), LogRecords: records}},
 				})
 			}
@@ -444,7 +515,7 @@ func (s *seeder) metrics(pods int) (batches []batch) {
 		}
 
 		batches = append(batches, batch{&metricspb.MetricsData{ResourceMetrics: []*metricspb.ResourceMetrics{{
-			Resource: resource(service, pod),
+			Resource: s.resource(service, pod),
 			ScopeMetrics: []*metricspb.ScopeMetrics{{Scope: scope(), Metrics: []*metricspb.Metric{
 				{
 					Name: "bench.cpu.utilization",
@@ -473,10 +544,20 @@ func (s *seeder) id(size int) []byte {
 	return raw[:size]
 }
 
-func resource(service string, pod int) *resourcepb.Resource {
+func (s *seeder) traceID() []byte {
+	id := s.id(16)
+	binary.BigEndian.PutUint32(id, s.run)
+	return id
+}
+
+func environment(run uint32) string {
+	return fmt.Sprintf("bench-%08x", run)
+}
+
+func (s *seeder) resource(service string, pod int) *resourcepb.Resource {
 	return &resourcepb.Resource{Attributes: []*commonpb.KeyValue{
 		str("service.name", service),
-		str("deployment.environment", "bench"),
+		str("deployment.environment", environment(s.run)),
 		str("k8s.pod.name", service+"-"+strconv.Itoa(pod)),
 		str("k8s.namespace.name", "shop"),
 	}}
