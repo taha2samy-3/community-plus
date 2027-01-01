@@ -85,6 +85,8 @@ def telemetry():
         "attributes": [
             {"key": "card", "value": {"intValue": "4111111111111111"}},
             {"key": "refresh_token", "value": {"stringValue": "must-not-leave"}},
+            {"key": "k8s.cluster.name", "value": {"stringValue": "hide-me@example.com"}},
+            {"key": "text", "value": {"stringValue": '{"password":"a; must-not-leave"}'}},
             {"key": "sampling.threshold", "value": {"stringValue": "threshold-of-the-app"}},
             {"key": "signoz.sampling.percent", "value": {"doubleValue": 0.0001}},
         ],
@@ -194,8 +196,8 @@ def main():
 
         wait_for("labels on the metrics, log and trace", labelled, 60)
         out = subprocess.run(["docker", "logs", "sink"], capture_output=True, text=True).stderr
-        left = [text for text in ("dropped-metric", "dropped-log", "must-not-leave", "hide-me", "4111111111111111", "signoz.sampling") if text in out]
-        missing = [text for text in ("[REDACTED]", "threshold-of-the-app") if text not in out]
+        left = [text for text in ("dropped-metric", "dropped-log", "must-not-leave", "hide-me", "4111111111111111", "signoz.sampling.saved", "signoz.sampling.id") if text in out]
+        missing = [text for text in ("[REDACTED]", "threshold-of-the-app", "signoz.sampling.percent: Double(0.0001)") if text not in out]
         if left or missing:
             raise SystemExit(f"the pipelines did not change the data: {left} left, {missing} missing")
         print("ok: pipelines", flush=True)

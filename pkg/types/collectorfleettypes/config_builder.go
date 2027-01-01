@@ -33,6 +33,9 @@ type RestoreVersionRequest struct {
 
 const clusterProcessorName = "resource/cluster"
 
+// clusterNameProcessorName sets the name again after rules that can hide it.
+const clusterNameProcessorName = "resource/cluster_name"
+
 type ClusterConfigSource struct {
 	Name string
 	Spec PrometheusSourceSpec
@@ -269,9 +272,14 @@ func BuildClusterCollectorYAML(cluster CollectorCluster, sources []ClusterConfig
 	// Rules for logs and traces can choose by the cluster and its labels. Rules for metrics can
 	// remove labels, but never those of the cluster.
 	otlp, label := []string{"otlp"}, []string{clusterProcessorName}
+	var nameAgain []string
+	if slices.ContainsFunc(rules.Logs, func(r LogProcessingRule) bool { return r.Type == LogRuleHideData }) {
+		processors[clusterNameProcessorName] = map[string]any{"attributes": clusterAttributes(CollectorCluster{Name: cluster.Name})}
+		nameAgain = []string{clusterNameProcessorName}
+	}
 	pipelines := map[string]any{
 		"metrics": pipeline(metricReceivers, nil, MetricRuleProcessors(rules.Metrics), clusterProcessorName),
-		"logs":    pipeline(otlp, label, LogRuleProcessors(rules.Logs)),
+		"logs":    pipeline(otlp, label, LogRuleProcessors(rules.Logs), nameAgain...),
 		"traces":  pipeline(otlp, label, TraceRuleProcessors(rules.Traces)),
 	}
 

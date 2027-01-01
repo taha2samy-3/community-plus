@@ -59,10 +59,15 @@ func TestHideLogData(t *testing.T) {
 	assert.Equal(t, map[string]string{"db.password": logDataMask, "k8s.cluster.name": "token=a"}, after.Resource)
 
 	for text, want := range map[string]string{
-		`refresh_token=abc next`:            "**** next",
-		`{"client_secret": "abc", "n": 1}`:  `{"****", "n": 1}`,
-		`Authorization: Basic dXNlcjpwYXNz`: "****",
-		`used 5 tokens: fine`:               `used 5 tokens: fine`,
+		`refresh_token=abc next`:              "**** next",
+		`{"client_secret": "abc", "n": 1}`:    `{****, "n": 1}`,
+		`{"password":"a b,c;d&e \" f","n":1}`: `{****,"n":1}`,
+		`password='a b, c' next`:              `**** next`,
+		`token="cut off`:                      `****`,
+		`{"m":"{\"token\":\"a b\"}"}`:         `{"m":"{\****}"}`,
+		`a=1&token=abc&b=2`:                   `a=1&****&b=2`,
+		`Authorization: Basic dXNlcjpwYXNz`:   "****",
+		`used 5 tokens: fine`:                 `used 5 tokens: fine`,
 	} {
 		after, _ := hideLogData(LogSample{Body: text}, rules)
 		assert.Equal(t, want, after.Body)

@@ -37,6 +37,9 @@ const (
 // logSeverities are the first numbers of the OpenTelemetry severity ranges.
 var logSeverities = map[string]int{"DEBUG": 5, "INFO": 9, "WARN": 13, "ERROR": 17}
 
+// A value up to its closing quote, which JSON inside of a text escapes, or up to a separator.
+const logSecretValue = `\\*["']?\s*[:=]\s*(?:"(?:[^"\\]|\\[\s\S])*"?|'(?:[^'\\]|\\[\s\S])*'?|\\+"[^"]*"?|(?:(?:basic|bearer|digest|token)\s+)?[^\s"',;&]+)`
+
 var logDataPatterns = map[string][]string{
 	LogDataEmail: {`[\w.+-]+@[\w-]+(?:\.[\w-]+)+`},
 	LogDataCard: {
@@ -47,8 +50,7 @@ var logDataPatterns = map[string][]string{
 	LogDataSecret: {
 		`\beyJ[\w-]+\.[\w-]+\.[\w-]*`,
 		`(?i)\bbearer\s+[\w.~+/=-]+`,
-		`(?i)\bauthorization["']?\s*[:=]\s*["']?(?:[a-z]+\s+)?[^\s"',;&]+`,
-		`(?i)[\w.-]*(?:password|passwd|pwd|secret|token|(?:api|access|private)[_-]?key)["']?\s*[:=]\s*["']?[^\s"',;&]+`,
+		`(?i)["']?[\w.-]*(?:password|passwd|pwd|secret|token|authorization|(?:api|access|private)[_-]?key)` + logSecretValue,
 	},
 }
 
@@ -425,7 +427,7 @@ func LogRuleProcessors(rules []LogProcessingRule) []NamedProcessor {
 	}
 	processors = append(processors, transformProcessor("transform/logs", "log_statements", redactions)...)
 	if len(values) > 0 {
-		config := map[string]any{"allow_all_keys": true, "blocked_values": values, "redact_all_types": true, "ignored_keys": []string{clusterNameAttribute}, "summary": "silent"}
+		config := map[string]any{"allow_all_keys": true, "blocked_values": values, "redact_all_types": true, "summary": "silent"}
 		if len(keys) > 0 {
 			config["blocked_key_patterns"] = keys
 		}
