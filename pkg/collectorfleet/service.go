@@ -400,13 +400,9 @@ func (s *service) renderClusterConfig(ctx context.Context, cluster collectorflee
 	if err != nil {
 		return nil, err
 	}
-	version := &collectorfleettypes.CollectorConfigVersion{ClusterID: cluster.ID, YAML: yamlStr, Hash: hash, Pipelines: map[string]string{}}
-	for _, pipeline := range pipelines {
-		if pipeline.RunsIn(cluster.ID) {
-			version.Pipelines[pipeline.ID.StringValue()] = pipeline.Revision()
-		}
-	}
-	return version, nil
+	return &collectorfleettypes.CollectorConfigVersion{
+		ClusterID: cluster.ID, YAML: yamlStr, Hash: hash, Pipelines: collectorfleettypes.SnapshotPipelines(pipelines, cluster.ID),
+	}, nil
 }
 
 func (s *service) ApplyClusterConfig(ctx context.Context, orgID valuer.UUID, userID string, clusterID valuer.UUID) (*collectorfleettypes.GettableConfigVersion, error) {

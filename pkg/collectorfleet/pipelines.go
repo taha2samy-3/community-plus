@@ -135,6 +135,11 @@ func (s *service) describePipelines(ctx context.Context, orgID valuer.UUID, pipe
 	if err != nil {
 		return nil, err
 	}
+	// The order counts, so the status of one pipeline depends on the others.
+	saved, err := s.store.ListPipelines(ctx, orgID, "")
+	if err != nil {
+		return nil, err
+	}
 	rollouts := make([]collectorfleettypes.PipelineRollout, len(clusters))
 	known := make(map[string]struct{}, len(clusters))
 	for i, cluster := range clusters {
@@ -142,6 +147,7 @@ func (s *service) describePipelines(ctx context.Context, orgID valuer.UUID, pipe
 		if rollouts[i], err = s.pipelineRollout(ctx, cluster); err != nil {
 			return nil, err
 		}
+		rollouts[i].Pipelines = saved
 	}
 	for i, pipeline := range pipelines {
 		used := []collectorfleettypes.PipelineClusterStatus{}

@@ -73,7 +73,7 @@ func TestCollectorPipeline_StatusIn(t *testing.T) {
 	edited := pipeline
 	edited.Rules = "[2]"
 	with := func(p CollectorPipeline) *CollectorConfigVersion {
-		return &CollectorConfigVersion{Pipelines: map[string]string{p.ID.StringValue(): p.Revision()}}
+		return &CollectorConfigVersion{Pipelines: map[string]string{p.ID.StringValue(): "0:" + p.Revision()}}
 	}
 	without := &CollectorConfigVersion{}
 
