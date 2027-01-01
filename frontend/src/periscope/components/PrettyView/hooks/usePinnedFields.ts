@@ -29,6 +29,8 @@ function saveToStorage(storageKey: string, keys: string[]): void {
 
 export interface PinnedEntry {
 	serializedKey: string;
+	/** Key of the entry in `pinnedData`. */
+	dataKey: string;
 	displayKey: string;
 	forwardPath: (string | number)[];
 	value: unknown;
@@ -39,7 +41,7 @@ export interface UsePinnedFieldsReturn {
 	togglePin: (forwardPath: (string | number)[]) => void;
 	pinnedEntries: PinnedEntry[];
 	pinnedData: AnyRecord;
-	displayKeyToForwardPath: Record<string, (string | number)[]>;
+	pinnedByDataKey: Map<string, PinnedEntry>;
 }
 
 export interface UsePinnedFieldsOptions {
@@ -122,8 +124,9 @@ function usePinnedFields(
 		[pinnedSerializedKeys],
 	);
 
-	const pinnedEntries = useMemo(
-		(): PinnedEntry[] =>
+	const pinnedEntries = useMemo((): PinnedEntry[] => {
+		const usedKeys = new Set<string>();
+		return (
 			Array.from(pinnedSerializedKeys)
 				.map((serializedKey) => {
 					const forwardPath = deserializeKeyPath(serializedKey);
@@ -140,27 +143,31 @@ function usePinnedFields(
 					};
 				})
 				.filter(
-					(entry): entry is PinnedEntry =>
+					(entry): entry is Omit<PinnedEntry, 'dataKey'> =>
 						entry !== null && entry.value !== undefined,
-				),
-		[pinnedSerializedKeys, data],
-	);
+				)
+				// The key `a.b` and the key `b` in `a` have the same display key.
+				.map((entry) => {
+					const dataKey = usedKeys.has(entry.displayKey)
+						? entry.serializedKey
+						: entry.displayKey;
+					usedKeys.add(dataKey);
+					return { ...entry, dataKey };
+				})
+		);
+	}, [pinnedSerializedKeys, data]);
 
-	// Flat object for the pinned JSONTree — use display key as the object key
+	// Flat object for the pinned JSONTree
 	const pinnedData = useMemo(
 		() =>
 			Object.fromEntries(
-				pinnedEntries.map((entry) => [entry.displayKey, entry.value]),
+				pinnedEntries.map((entry) => [entry.dataKey, entry.value]),
 			),
 		[pinnedEntries],
 	);
 
-	// Map from display key to original forward path — for unpin from pinned tree
-	const displayKeyToForwardPath = useMemo(
-		(): Record<string, (string | number)[]> =>
-			Object.fromEntries(
-				pinnedEntries.map((entry) => [entry.displayKey, entry.forwardPath]),
-			),
+	const pinnedByDataKey = useMemo(
+		() => new Map(pinnedEntries.map((entry) => [entry.dataKey, entry])),
 		[pinnedEntries],
 	);
 
@@ -169,7 +176,7 @@ function usePinnedFields(
 		togglePin,
 		pinnedEntries,
 		pinnedData,
-		displayKeyToForwardPath,
+		pinnedByDataKey,
 	};
 }
 

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCopyToClipboard } from 'react-use';
 import { Button } from '@signozhq/ui/button';
+import { toast } from '@signozhq/ui/toast';
 
 import { getCollapsedText, getSanitizedLogBody } from './utils';
 
@@ -23,7 +24,7 @@ function LogTextValue({
 }: LogTextValueProps): JSX.Element {
 	const [isExpanded, setIsExpanded] = useState(false);
 	const [isCopied, setIsCopied] = useState(false);
-	const [, copyToClipboard] = useCopyToClipboard();
+	const [copyState, copyToClipboard] = useCopyToClipboard();
 	const resetTimerRef = useRef<number>();
 	const collapsedText = useMemo(() => getCollapsedText(text), [text]);
 	const isCollapsible = collapsedText !== text;
@@ -36,15 +37,24 @@ function LogTextValue({
 		[],
 	);
 
-	const handleCopy = (): void => {
-		copyToClipboard(text);
+	useEffect(() => {
+		if (copyState.error) {
+			toast.danger('Could not copy the value', { position: 'top-right' });
+			return;
+		}
+		// Without clipboard access the user gets a prompt to copy by hand.
+		if (!copyState.value || !copyState.noUserInteraction) {
+			return;
+		}
 		setIsCopied(true);
 		window.clearTimeout(resetTimerRef.current);
 		resetTimerRef.current = window.setTimeout(
 			() => setIsCopied(false),
 			COPIED_RESET_MS,
 		);
-	};
+	}, [copyState]);
+
+	const handleCopy = (): void => copyToClipboard(text);
 
 	const html = useMemo(
 		() =>

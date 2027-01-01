@@ -84,16 +84,14 @@ function PrettyView({
 	const isDarkMode = useIsDarkMode();
 	const [, setCopy] = useCopyToClipboard();
 	const { searchQuery, setSearchQuery, filteredData } = useSearchFilter(data);
-	const {
-		isPinned,
-		togglePin,
-		pinnedEntries,
-		pinnedData,
-		displayKeyToForwardPath,
-	} = usePinnedFields(data, drawerKey, {
-		value: pinnedFieldsValue,
-		onChange: onPinnedFieldsChange,
-	});
+	const { isPinned, togglePin, pinnedData, pinnedByDataKey } = usePinnedFields(
+		data,
+		drawerKey,
+		{
+			value: pinnedFieldsValue,
+			onChange: onPinnedFieldsChange,
+		},
+	);
 
 	const filteredPinnedData = useMemo(() => {
 		const trimmed = searchQuery.trim();
@@ -280,32 +278,54 @@ function PrettyView({
 		[renderWithActions],
 	);
 
+	const renderLeaf = useCallback(
+		(
+			valueAsString: unknown,
+			value: unknown,
+			keyPath: readonly (string | number)[],
+		): React.ReactNode =>
+			renderWithActions({
+				content: renderLeafValue?.(value, keyPath) ?? String(valueAsString),
+				fieldKey: keyPathToDisplayString(keyPath),
+				fieldKeyPath: keyPathToForward(keyPath),
+				value,
+				isNested: typeof value === 'object' && value !== null,
+			}),
+		[renderWithActions, renderLeafValue],
+	);
+
 	const valueRenderer = useCallback(
 		(
 			valueAsString: unknown,
 			value: unknown,
 			...keyPath: KeyPath
+		): React.ReactNode => renderLeaf(valueAsString, value, keyPath),
+		[renderLeaf],
+	);
+
+	// The last key of a pinned row stands for the path of the field.
+	const pinnedValueRenderer = useCallback(
+		(
+			valueAsString: unknown,
+			value: unknown,
+			...keyPath: KeyPath
 		): React.ReactNode => {
-			const fieldKey = keyPathToDisplayString(keyPath);
-			// A pinned row is flat: its only key is the display key of the real path.
-			const fieldKeyPath =
-				displayKeyToForwardPath[fieldKey] ?? keyPathToForward(keyPath);
-			const custom = renderLeafValue?.(value, [...fieldKeyPath].reverse());
-			return renderWithActions({
-				content: custom ?? String(valueAsString),
-				fieldKey,
-				fieldKeyPath,
+			const entry = pinnedByDataKey.get(String(keyPath[keyPath.length - 1]));
+			return renderLeaf(
+				valueAsString,
 				value,
-				isNested: typeof value === 'object' && value !== null,
-			});
+				entry
+					? [...keyPath.slice(0, -1), ...[...entry.forwardPath].reverse()]
+					: keyPath,
+			);
 		},
-		[renderWithActions, renderLeafValue, displayKeyToForwardPath],
+		[renderLeaf, pinnedByDataKey],
 	);
 
 	const pinnedLabelRenderer = useCallback(
 		(keyPath: KeyPath): React.ReactNode => {
-			const displayKey = String(keyPath[0]);
-			const entry = pinnedEntries.find((e) => e.displayKey === displayKey);
+			const entry = pinnedByDataKey.get(String(keyPath[0]));
+			const displayKey = entry?.displayKey ?? String(keyPath[0]);
 			return (
 				<span className="pretty-view__pinned-label">
 					<button
@@ -325,7 +345,7 @@ function PrettyView({
 				</span>
 			);
 		},
-		[togglePin, pinnedEntries],
+		[togglePin, pinnedByDataKey],
 	);
 
 	return (
@@ -354,7 +374,7 @@ function PrettyView({
 						invertTheme={false}
 						hideRoot
 						shouldExpandNodeInitially={shouldExpandNodeInitially}
-						valueRenderer={valueRenderer}
+						valueRenderer={pinnedValueRenderer}
 						getItemString={getItemString}
 						labelRenderer={pinnedLabelRenderer}
 					/>

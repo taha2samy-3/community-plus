@@ -76,4 +76,23 @@ describe('getLogFieldValue', () => {
 		const log = asLog({ body: { a: { b: 'deep' } } });
 		expect(getLogFieldValue(log, 'body.a.b', false)).toBe('deep');
 	});
+
+	it('reads the attribute or the resource the column was made from', () => {
+		const log = asLog({
+			attributes_string: { env: 'attr' } as never,
+			resources_string: { env: 'res' } as never,
+			body: { env: 'body' },
+		});
+		expect(getLogFieldValue(log, 'env', true, 'attribute')).toBe('attr');
+		expect(getLogFieldValue(log, 'env', true, 'resource')).toBe('res');
+		expect(getLogFieldValue(log, 'env', true)).toBe('body');
+		expect(
+			getLogFieldValue(
+				asLog({ resources_string: { env: 'res' } as never }),
+				'env',
+				true,
+				'attribute',
+			),
+		).toBeUndefined();
+	});
 });
