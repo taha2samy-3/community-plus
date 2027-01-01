@@ -13,9 +13,9 @@ import (
 func fillFleet(t *testing.T, svc Service, org valuer.UUID) {
 	t.Helper()
 	ctx := t.Context()
-	prod, err := svc.CreateCluster(ctx, org, &collectorfleettypes.PostableCluster{Name: "prod", DataEndpoint: "http://ingest:4318", Labels: map[string]string{"env": "prod"}})
-	require.NoError(t, err)
 	staging, err := svc.CreateCluster(ctx, org, &collectorfleettypes.PostableCluster{Name: "staging", DataEndpoint: "http://ingest:4318"})
+	require.NoError(t, err)
+	prod, err := svc.CreateCluster(ctx, org, &collectorfleettypes.PostableCluster{Name: "prod", DataEndpoint: "http://ingest:4318", Labels: map[string]string{"env": "prod"}})
 	require.NoError(t, err)
 	for _, name := range []string{"token", "unused"} {
 		_, err = svc.CreateSecret(ctx, org, &collectorfleettypes.PostableSecret{Name: name, Kind: collectorfleettypes.SecretKindUI, Value: "s3cr3t-value"})

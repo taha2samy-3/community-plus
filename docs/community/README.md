@@ -6,6 +6,7 @@ This is an unofficial fork of [SigNoz](https://github.com/SigNoz/signoz). It is 
 - [Login with OpenID Connect](oidc.md): setup for Keycloak, Authentik and Microsoft Entra ID
 - [Login with SAML 2.0](saml.md): setup for Keycloak, Microsoft Entra ID, Okta and Authentik
 - [Two-factor codes](totp.md): a second step for password login
+- [Export and import collector settings](collector-settings.md): as YAML, for Git, backups or another SigNoz
 - [Roadmap](ROADMAP.md): what is planned, in which order, and why
 - [Phases 2](Phases%202/README.md): Phase 2 working notes and [decision log](Phases%202/DECISIONS.md)
 - [Deferred](DEFERRED.md): features postponed for now (OpenFGA custom roles, public dashboards)

@@ -64,11 +64,21 @@ func (s *service) ExportSettings(ctx context.Context, orgID valuer.UUID, signal 
 			return nil, err
 		}
 	}
+	sortSettings(&file)
 	encoded, err := file.ToYAML()
 	if err != nil {
 		return nil, err
 	}
 	return &collectorfleettypes.SettingsExport{YAML: encoded}, nil
+}
+
+// sortSettings makes two exports of the same settings equal. Pipelines keep the order in
+// which they run within their signal.
+func sortSettings(file *collectorfleettypes.SettingsFile) {
+	slices.SortFunc(file.Clusters, func(a, b collectorfleettypes.SettingsCluster) int { return cmp.Compare(a.Name, b.Name) })
+	slices.SortFunc(file.Secrets, func(a, b collectorfleettypes.SettingsSecret) int { return cmp.Compare(a.Name, b.Name) })
+	slices.SortFunc(file.Sources, func(a, b collectorfleettypes.SettingsSource) int { return cmp.Compare(a.Name, b.Name) })
+	slices.SortStableFunc(file.Pipelines, func(a, b collectorfleettypes.SettingsPipeline) int { return cmp.Compare(a.Signal, b.Signal) })
 }
 
 // exportSources adds the sources, and the secrets that they use without their values.
