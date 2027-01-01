@@ -9,7 +9,7 @@
 It is a fork of the SigNoz MCP server under the Apache 2.0 license. It keeps the original tools for logs, traces, metrics, dashboards, alerts and saved views, and adds 28 tools for collectors and pipelines.
 
 > [!NOTE]
-> The added tools are still in review, in [pull request #1](https://github.com/taha2samy-3/community-plus-mcp/pull/1) on the branch `feat/collectors`. There is no published image or binary yet, so build it from source.
+> There is no published image or binary yet, so build it from source.
 
 ## Setup
 
@@ -28,7 +28,7 @@ You need Go 1.26 or newer, and Community Plus `v0.158.0-plus.3` or newer.
 2. Build the server:
 
    ```bash
-   git clone -b feat/collectors https://github.com/taha2samy-3/community-plus-mcp.git
+   git clone https://github.com/taha2samy-3/community-plus-mcp.git
    cd community-plus-mcp
    go build -o signoz-mcp-server ./cmd/server
    ```
@@ -67,7 +67,7 @@ MCP_SERVER_PORT=8000 \
 
 Clients connect to `http://localhost:8000/mcp` and send their own key in the `SIGNOZ-API-KEY` header. If you set `SIGNOZ_API_KEY` on the server instead, everyone who can reach the port has the permissions of that key.
 
-Without `MCP_SERVER_HOST` the server listens on all interfaces. `/livez` and `/readyz` are for health checks. All settings, and sign-in through the browser, are in the [README of the server](https://github.com/taha2samy-3/community-plus-mcp/blob/feat/collectors/README.md#environment-variables).
+Without `MCP_SERVER_HOST` the server listens on all interfaces. `/livez` and `/readyz` are for health checks. All settings, and sign-in through the browser, are in the [README of the server](https://github.com/taha2samy-3/community-plus-mcp/blob/main/README.md#environment-variables).
 
 ## Added tools
 
@@ -82,7 +82,7 @@ All names start with `signoz_`.
 | Export and import | `export_collector_settings`, `import_collector_settings` |
 | SigNoz log pipelines | `list_log_pipelines`, `preview_log_pipeline`, `apply_log_pipeline`, `rollback_log_pipeline` |
 
-The [README of the server](https://github.com/taha2samy-3/community-plus-mcp/blob/feat/collectors/README.md#collector-tools) lists the parameters of each tool and the types of rules.
+The [README of the server](https://github.com/taha2samy-3/community-plus-mcp/blob/main/README.md#collector-tools) lists the parameters of each tool and the types of rules.
 
 ## Change a pipeline safely
 
