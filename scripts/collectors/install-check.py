@@ -4,7 +4,7 @@ Usage: install-check.py <server-binary>
 
 Passes when the collector connects, scrapes a target that needs a secret, and
 puts its cluster labels on that metric and on a metric, a log and a trace that
-were sent to it. Saved pipelines must drop a metric and redact an attribute, and
+were sent to it. Saved pipelines must drop a metric, redact an attribute and hide an email in a log, and
 settings that fail must be sent only once.
 """
 
@@ -79,7 +79,7 @@ class Target(http.server.BaseHTTPRequestHandler):
 
 def telemetry():
     now = str(time.time_ns())
-    log = {"timeUnixNano": now, "body": {"stringValue": "check-log"}}
+    log = {"timeUnixNano": now, "body": {"stringValue": "check-log from hide-me@example.com"}}
     span = {
         "traceId": "5b8efff798038103d269b633813fc60c",
         "spanId": "eee19b7ec3c1b174",
@@ -149,11 +149,12 @@ def main():
         for signal, rules in {
             "metrics": {"metricRules": [{"type": "drop_metric", "match": "^dropped"}]},
             "traces": {"traceRules": [{"type": "redact_attribute", "key": "user.email"}]},
+            "logs": {"logRules": [{"type": "hide_data", "data": "email"}]},
         }.items():
             call("POST", f"{api}/pipelines", {"signal": signal, "name": "check", "enabled": True, "allClusters": True, **rules})
         call("POST", f"{cluster_url}/apply")
         wait_for("settings with a new secret and pipelines applied", lambda: applied(2))
-        for signal in ("metrics", "traces"):
+        for signal in ("metrics", "traces", "logs"):
             state = call("GET", f"{api}/pipelines?signal={signal}")[0]["clusters"][0]["state"]
             if state != "applied":
                 raise SystemExit(f"{signal} pipeline is {state}")
@@ -172,7 +173,7 @@ def main():
 
         wait_for("labels on the metrics, log and trace", labelled, 60)
         out = subprocess.run(["docker", "logs", "sink"], capture_output=True, text=True).stderr
-        if "dropped-metric" in out or "must-not-leave" in out or "[REDACTED]" not in out:
+        if "dropped-metric" in out or "must-not-leave" in out or "hide-me" in out or "[REDACTED]" not in out:
             raise SystemExit("the pipelines did not change the data")
         print("ok: pipelines", flush=True)
 

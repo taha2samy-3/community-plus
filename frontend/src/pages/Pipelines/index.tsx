@@ -62,7 +62,11 @@ function Pipelines(): JSX.Element {
 			{
 				key: 'collector-rules',
 				label: `Drop & Hide`,
-				children: <SignalPipelines signal="logs" />,
+				children: (
+					<div className="pipeline-tabs-rules">
+						<SignalPipelines signal="logs" />
+					</div>
+				),
 			},
 			{
 				key: 'change-history',

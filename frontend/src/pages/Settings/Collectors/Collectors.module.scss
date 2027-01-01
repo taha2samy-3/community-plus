@@ -250,6 +250,10 @@
 	border: 1px solid var(--l1-border);
 	border-radius: var(--radius-2);
 	background: var(--l2-background);
+
+	button {
+		flex-shrink: 0;
+	}
 }
 
 .effect {

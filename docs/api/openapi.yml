@@ -3309,6 +3309,10 @@ components:
       type: object
     CollectorfleettypesLogProcessingRule:
       properties:
+        attribute:
+          type: string
+        attributeMatch:
+          type: string
         belowSeverity:
           type: string
         bodyMatch:
@@ -3334,6 +3338,10 @@ components:
           type: object
         body:
           type: string
+        resource:
+          additionalProperties:
+            type: string
+          type: object
         serviceName:
           type: string
         severity:
@@ -3726,6 +3734,10 @@ components:
       type: object
     CollectorfleettypesTraceProcessingRule:
       properties:
+        attribute:
+          type: string
+        attributeMatch:
+          type: string
         keepErrors:
           type: boolean
         key:
@@ -3759,6 +3771,10 @@ components:
           type: string
         name:
           type: string
+        resource:
+          additionalProperties:
+            type: string
+          type: object
         serviceName:
           type: string
         spanId:
@@ -17138,8 +17154,8 @@ paths:
   /api/v1/collectors/pipelines:
     get:
       deprecated: false
-      description: Returns the metric or trace pipelines in the order in which they
-        run, and what became of them in each cluster.
+      description: Returns the pipelines of a signal in the order in which they run,
+        and what became of them in each cluster.
       operationId: ListCollectorPipelines
       parameters:
       - description: Which pipelines to return.
@@ -17203,8 +17219,8 @@ paths:
       x-signoz-stability: alpha
     post:
       deprecated: false
-      description: Saves rules for metrics or traces. Collectors run them after the
-        cluster is applied.
+      description: Saves rules for metrics, traces or logs. Collectors run them after
+        the cluster is applied.
       operationId: CreateCollectorPipeline
       requestBody:
         content:
