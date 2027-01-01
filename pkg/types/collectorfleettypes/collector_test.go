@@ -381,6 +381,7 @@ func TestConfigs_StartTheCollector(t *testing.T) {
 			require.NoError(t, os.WriteFile(file+".token", []byte("token"), 0o644))
 			out, err := exec.Command("docker", "run", "--rm", "--network", "none", "-e", "K8S_NODE_NAME=n", "-v", file+":/config.yaml:ro,z",
 				"-v", file+".secret:/etc/signoz-secrets/db:ro,z",
+				"-v", file+".crt:/etc/signoz-secrets/ca.pem:ro,z",
 				"-e", "KUBERNETES_SERVICE_HOST=127.0.0.1", "-e", "KUBERNETES_SERVICE_PORT=1",
 				"-v", file+".crt:/var/run/secrets/kubernetes.io/serviceaccount/ca.crt:ro,z",
 				"-v", file+".token:/var/run/secrets/kubernetes.io/serviceaccount/token:ro,z", image, "validate", "--config", "/config.yaml").CombinedOutput()

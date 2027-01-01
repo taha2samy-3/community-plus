@@ -38,6 +38,46 @@ func TestValidateAndBuildPrometheusYAML_AllAuthKinds(t *testing.T) {
 			want:       []string{"client_id: cid", "client_secret_file: /etc/signoz-secrets/oauth-sec", "token_url: https://auth.example.com/token"},
 		},
 		{
+			name: "basic with ca and skip verify",
+			spec: SourceSpec{
+				Targets:            []string{"db:9187"},
+				Scheme:             "https",
+				AuthKind:           "basic",
+				Username:           "metrics",
+				SecretName:         "db-pass",
+				CAFile:             "/etc/signoz-secrets/ca.pem",
+				InsecureSkipVerify: true,
+				Labels:             map[string]string{"db.cluster.name": "primary"},
+				TargetLabels:       map[string]map[string]string{"db:9187": {"db.role": "writer"}},
+			},
+			secretPath: "/etc/signoz-secrets/db-pass",
+			want: []string{
+				"username: metrics",
+				"password_file: /etc/signoz-secrets/db-pass",
+				"ca_file: /etc/signoz-secrets/ca.pem",
+				"insecure_skip_verify: true",
+				"db.cluster.name: primary",
+				"db.role: writer",
+			},
+		},
+		{
+			name: "kubernetes pods discovery",
+			spec: SourceSpec{
+				KubernetesPods: &KubernetesPodDiscovery{
+					Namespaces:    []string{"prod"},
+					LabelSelector: "app=payments",
+					Port:          "9090",
+				},
+			},
+			want: []string{
+				"kubernetes_sd_configs:",
+				"role: pod",
+				"label: app=payments",
+				"k8s.pod.name",
+				"$$1:9090",
+			},
+		},
+		{
 			name: "mtls",
 			spec: SourceSpec{
 				Targets:  []string{"secure:9090"},
@@ -77,8 +117,15 @@ func TestValidateSource_RejectsUnsafeInputs(t *testing.T) {
 		{"too short interval", "ok", SourceSpec{Targets: []string{"api:9090"}, ScrapeInterval: "1s"}},
 		{"timeout exceeds interval", "ok", SourceSpec{Targets: []string{"api:9090"}, ScrapeInterval: "10s", ScrapeTimeout: "20s"}},
 		{"outside secret path", "ok", SourceSpec{Targets: []string{"api:9090"}, AuthKind: "mtls", CAFile: "/etc/passwd"}},
+		{"outside ca with basic", "ok", SourceSpec{Targets: []string{"api:9090"}, AuthKind: "basic", Username: "u", SecretName: "s", CAFile: "/etc/passwd"}},
 		{"traversal secret path", "ok", SourceSpec{Targets: []string{"api:9090"}, AuthKind: "mtls", CAFile: "/etc/signoz-secrets/../passwd"}},
-		{"bad label key", "ok", SourceSpec{Targets: []string{"api:9090"}, Labels: map[string]string{"bad-key": "v"}}},
+		{"bad label key space", "ok", SourceSpec{Targets: []string{"api:9090"}, Labels: map[string]string{"bad key": "v"}}},
+		{"bad label key digit", "ok", SourceSpec{Targets: []string{"api:9090"}, Labels: map[string]string{"1bad": "v"}}},
+		{"unknown target in targetLabels", "ok", SourceSpec{Targets: []string{"api:9090"}, TargetLabels: map[string]map[string]string{"other:9090": {"role": "primary"}}}},
+		{"targets combined with kubernetesPods", "ok", SourceSpec{Targets: []string{"api:9090"}, KubernetesPods: &KubernetesPodDiscovery{Port: "9090"}}},
+		{"k8s pods missing port", "ok", SourceSpec{KubernetesPods: &KubernetesPodDiscovery{Namespaces: []string{"prod"}}}},
+		{"k8s pods invalid port", "ok", SourceSpec{KubernetesPods: &KubernetesPodDiscovery{Port: "99999"}}},
+		{"k8s pods invalid selector", "ok", SourceSpec{KubernetesPods: &KubernetesPodDiscovery{Port: "9090", LabelSelector: "${env:SEL}"}}},
 		{"unsupported kind", "ok", SourceSpec{Targets: []string{"api:9090"}}},
 	}
 

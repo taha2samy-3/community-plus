@@ -6,7 +6,13 @@ import type {
 } from 'api/collectors';
 
 import type { CheckState, SourceFormValues, SourceSummary } from '../types';
-import { formatCount, parseLabelsInput, toLabelsInput } from '../utils';
+import {
+	formatCount,
+	parseLabelsInput,
+	parseTargetLabelsInput,
+	toLabelsInput,
+	toTargetLabelsInput,
+} from '../utils';
 import { sourceKindOf } from './kinds';
 
 /** Names with commas or on lines of their own. */
@@ -30,6 +36,7 @@ export function toSourceFormValues(
 		scheme: spec.scheme ?? 'http',
 		scrapeInterval: spec.scrapeInterval ?? '30s',
 		labels: toLabelsInput(spec.labels),
+		targetLabels: toTargetLabelsInput(spec.targetLabels),
 		authKind: spec.authKind ?? 'none',
 		secretName: spec.secretName ?? '',
 		username: spec.username ?? '',
@@ -39,8 +46,13 @@ export function toSourceFormValues(
 		certFile: spec.certFile ?? '',
 		keyFile: spec.keyFile ?? '',
 		tls: spec.tls ?? false,
+		insecureSkipVerify: spec.insecureSkipVerify ?? false,
 		databases: spec.databases?.join(', ') ?? '',
 		excludeDatabases: spec.excludeDatabases?.join(', ') ?? '',
+		discoveryMode: spec.kubernetesPods ? 'kubernetes_pods' : 'static',
+		podNamespaces: spec.kubernetesPods?.namespaces?.join(', ') ?? '',
+		podSelector: spec.kubernetesPods?.labelSelector ?? '',
+		podPort: spec.kubernetesPods?.port ?? '',
 		paths: spec.paths?.join('\n') ?? '',
 		excludePaths: spec.excludePaths?.join('\n') ?? '',
 		lineStart: spec.lineStart ?? '',
@@ -57,7 +69,6 @@ function toPrometheusSpec(
 	saved?: SourceSpec,
 ): SourceSpec {
 	const spec: SourceSpec = {
-		targets: parseList(values.targets),
 		metricsPath: values.metricsPath,
 		scheme: values.scheme,
 		scrapeInterval: values.scrapeInterval,
@@ -65,6 +76,27 @@ function toPrometheusSpec(
 		authKind: values.authKind,
 		labels: parseLabelsInput(values.labels),
 	};
+	if (values.discoveryMode === 'kubernetes_pods') {
+		const namespaces = parseList(values.podNamespaces);
+		const labelSelector = values.podSelector.trim();
+		spec.kubernetesPods = {
+			...(namespaces.length > 0 ? { namespaces } : {}),
+			...(labelSelector ? { labelSelector } : {}),
+			port: values.podPort.trim(),
+		};
+	} else {
+		spec.targets = parseList(values.targets);
+		const targetLabels = parseTargetLabelsInput(values.targetLabels);
+		if (Object.keys(targetLabels).length > 0) {
+			spec.targetLabels = targetLabels;
+		}
+	}
+	if (values.caFile) {
+		spec.caFile = values.caFile;
+	}
+	if (values.insecureSkipVerify) {
+		spec.insecureSkipVerify = true;
+	}
 	const { secretName, username, clientId, tokenUrl } = values;
 	switch (values.authKind) {
 		case 'bearer':
@@ -76,7 +108,6 @@ function toPrometheusSpec(
 		case 'mtls':
 			return {
 				...spec,
-				caFile: values.caFile || undefined,
 				certFile: values.certFile || undefined,
 				keyFile: values.keyFile || undefined,
 			};
@@ -101,9 +132,25 @@ export function toSourceSpec(
 	}
 	if (address) {
 		spec.targets = parseList(values.targets);
+		const labels = parseLabelsInput(values.labels);
+		if (Object.keys(labels).length > 0) {
+			spec.labels = labels;
+		}
+		const targetLabels = parseTargetLabelsInput(values.targetLabels);
+		if (Object.keys(targetLabels).length > 0) {
+			spec.targetLabels = targetLabels;
+		}
 	}
-	if (address === 'host' && values.tls) {
-		spec.tls = true;
+	if (address === 'host' && kind !== 'memcached') {
+		if (values.tls || values.caFile || values.insecureSkipVerify) {
+			spec.tls = true;
+		}
+		if (values.caFile) {
+			spec.caFile = values.caFile;
+		}
+		if (values.insecureSkipVerify) {
+			spec.insecureSkipVerify = true;
+		}
 	}
 	if (login) {
 		spec.username = values.username || undefined;
@@ -145,7 +192,14 @@ export function missingInSource(values: SourceFormValues): string | null {
 	if (!values.name.trim()) {
 		return 'Enter a name';
 	}
-	if (address && !values.targets.trim()) {
+	if (
+		values.kind === 'prometheus' &&
+		values.discoveryMode === 'kubernetes_pods'
+	) {
+		if (!values.podPort.trim()) {
+			return 'Enter a pod port name or number';
+		}
+	} else if (address && !values.targets.trim()) {
 		return 'Enter at least one address';
 	}
 	if (values.kind === 'log_files' && !values.paths.trim()) {
@@ -168,6 +222,16 @@ export function missingInSource(values: SourceFormValues): string | null {
 
 /** What a source reads, in one line. */
 export function summarizeSpec({ kind, spec }: CollectorSource): string {
+	if (spec.kubernetesPods) {
+		const parts = [`Pods :${spec.kubernetesPods.port ?? ''}`];
+		if (spec.kubernetesPods.namespaces?.length) {
+			parts.push(`in ${spec.kubernetesPods.namespaces.join(', ')}`);
+		}
+		if (spec.kubernetesPods.labelSelector) {
+			parts.push(`(${spec.kubernetesPods.labelSelector})`);
+		}
+		return parts.join(' ');
+	}
 	if (spec.targets?.length) {
 		return spec.targets.join(', ');
 	}

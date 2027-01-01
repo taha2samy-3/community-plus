@@ -110,7 +110,17 @@ func TestBuildClusterConfigs_LabelsEverySignal(t *testing.T) {
 
 func allSources() []ClusterConfigSource {
 	return []ClusterConfigSource{
-		{Name: "app", Spec: SourceSpec{Targets: []string{"app:1"}, ScrapeInterval: "30s", MetricsPath: "/metrics", Scheme: "http", AuthKind: AuthKindNone}},
+		{Name: "app", Spec: SourceSpec{
+			Targets: []string{"app:1", "app:2"}, ScrapeInterval: "30s", MetricsPath: "/metrics", Scheme: "https",
+			AuthKind: AuthKindBearer, SecretName: "db", CAFile: "/etc/signoz-secrets/ca.pem",
+			Labels:       map[string]string{"service.tier": "api"},
+			TargetLabels: map[string]map[string]string{"app:1": {"node.role": "primary"}},
+		}},
+		{Name: "pod-app", Spec: SourceSpec{
+			ScrapeInterval: "30s", MetricsPath: "/metrics", Scheme: "http", AuthKind: AuthKindNone,
+			KubernetesPods: &KubernetesPodDiscovery{Namespaces: []string{"default"}, LabelSelector: "app=api", Port: "9090"},
+			Labels:         map[string]string{"service.tier": "pods"},
+		}},
 		{Name: "host", Kind: SourceKindHostMetrics, Spec: SourceSpec{ScrapeInterval: "60s"}},
 		{Name: "files", Kind: SourceKindLogFiles, Spec: SourceSpec{Paths: []string{"/var/log/*.log", `C:\logs\*.log`}, ExcludePaths: []string{"/var/log/x.log"}, LineStart: `^\d+$`}},
 		{Name: "events", Kind: SourceKindWindowsEvents, Spec: SourceSpec{Channels: []string{"System", "My App/Operational"}}},
@@ -119,10 +129,16 @@ func allSources() []ClusterConfigSource {
 		{Name: "k8s-events", Kind: SourceKindKubernetesEvents},
 		{Name: "objects", Kind: SourceKindKubernetesObjects, Spec: SourceSpec{ScrapeInterval: "60s"}},
 		{Name: "web", Kind: SourceKindHTTPCheck, Spec: SourceSpec{Targets: []string{"https://example.com/a"}, ScrapeInterval: "60s"}},
-		{Name: "pg", Kind: "postgresql", Spec: SourceSpec{Targets: []string{"a:5432", "b:5432"}, Username: "u", SecretName: "db", ScrapeInterval: "60s", Databases: []string{"orders", "analytics_*"}, ExcludeDatabases: []string{"_dodb"}}},
-		{Name: "my", Kind: "mysql", Spec: SourceSpec{Targets: []string{"a:3306"}, Username: "u", SecretName: "db", ScrapeInterval: "60s"}},
-		{Name: "mongo", Kind: "mongodb", Spec: SourceSpec{Targets: []string{"a:27017"}, Username: "u", SecretName: "db", ScrapeInterval: "60s"}},
-		{Name: "redis", Kind: "redis", Spec: SourceSpec{Targets: []string{"a:6379"}, ScrapeInterval: "60s", TLS: true}},
+		{Name: "pg", Kind: "postgresql", Spec: SourceSpec{
+			Targets: []string{"a:5432", "b:5432"}, Username: "u", SecretName: "db", ScrapeInterval: "60s",
+			TLS: true, CAFile: "/etc/signoz-secrets/ca.pem",
+			Databases: []string{"orders", "analytics_*"}, ExcludeDatabases: []string{"_dodb"},
+			Labels:       map[string]string{"db.cluster.name": "core"},
+			TargetLabels: map[string]map[string]string{"a:5432": {"db.role": "primary"}, "b:5432": {"db.role": "replica"}},
+		}},
+		{Name: "my", Kind: "mysql", Spec: SourceSpec{Targets: []string{"a:3306"}, Username: "u", SecretName: "db", ScrapeInterval: "60s", TLS: true, CAFile: "/etc/signoz-secrets/ca.pem"}},
+		{Name: "mongo", Kind: "mongodb", Spec: SourceSpec{Targets: []string{"a:27017"}, Username: "u", SecretName: "db", ScrapeInterval: "60s", TLS: true, CAFile: "/etc/signoz-secrets/ca.pem", InsecureSkipVerify: true}},
+		{Name: "redis", Kind: "redis", Spec: SourceSpec{Targets: []string{"a:6379"}, ScrapeInterval: "60s", TLS: true, InsecureSkipVerify: true, Labels: map[string]string{"db.cluster.name": "cache"}}},
 		{Name: "cache", Kind: "memcached", Spec: SourceSpec{Targets: []string{"a:11211"}, ScrapeInterval: "60s"}},
 		{Name: "rabbit", Kind: "rabbitmq", Spec: SourceSpec{Targets: []string{"http://a:15672"}, Username: "u", SecretName: "db", ScrapeInterval: "60s"}},
 		{Name: "elastic", Kind: "elasticsearch", Spec: SourceSpec{Targets: []string{"http://a:9200"}, ScrapeInterval: "60s"}},
@@ -179,12 +195,18 @@ func TestBuildClusterConfigs_EachSourceRunsWhereItBelongs(t *testing.T) {
 	assert.Equal(t, []any{"load_balancing/traces"}, pipelines["gateway"]["traces/balance"].(map[string]any)["exporters"])
 	assert.NotContains(t, pipelines["standalone"], "traces/balance")
 
-	credentials, _, err := ConfigSecretFiles(others["cluster"])
+	credentials, certificates, err := ConfigSecretFiles(others["cluster"])
 	require.NoError(t, err)
 	assert.Equal(t, []string{"db"}, credentials)
-	credentials, _, err = ConfigSecretFiles(others["node"])
+	assert.Equal(t, []string{"ca.pem"}, certificates)
+	credentials, certificates, err = ConfigSecretFiles(others["node"])
 	require.NoError(t, err)
 	assert.Empty(t, credentials)
+	assert.Empty(t, certificates)
+	// Kubernetes pod discovery only runs in Kubernetes cluster role, not standalone.
+	assert.Contains(t, others["cluster"], "kubernetes_sd_configs")
+	assert.NotContains(t, others["standalone"], "kubernetes_sd_configs")
+	assert.NotContains(t, others["standalone/windows"], "kubernetes_sd_configs")
 }
 
 func TestBuildClusterConfigs_StepsThatSampleTwiceOrRemoveLabels(t *testing.T) {
@@ -295,24 +317,163 @@ func TestSourceSecretFiles_OnlyOfTheChosenAuthentication(t *testing.T) {
 		AuthKind:   AuthKindBearer,
 		SecretName: "pay-tok",
 		CAFile:     "/etc/signoz-secrets/ca.pem",
+		CertFile:   "/etc/signoz-secrets/client.pem",
+		KeyFile:    "/etc/signoz-secrets/client.key",
 	}
-	assert.Equal(t, []string{"pay.txt"}, SourceSecretFiles(spec, paths))
+	// CAFile is allowed alongside any auth method, while client cert/key stay mTLS-only.
+	assert.Equal(t, []string{"pay.txt", "ca.pem"}, SourceSecretFiles(spec, paths))
 
 	spec.AuthKind = AuthKindMTLS
 	spec.CertFile = "/etc/passwd"
-	assert.Equal(t, []string{"ca.pem"}, SourceSecretFiles(spec, paths))
+	assert.Equal(t, []string{"client.key", "ca.pem"}, SourceSecretFiles(spec, paths))
+
+	// Database sources with password + CA file track both secrets.
+	dbSpec := SourceSpec{
+		SecretName: "pay-tok",
+		TLS:        true,
+		CAFile:     "/etc/signoz-secrets/ca.pem",
+	}
+	assert.Equal(t, []string{"pay.txt", "ca.pem"}, SourceSecretFiles(dbSpec, paths))
 }
 
-func TestConfigSecretFiles_IgnoresLabels(t *testing.T) {
+func TestConfigSecretFiles_IgnoresLabelsAndReadsDatabaseCA(t *testing.T) {
 	raw, _, _, err := BuildClusterConfigs(CollectorCluster{Name: "prod"}, []ClusterConfigSource{
-		{Name: "a", Spec: SourceSpec{AuthKind: AuthKindBearer, SecretName: "tok", Labels: map[string]string{"ca_file": "/etc/signoz-secrets/other"}}},
-		{Name: "b", Spec: SourceSpec{AuthKind: AuthKindMTLS, CAFile: "/etc/signoz-secrets/ca.pem"}},
+		{Name: "a", Spec: SourceSpec{Targets: []string{"a:9090"}, AuthKind: AuthKindBearer, SecretName: "tok", Labels: map[string]string{"ca_file": "/etc/signoz-secrets/other"}}},
+		{Name: "b", Spec: SourceSpec{Targets: []string{"b:9090"}, AuthKind: AuthKindBasic, Username: "u", SecretName: "tok", CAFile: "/etc/signoz-secrets/prom-ca.pem"}},
+		{Name: "pg", Kind: "postgresql", Spec: SourceSpec{Targets: []string{"db:5432"}, Username: "u", SecretName: "tok", ScrapeInterval: "60s", TLS: true, CAFile: "/etc/signoz-secrets/db-ca.pem"}},
 	}, nil, map[string]string{"tok": "/etc/signoz-secrets/tok.txt"})
 	require.NoError(t, err)
 	credentials, certificates, err := ConfigSecretFiles(raw)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"tok.txt"}, credentials)
-	assert.Equal(t, []string{"ca.pem"}, certificates)
+	assert.Equal(t, []string{"prom-ca.pem", "db-ca.pem"}, certificates)
+}
+
+func TestBuildClusterConfigs_DottedAndPerTargetLabels(t *testing.T) {
+	raw, _, _, err := BuildClusterConfigs(CollectorCluster{Name: "prod", DataEndpoint: "http://signoz:4318"}, []ClusterConfigSource{
+		{
+			Name: "api",
+			Spec: SourceSpec{
+				Targets:        []string{"api-1:9090", "api-2:9090"},
+				ScrapeInterval: "30s",
+				MetricsPath:    "/metrics",
+				Scheme:         "http",
+				AuthKind:       AuthKindNone,
+				Labels:         map[string]string{"service.tier": "edge"},
+				TargetLabels: map[string]map[string]string{
+					"api-1:9090": {"node.role": "primary"},
+					"api-2:9090": {"node.role": "replica", "service.tier": "canary"},
+				},
+			},
+		},
+		{
+			Name: "pg",
+			Kind: "postgresql",
+			Spec: SourceSpec{
+				Targets:        []string{"pg-1:5432", "pg-2:5432"},
+				Username:       "u",
+				SecretName:     "db",
+				ScrapeInterval: "60s",
+				Labels:         map[string]string{"db.cluster.name": "core"},
+				TargetLabels: map[string]map[string]string{
+					"pg-1:5432": {"db.role": "primary"},
+					"pg-2:5432": {"db.role": "replica"},
+				},
+			},
+		},
+	}, nil, map[string]string{"db": "/etc/signoz-secrets/db"})
+	require.NoError(t, err)
+
+	var doc map[string]any
+	require.NoError(t, yaml.Unmarshal([]byte(raw), &doc))
+
+	// Prometheus static_configs split per target with merged dotted labels.
+	promJobs := doc["receivers"].(map[string]any)["prometheus"].(map[string]any)["config"].(map[string]any)["scrape_configs"].([]any)
+	require.Len(t, promJobs, 1)
+	staticCfgs := promJobs[0].(map[string]any)["static_configs"].([]any)
+	require.Len(t, staticCfgs, 2)
+	assert.Equal(t, map[string]any{"service.tier": "edge", "node.role": "primary"}, staticCfgs[0].(map[string]any)["labels"])
+	assert.Equal(t, map[string]any{"service.tier": "canary", "node.role": "replica"}, staticCfgs[1].(map[string]any)["labels"])
+
+	// Database receivers route through per-target resource processors and forward/source_labels.
+	processors := doc["processors"].(map[string]any)
+	assert.Equal(t, []any{
+		map[string]any{"action": "upsert", "key": "db.cluster.name", "value": "core"},
+		map[string]any{"action": "upsert", "key": "db.role", "value": "primary"},
+	}, processors["resource/source_postgresql_pg"].(map[string]any)["attributes"])
+	assert.Equal(t, []any{
+		map[string]any{"action": "upsert", "key": "db.cluster.name", "value": "core"},
+		map[string]any{"action": "upsert", "key": "db.role", "value": "replica"},
+	}, processors["resource/source_postgresql_pg_2"].(map[string]any)["attributes"])
+
+	pipelines := doc["service"].(map[string]any)["pipelines"].(map[string]any)
+	assert.Contains(t, pipelines, "metrics/source_postgresql_pg")
+	assert.Contains(t, pipelines, "metrics/source_postgresql_pg_2")
+	metricsReceivers := pipelines["metrics"].(map[string]any)["receivers"].([]any)
+	assert.Contains(t, metricsReceivers, "forward/source_labels")
+	assert.NotContains(t, metricsReceivers, "postgresql/pg")
+	assert.NotContains(t, metricsReceivers, "postgresql/pg/2")
+}
+
+func TestBuildClusterConfigs_KubernetesPodDiscovery(t *testing.T) {
+	sources := []ClusterConfigSource{
+		{
+			Name: "pods-num",
+			Spec: SourceSpec{
+				ScrapeInterval: "30s",
+				MetricsPath:    "/metrics",
+				Scheme:         "http",
+				AuthKind:       AuthKindNone,
+				KubernetesPods: &KubernetesPodDiscovery{
+					Namespaces:    []string{"prod", "staging"},
+					LabelSelector: "app=worker",
+					Port:          "9090",
+				},
+				Labels: map[string]string{"team.name": "platform"},
+			},
+		},
+		{
+			Name: "pods-named",
+			Spec: SourceSpec{
+				ScrapeInterval: "30s",
+				MetricsPath:    "/metrics",
+				Scheme:         "https",
+				AuthKind:       AuthKindBearer,
+				SecretName:     "tok",
+				CAFile:         "/etc/signoz-secrets/ca.pem",
+				KubernetesPods: &KubernetesPodDiscovery{Port: "metrics"},
+			},
+		},
+	}
+	standalone, others, _, err := BuildClusterConfigs(CollectorCluster{Name: "prod", DataEndpoint: "http://signoz:4318"}, sources, nil, map[string]string{"tok": "/etc/signoz-secrets/tok"})
+	require.NoError(t, err)
+	assert.NotContains(t, standalone, "kubernetes_sd_configs")
+
+	var doc map[string]any
+	require.NoError(t, yaml.Unmarshal([]byte(others[RoleCluster]), &doc))
+	jobs := doc["receivers"].(map[string]any)["prometheus"].(map[string]any)["config"].(map[string]any)["scrape_configs"].([]any)
+	require.Len(t, jobs, 2)
+
+	namedJob := jobs[0].(map[string]any)
+	assert.Equal(t, "pods-named", namedJob["job_name"])
+	assert.Equal(t, map[string]any{"ca_file": "/etc/signoz-secrets/ca.pem"}, namedJob["tls_config"])
+	namedRelabels := namedJob["relabel_configs"].([]any)
+	assert.Equal(t, "keep", namedRelabels[1].(map[string]any)["action"])
+	assert.Equal(t, []any{"__meta_kubernetes_pod_container_port_name"}, namedRelabels[1].(map[string]any)["source_labels"])
+
+	numJob := jobs[1].(map[string]any)
+	assert.Equal(t, "pods-num", numJob["job_name"])
+	sd := numJob["kubernetes_sd_configs"].([]any)[0].(map[string]any)
+	assert.Equal(t, "pod", sd["role"])
+	assert.Equal(t, map[string]any{"names": []any{"prod", "staging"}}, sd["namespaces"])
+	assert.Equal(t, []any{map[string]any{"role": "pod", "label": "app=worker"}}, sd["selectors"])
+	numRelabels := numJob["relabel_configs"].([]any)
+	assert.Equal(t, "drop", numRelabels[0].(map[string]any)["action"])
+	assert.Equal(t, "$$1:9090", numRelabels[1].(map[string]any)["replacement"])
+	assert.Equal(t, "k8s.pod.name", numRelabels[2].(map[string]any)["target_label"])
+	assert.Equal(t, "k8s.namespace.name", numRelabels[3].(map[string]any)["target_label"])
+	assert.Equal(t, "k8s.node.name", numRelabels[4].(map[string]any)["target_label"])
+	assert.Equal(t, "team.name", numRelabels[5].(map[string]any)["target_label"])
 }
 
 func TestEscapeCollectorDollar(t *testing.T) {

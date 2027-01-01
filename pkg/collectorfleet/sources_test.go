@@ -417,3 +417,52 @@ func TestGetSourceStatus_LiveMetricsAndDownAndEmpty(t *testing.T) {
 	assert.Empty(t, emptyStatus.Targets)
 	assert.Empty(t, emptyStatus.SampleMetrics)
 }
+
+func TestDatabaseCAFile_TrackedInSecretsAndDelivered(t *testing.T) {
+	ctx := t.Context()
+	svc, _, orgA, _ := newTestFleet(t)
+	svc.SetSecretCipher(testCipher(t))
+
+	cluster, err := svc.CreateCluster(ctx, orgA, &collectorfleettypes.PostableCluster{Name: "prod"})
+	require.NoError(t, err)
+	passSec, err := svc.CreateSecret(ctx, orgA, &collectorfleettypes.PostableSecret{Name: "pg-pass", Kind: "ui", Value: "pw"})
+	require.NoError(t, err)
+	caSec, err := svc.CreateSecret(ctx, orgA, &collectorfleettypes.PostableSecret{Name: "pg-ca", Kind: "ui", FileName: "pg-ca.pem", Value: "-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----"})
+	require.NoError(t, err)
+
+	_, err = svc.CreateSource(ctx, orgA, &collectorfleettypes.PostableSource{
+		Kind:       "postgresql",
+		Name:       "orders-db",
+		ClusterIDs: []string{cluster.ID.StringValue()},
+		Spec: collectorfleettypes.SourceSpec{
+			Targets:            []string{"db-primary:5432"},
+			Username:           "metrics",
+			SecretName:         passSec.Name,
+			TLS:                true,
+			CAFile:             caSec.FilePath,
+			InsecureSkipVerify: true,
+			Labels:             map[string]string{"db.cluster.name": "orders"},
+		},
+	})
+	require.NoError(t, err)
+
+	secrets, err := svc.ListSecrets(ctx, orgA)
+	require.NoError(t, err)
+	byName := map[string][]string{}
+	for _, s := range secrets {
+		byName[s.Name] = s.UsedBy
+	}
+	assert.Equal(t, []string{"orders-db"}, byName["pg-pass"])
+	assert.Equal(t, []string{"orders-db"}, byName["pg-ca"])
+	assert.True(t, errors.Ast(svc.DeleteSecret(ctx, orgA, caSec.ID), errors.TypeAlreadyExists))
+
+	_, err = svc.ApplyClusterConfig(ctx, orgA, "admin", cluster.ID)
+	require.NoError(t, err)
+
+	bundle, err := svc.FetchClusterSecrets(ctx, "Bearer "+cluster.Token)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{
+		"pg-pass":   "pw",
+		"pg-ca.pem": "-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----",
+	}, bundle.Secrets)
+}

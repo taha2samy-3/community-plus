@@ -17,6 +17,8 @@ import (
 type NamedProcessor struct {
 	Name   string
 	Config map[string]any
+	// Labels are extra resource attributes added to data from this receiver.
+	Labels map[string]string
 	// RemovesLabels tells that the labels of the cluster can be missing after this processor.
 	RemovesLabels bool
 	// CountBefore asks for a count of the spans that reach this processor.

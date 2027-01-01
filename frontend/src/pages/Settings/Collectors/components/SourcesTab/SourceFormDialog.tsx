@@ -136,6 +136,7 @@ function SourceFormDialog({
 					values={values}
 					change={change}
 					passwords={passwords}
+					secrets={secrets}
 				/>
 				{values.kind === 'prometheus' && (
 					<SourcePrometheusFields

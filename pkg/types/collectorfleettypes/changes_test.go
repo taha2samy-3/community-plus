@@ -50,6 +50,13 @@ func TestCompareVersions(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []VersionChange{{Kind: ChangeKindSource, Action: ChangeAdded, Name: "pg"}}, multiDiff)
 
+	// Changing only labels on a database source reports that source as changed.
+	labeledPG := multiPG
+	labeledPG.Spec.TargetLabels = map[string]map[string]string{"a:5432": {"db.role": "primary"}}
+	labelDiff, err := CompareVersions(build(cluster, []ClusterConfigSource{multiPG}), build(cluster, []ClusterConfigSource{labeledPG}))
+	require.NoError(t, err)
+	assert.Equal(t, []VersionChange{{Kind: ChangeKindSource, Action: ChangeEdited, Name: "pg"}}, labelDiff)
+
 	same := build(cluster, nil)
 	changes, err = CompareVersions(same, same)
 	require.NoError(t, err)

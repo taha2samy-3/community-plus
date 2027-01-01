@@ -1,17 +1,22 @@
+import { useMemo } from 'react';
 import { Checkbox } from '@signozhq/ui/checkbox';
 import { InputField } from '@signozhq/ui/input';
 import { SelectField } from '@signozhq/ui/select';
+import type { CollectorSecret } from 'api/collectors';
 
 import type { SourceKindDefinition } from '../../sources/kinds';
 import type { SourceFormChange, SourceFormValues } from '../../types';
 
 import styles from '../../Collectors.module.scss';
 
+const SYSTEM_CA = '__system__';
+
 interface SourceAddressFieldsProps {
 	definition: SourceKindDefinition;
 	values: SourceFormValues;
 	change: SourceFormChange;
 	passwords: { type: 'item'; value: string; label: string }[];
+	secrets: CollectorSecret[];
 }
 
 /** Where a source is, how often it is read, and who reads it. */
@@ -20,10 +25,28 @@ function SourceAddressFields({
 	values,
 	change,
 	passwords,
+	secrets,
 }: SourceAddressFieldsProps): JSX.Element {
+	const caItems = useMemo(
+		() => [
+			{ type: 'item' as const, value: SYSTEM_CA, label: 'System certificates' },
+			...secrets.map(({ name, filePath }) => ({
+				type: 'item' as const,
+				value: filePath,
+				label: name,
+			})),
+		],
+		[secrets],
+	);
+	const showStaticAddresses =
+		Boolean(address) &&
+		!(kind === 'prometheus' && values.discoveryMode === 'kubernetes_pods');
+	const supportsDatabaseTLS =
+		address === 'host' && kind !== 'prometheus' && kind !== 'memcached';
+
 	return (
 		<>
-			{address && (
+			{showStaticAddresses && (
 				<InputField.TextArea
 					enterKeyHint="enter"
 					label="Addresses"
@@ -91,15 +114,76 @@ function SourceAddressFields({
 					/>
 				</div>
 			)}
-			{address === 'host' && kind !== 'prometheus' && kind !== 'memcached' && (
-				<Checkbox
-					color="primary"
-					value={values.tls}
-					onChange={(isOn): void => change({ tls: isOn === true })}
-					testId="source-tls"
-				>
-					Encrypt the connection (TLS)
-				</Checkbox>
+			{supportsDatabaseTLS && (
+				<>
+					<Checkbox
+						color="primary"
+						value={values.tls}
+						onChange={(isOn): void =>
+							change(
+								isOn === true
+									? { tls: true }
+									: { tls: false, caFile: '', insecureSkipVerify: false },
+							)
+						}
+						testId="source-tls"
+					>
+						Encrypt the connection (TLS)
+					</Checkbox>
+					{values.tls && (
+						<>
+							<div className={styles.formRow}>
+								<SelectField
+									label="CA certificate"
+									description="From the Secrets tab."
+									placeholder="System certificates"
+									items={caItems}
+									value={values.caFile || SYSTEM_CA}
+									onChange={(caFile): void =>
+										change({ caFile: caFile === SYSTEM_CA ? '' : caFile })
+									}
+									testId="source-db-ca"
+								/>
+							</div>
+							<Checkbox
+								color="primary"
+								value={values.insecureSkipVerify}
+								onChange={(isOn): void => change({ insecureSkipVerify: isOn === true })}
+								testId="source-db-insecure-skip-verify"
+							>
+								Skip TLS certificate verification
+							</Checkbox>
+						</>
+					)}
+				</>
+			)}
+			{address && kind !== 'prometheus' && (
+				<>
+					<InputField.TextArea
+						enterKeyHint="enter"
+						label="Labels"
+						description="Added to every metric of this source. One name=value on each line (dots allowed, e.g. db.cluster.name=core)."
+						rows={2}
+						value={values.labels}
+						placeholder="db.cluster.name=core"
+						onChange={(e): void => change({ labels: e.target.value })}
+						testId="source-labels"
+					/>
+					<InputField.TextArea
+						enterKeyHint="enter"
+						label="Per-target labels"
+						description="Extra labels for a specific address. One `address key=value, key2=value2` per line."
+						rows={2}
+						value={values.targetLabels}
+						placeholder={
+							placeholder
+								? `${placeholder} db.role=primary`
+								: 'db-1:5432 db.role=primary'
+						}
+						onChange={(e): void => change({ targetLabels: e.target.value })}
+						testId="source-target-labels"
+					/>
+				</>
 			)}
 		</>
 	);
