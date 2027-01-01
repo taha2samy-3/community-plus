@@ -59,6 +59,7 @@ function ImportFile({ onLoad }: ImportFileProps): JSX.Element {
 				</Button>
 			</div>
 			<InputField.TextArea
+				enterKeyHint="enter"
 				label="Or paste it"
 				rows={8}
 				spellCheck={false}
