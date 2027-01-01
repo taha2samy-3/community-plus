@@ -1,12 +1,15 @@
 # Community fork
 
-This is an unofficial fork of [SigNoz](https://github.com/SigNoz/signoz). It is not affiliated with or supported by SigNoz Inc. It adds features to the MIT-licensed Community Edition, starting with login through OpenID Connect and SAML.
+This is an unofficial fork of [SigNoz](https://github.com/SigNoz/signoz). It is not affiliated with or supported by SigNoz Inc. It adds features to the MIT-licensed Community Edition, such as login through OpenID Connect and SAML, control of OpenTelemetry collectors, and PostgreSQL.
 
+- [What this fork adds](FEATURES.md): the full list, and what is not included
 - [Install and upgrade](install.md): one Compose file for a new installation, or a new image for an existing one
 - [Login with OpenID Connect](oidc.md): setup for Keycloak, Authentik and Microsoft Entra ID
 - [Login with SAML 2.0](saml.md): setup for Keycloak, Microsoft Entra ID, Okta and Authentik
 - [Two-factor codes](totp.md): a second step for password login
 - [Export and import collector settings](collector-settings.md): as YAML, for Git, backups or another SigNoz
+- [MCP server](mcp.md): query SigNoz and manage collectors from an AI assistant
+- Collector design: [plan](COLLECTORS.md), [interface](COLLECTORS-UI.md) and [enterprise level](COLLECTORS-ENTERPRISE.md)
 - [Roadmap](ROADMAP.md): what is planned, in which order, and why
 - [Phases 2](Phases%202/README.md): Phase 2 working notes and [decision log](Phases%202/DECISIONS.md)
 - [Deferred](DEFERRED.md): features postponed for now (OpenFGA custom roles, public dashboards)
