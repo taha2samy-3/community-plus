@@ -58,6 +58,9 @@ Pipelines change data in the cluster, before it is sent and stored. They are on 
 
 Dropped data is not stored and cannot be restored. Preview the rules before you apply them.
 
+> [!WARNING]
+> Use at most one "Keep only" rule for each cluster and signal. Two of them drop everything that does not match both. This and other faults are in the [plan to fix them](PIPELINES-FIX.md).
+
 ## MCP server
 
 AI assistants can query SigNoz and manage collectors and pipelines through [community-plus-mcp](https://github.com/taha2samy-3/community-plus-mcp). See [mcp.md](mcp.md).

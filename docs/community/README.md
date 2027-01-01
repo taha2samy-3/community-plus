@@ -9,6 +9,7 @@ This is an unofficial fork of [SigNoz](https://github.com/SigNoz/signoz). It is 
 - [Two-factor codes](totp.md): a second step for password login
 - [Export and import collector settings](collector-settings.md): as YAML, for Git, backups or another SigNoz
 - [MCP server](mcp.md): query SigNoz and manage collectors from an AI assistant
+- [Pipelines: faults and plan](PIPELINES-FIX.md): what is wrong with the collector pipelines, and the order of the fixes
 - Collector design: [plan](COLLECTORS.md), [interface](COLLECTORS-UI.md) and [enterprise level](COLLECTORS-ENTERPRISE.md)
 - [Roadmap](ROADMAP.md): what is planned, in which order, and why
 - [Phases 2](Phases%202/README.md): Phase 2 working notes and [decision log](Phases%202/DECISIONS.md)
