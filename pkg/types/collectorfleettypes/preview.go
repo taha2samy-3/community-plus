@@ -254,20 +254,23 @@ func compileMetricRules(rules []MetricProcessingRule) ([]compiledMetricRule, err
 }
 
 // restoreClusterLabels does what a collector does after the rules: it sets the labels of
-// its cluster again. Only those that the sample had are known to come from there.
+// its cluster again. They are known by their value, because settings can have changed since.
 func restoreClusterLabels(before MetricSample, after *MetricSample, clusters []CollectorCluster) []string {
-	index := slices.IndexFunc(clusters, func(c CollectorCluster) bool { return c.Name == before.Labels[clusterNameAttribute] })
-	if index < 0 {
-		return nil
+	labels := map[string]string{}
+	for _, cluster := range clusters {
+		if cluster.Name != before.Labels[clusterNameAttribute] {
+			continue
+		}
+		labels[clusterNameAttribute] = cluster.Name
+		for key, value := range cluster.Labels {
+			if stored, ok := before.Labels[key]; ok && stored == value {
+				labels[key] = value
+			}
+		}
 	}
-	labels := maps.Clone(clusters[index].Labels)
-	if labels == nil {
-		labels = map[string]string{}
-	}
-	labels[clusterNameAttribute] = clusters[index].Name
 	var changes []string
 	for _, key := range slices.Sorted(maps.Keys(labels)) {
-		if _, ok := before.Labels[key]; !ok || after.Labels[key] == labels[key] {
+		if after.Labels[key] == labels[key] {
 			continue
 		}
 		if after.Labels == nil {
@@ -279,7 +282,8 @@ func restoreClusterLabels(before MetricSample, after *MetricSample, clusters []C
 	return changes
 }
 
-// SimulateMetricsPreview needs the clusters to keep their labels, as collectors do.
+// SimulateMetricsPreview needs the clusters to keep their labels, as collectors do. A cluster
+// can be there several times, with names and labels that it had.
 func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule, sampleSource string, clusters ...CollectorCluster) (*MetricPreviewResponse, error) {
 	compiled, err := compileMetricRules(rules)
 	if err != nil {

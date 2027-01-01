@@ -405,6 +405,7 @@ func (s *service) renderClusterConfig(ctx context.Context, cluster collectorflee
 	}
 	return &collectorfleettypes.CollectorConfigVersion{
 		ClusterID: cluster.ID, YAML: yamlStr, Hash: hash, Pipelines: collectorfleettypes.SnapshotPipelines(pipelines, cluster.ID),
+		ClusterName: cluster.Name, ClusterLabels: cluster.Labels,
 	}, nil
 }
 
@@ -483,6 +484,7 @@ func (s *service) RestoreClusterVersion(ctx context.Context, orgID valuer.UUID, 
 	}
 	return s.saveAndPushConfigVersion(ctx, &collectorfleettypes.CollectorConfigVersion{
 		ClusterID: clusterID, YAML: target.YAML, Hash: target.Hash, Pipelines: target.Pipelines,
+		ClusterName: target.ClusterName, ClusterLabels: target.ClusterLabels,
 	}, userID)
 }
 

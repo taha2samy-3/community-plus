@@ -62,6 +62,10 @@ func newTestFleet(t *testing.T) (Service, Handler, valuer.UUID, valuer.UUID) {
 	require.NoError(t, err)
 	require.NoError(t, pipelines.Up(ctx, db))
 	require.NoError(t, pipelines.Up(ctx, db), "the migration must be idempotent")
+	versionCluster, err := sqlmigration.NewAddCollectorVersionClusterFactory(schema).New(ctx, settings, sqlmigration.Config{})
+	require.NoError(t, err)
+	require.NoError(t, versionCluster.Up(ctx, db))
+	require.NoError(t, versionCluster.Up(ctx, db), "the migration must be idempotent")
 
 	svc := NewService(NewStore(store), nil)
 	return svc, NewHandler(svc), orgA, orgB

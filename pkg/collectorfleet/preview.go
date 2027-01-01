@@ -66,11 +66,11 @@ func (s *service) PreviewMetricsRules(ctx context.Context, orgID valuer.UUID, re
 	if c := strings.TrimSpace(req.ClusterName); c != "" {
 		matchers = append(matchers, `"k8s.cluster.name"=`+strconv.Quote(c))
 	}
-	former, err := s.formerClusterNames(ctx, clusters, s.now().Add(-duration))
+	delivered, err := s.store.ListDeliveredClusters(ctx, orgID)
 	if err != nil {
 		return nil, err
 	}
-	names, clusterNote, err := chosenClusters(clusters, former, req.ClusterIDs)
+	names, clusterNote, err := chosenClusters(clusters, delivered, req.ClusterIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +127,7 @@ func (s *service) PreviewMetricsRules(ctx context.Context, orgID valuer.UUID, re
 			break
 		}
 	}
-	resp, err := collectorfleettypes.SimulateMetricsPreview(samples, req.Rules, collectorfleettypes.SampleSourceLive, withFormerNames(clusters, former)...)
+	resp, err := collectorfleettypes.SimulateMetricsPreview(samples, req.Rules, collectorfleettypes.SampleSourceLive, slices.Concat(clusters, delivered)...)
 	if err != nil {
 		return nil, err
 	}
@@ -135,81 +135,47 @@ func (s *service) PreviewMetricsRules(ctx context.Context, orgID valuer.UUID, re
 	return resp, nil
 }
 
-// formerClusterNames maps each name that a cluster had since start, and does not have now, to
-// the clusters that had it.
-func (s *service) formerClusterNames(ctx context.Context, clusters []collectorfleettypes.CollectorCluster, start time.Time) (map[string][]string, error) {
-	ids := make([]valuer.UUID, len(clusters))
-	current := make(map[valuer.UUID]string, len(clusters))
-	for i, cluster := range clusters {
-		ids[i], current[cluster.ID] = cluster.ID, cluster.Name
+// chosenClusters returns the names of the clusters with these IDs, also those that their
+// collectors had before. A name belongs to another cluster once its collectors got it. The note
+// tells when another cluster had a name too, because stored data only has the name.
+func chosenClusters(clusters, delivered []collectorfleettypes.CollectorCluster, ids []string) ([]string, string, error) {
+	isChosen := func(c collectorfleettypes.CollectorCluster) bool { return slices.Contains(ids, c.ID.StringValue()) }
+	has := func(c collectorfleettypes.CollectorCluster, name string) bool {
+		return slices.ContainsFunc(delivered, func(d collectorfleettypes.CollectorCluster) bool { return d.ID == c.ID && d.Name == name })
 	}
-	versions, err := s.store.ListConfigVersionsInUse(ctx, ids, start)
-	if err != nil {
-		return nil, err
+	isTaken := func(name string) bool {
+		return slices.ContainsFunc(clusters, func(c collectorfleettypes.CollectorCluster) bool {
+			return c.Name == name && !isChosen(c) && has(c, name)
+		})
 	}
-	former := map[string][]string{}
-	for _, version := range versions {
-		name, id := version.ClusterName(), version.ClusterID.StringValue()
-		if name != "" && name != current[version.ClusterID] && !slices.Contains(former[name], id) {
-			former[name] = append(former[name], id)
-		}
-	}
-	return former, nil
-}
-
-// chosenClusters returns the current and former names of the clusters with these IDs, without
-// those that belong to another cluster now. The note tells when another cluster had one of
-// them too, because stored data only has the name.
-func chosenClusters(clusters []collectorfleettypes.CollectorCluster, former map[string][]string, ids []string) ([]string, string, error) {
-	owners := map[string]string{}
-	for _, cluster := range clusters {
-		owners[cluster.Name] = cluster.ID.StringValue()
-	}
-	var chosen, shared []string
+	var names, shared []string
 	for _, id := range ids {
 		index := slices.IndexFunc(clusters, func(c collectorfleettypes.CollectorCluster) bool { return c.ID.StringValue() == id })
 		if index < 0 {
 			return nil, "", errors.NewNotFoundf(errors.CodeNotFound, "collector cluster %q not found", id)
 		}
-		chosen = append(chosen, clusters[index].Name)
+		names = append(names, clusters[index].Name)
 	}
-	isChosen := func(id string) bool { return slices.Contains(ids, id) }
-	for name, had := range former {
-		if _, used := owners[name]; !used && slices.ContainsFunc(had, isChosen) {
-			chosen = append(chosen, name)
+	for _, c := range delivered {
+		if isChosen(c) && !isTaken(c.Name) {
+			names = append(names, c.Name)
 		}
 	}
-	slices.Sort(chosen)
-	chosen = slices.Compact(chosen)
-	for _, name := range chosen {
-		if slices.ContainsFunc(former[name], func(id string) bool { return !isChosen(id) }) {
+	slices.Sort(names)
+	names = slices.Compact(names)
+	for _, name := range names {
+		if slices.ContainsFunc(delivered, func(c collectorfleettypes.CollectorCluster) bool { return c.Name == name && !isChosen(c) }) {
 			shared = append(shared, name)
 		}
 	}
 	if len(shared) == 0 {
-		return chosen, "", nil
+		return names, "", nil
 	}
-	return chosen, fmt.Sprintf("Another cluster had the name %s in this time range, so some of this data can be from there.", strings.Join(shared, ", ")), nil
-}
-
-// withFormerNames adds the clusters once more under each name that only they had, so that data
-// from before a rename finds the labels of its cluster.
-func withFormerNames(clusters []collectorfleettypes.CollectorCluster, former map[string][]string) []collectorfleettypes.CollectorCluster {
-	all := slices.Clone(clusters)
-	for name, had := range former {
-		if len(had) != 1 || slices.ContainsFunc(clusters, func(c collectorfleettypes.CollectorCluster) bool { return c.Name == name }) {
-			continue
-		}
-		index := slices.IndexFunc(clusters, func(c collectorfleettypes.CollectorCluster) bool { return c.ID.StringValue() == had[0] })
-		cluster := clusters[index]
-		cluster.Name = name
-		all = append(all, cluster)
-	}
-	return all
+	return names, fmt.Sprintf("Another cluster has used the name %s too, so some of this data can be from there.", strings.Join(shared, ", ")), nil
 }
 
 // inClusters limits a filter for logs or traces to these clusters. No IDs mean all of them.
-func (s *service) inClusters(ctx context.Context, orgID valuer.UUID, ids []string, filter string, start time.Time) (string, []string, error) {
+func (s *service) inClusters(ctx context.Context, orgID valuer.UUID, ids []string, filter string) (string, []string, error) {
 	if len(ids) == 0 {
 		return filter, nil, nil
 	}
@@ -217,11 +183,11 @@ func (s *service) inClusters(ctx context.Context, orgID valuer.UUID, ids []strin
 	if err != nil {
 		return "", nil, err
 	}
-	former, err := s.formerClusterNames(ctx, clusters, start)
+	delivered, err := s.store.ListDeliveredClusters(ctx, orgID)
 	if err != nil {
 		return "", nil, err
 	}
-	names, note, err := chosenClusters(clusters, former, ids)
+	names, note, err := chosenClusters(clusters, delivered, ids)
 	if err != nil {
 		return "", nil, err
 	}
@@ -279,7 +245,7 @@ func (s *service) PreviewTracesRules(ctx context.Context, orgID valuer.UUID, req
 	}
 
 	now := s.now()
-	filter, notes, err := s.inClusters(ctx, orgID, req.ClusterIDs, req.FilterExpression(), now.Add(-duration))
+	filter, notes, err := s.inClusters(ctx, orgID, req.ClusterIDs, req.FilterExpression())
 	if err != nil {
 		return nil, err
 	}
