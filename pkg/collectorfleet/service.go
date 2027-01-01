@@ -56,6 +56,9 @@ type Service interface {
 	DeletePipeline(ctx context.Context, orgID, id valuer.UUID) error
 	ReorderPipelines(ctx context.Context, orgID valuer.UUID, req *collectorfleettypes.PipelineOrder) error
 
+	ExportSettings(ctx context.Context, orgID valuer.UUID, signal string) (*collectorfleettypes.SettingsExport, error)
+	ImportSettings(ctx context.Context, orgID valuer.UUID, user string, req *collectorfleettypes.SettingsImportRequest) (*collectorfleettypes.SettingsImportResult, error)
+
 	ListSecrets(ctx context.Context, orgID valuer.UUID) ([]collectorfleettypes.GettableSecret, error)
 	CreateSecret(ctx context.Context, orgID valuer.UUID, req *collectorfleettypes.PostableSecret) (*collectorfleettypes.GettableSecret, error)
 	ReplaceSecret(ctx context.Context, orgID, id valuer.UUID, req *collectorfleettypes.UpdatableSecret) (*collectorfleettypes.GettableSecret, error)

@@ -1,0 +1,571 @@
+package collectorfleet
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/SigNoz/signoz/pkg/errors"
+	"github.com/SigNoz/signoz/pkg/types"
+	"github.com/SigNoz/signoz/pkg/types/collectorfleettypes"
+	"github.com/SigNoz/signoz/pkg/valuer"
+)
+
+func (s *service) ExportSettings(ctx context.Context, orgID valuer.UUID, signal string) (*collectorfleettypes.SettingsExport, error) {
+	if signal != "" {
+		if err := collectorfleettypes.ValidatePipelineSignal(signal); err != nil {
+			return nil, err
+		}
+	}
+	clusters, err := s.store.ListClusters(ctx, orgID)
+	if err != nil {
+		return nil, err
+	}
+	pipelines, err := s.store.ListPipelines(ctx, orgID, signal)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[string]string, len(clusters))
+	known := make(map[string]struct{}, len(clusters))
+	for _, cluster := range clusters {
+		names[cluster.ID.StringValue()] = cluster.Name
+		known[cluster.ID.StringValue()] = struct{}{}
+	}
+
+	var file collectorfleettypes.SettingsFile
+	for _, pipeline := range pipelines {
+		view, err := pipeline.ToGettable(nil, known)
+		if err != nil {
+			return nil, err
+		}
+		file.Pipelines = append(file.Pipelines, collectorfleettypes.SettingsPipeline{
+			Signal:      view.Signal,
+			Name:        view.Name,
+			Description: view.Description,
+			// A pipeline whose clusters were all deleted runs nowhere.
+			Enabled:     view.Enabled && (view.AllClusters || len(view.ClusterIDs) > 0),
+			AllClusters: view.AllClusters,
+			Clusters:    clusterNames(view.ClusterIDs, names),
+			LogRules:    view.LogRules,
+			MetricRules: view.MetricRules,
+			TraceRules:  view.TraceRules,
+		})
+	}
+	if signal == "" {
+		for _, cluster := range clusters {
+			file.Clusters = append(file.Clusters, collectorfleettypes.SettingsCluster{
+				Name: cluster.Name, DataEndpoint: cluster.DataEndpoint, Labels: cluster.Labels,
+			})
+		}
+		if err := s.exportSources(ctx, orgID, names, &file); err != nil {
+			return nil, err
+		}
+	}
+	encoded, err := file.ToYAML()
+	if err != nil {
+		return nil, err
+	}
+	return &collectorfleettypes.SettingsExport{YAML: encoded}, nil
+}
+
+// exportSources adds the sources, and the secrets that they use without their values.
+func (s *service) exportSources(ctx context.Context, orgID valuer.UUID, names map[string]string, file *collectorfleettypes.SettingsFile) error {
+	sources, links, err := s.store.ListSources(ctx, orgID)
+	if err != nil {
+		return err
+	}
+	for _, source := range sources {
+		spec, err := decodeSourceSpec(source)
+		if err != nil {
+			return err
+		}
+		file.Sources = append(file.Sources, collectorfleettypes.SettingsSource{
+			Name:     source.Name,
+			Kind:     source.Kind,
+			Enabled:  source.Enabled,
+			Clusters: clusterNames(links[source.ID.StringValue()], names),
+			Spec:     spec,
+		})
+	}
+	secrets, err := s.store.ListSecrets(ctx, orgID)
+	if err != nil {
+		return err
+	}
+	used := sourcesBySecretFile(sources, secrets)
+	for _, secret := range secrets {
+		if len(used[secret.FileName]) > 0 {
+			file.Secrets = append(file.Secrets, collectorfleettypes.SettingsSecret{
+				Name: secret.Name, Kind: secret.Kind, FileName: secret.FileName,
+			})
+		}
+	}
+	return nil
+}
+
+func clusterNames(ids []string, names map[string]string) []string {
+	var out []string
+	for _, id := range ids {
+		if name, ok := names[id]; ok {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func decodeSourceSpec(source collectorfleettypes.CollectorSource) (collectorfleettypes.PrometheusSourceSpec, error) {
+	var spec collectorfleettypes.PrometheusSourceSpec
+	if err := json.Unmarshal([]byte(source.Spec), &spec); err != nil {
+		return spec, errors.WrapInternalf(err, errors.CodeInternal, "failed to decode source spec for %q", source.Name)
+	}
+	return spec, nil
+}
+
+// ImportSettings adds what the file has and this organization does not, and changes what has
+// the same name. It deletes nothing, and collectors get nothing until their cluster is applied.
+// Either everything is saved or nothing. A dry run only tells what would change.
+func (s *service) ImportSettings(ctx context.Context, orgID valuer.UUID, user string, req *collectorfleettypes.SettingsImportRequest) (*collectorfleettypes.SettingsImportResult, error) {
+	file, err := collectorfleettypes.ParseSettingsFile(req.YAML)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.RLock()
+	cipher := s.cipher
+	s.mu.RUnlock()
+	now := s.now()
+	run := &settingsImport{
+		store:      s.store,
+		cipher:     cipher,
+		orgID:      orgID,
+		user:       user,
+		audit:      types.TimeAuditable{CreatedAt: now, UpdatedAt: now},
+		req:        req,
+		file:       file,
+		clusterIDs: map[string]valuer.UUID{},
+		result: &collectorfleettypes.SettingsImportResult{
+			Saved:           !req.DryRun,
+			Changes:         []collectorfleettypes.SettingsChange{},
+			MissingClusters: []collectorfleettypes.MissingCluster{},
+			MissingSecrets:  []string{},
+		},
+	}
+	if err := s.store.RunInTx(ctx, func(ctx context.Context) error {
+		for _, step := range []func(context.Context) error{run.clusters, run.secrets, run.sources, run.pipelines} {
+			if err := step(ctx); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return run.result, nil
+}
+
+type settingsImport struct {
+	store  Store
+	cipher *SecretCipher
+	orgID  valuer.UUID
+	user   string
+	audit  types.TimeAuditable
+	req    *collectorfleettypes.SettingsImportRequest
+	file   *collectorfleettypes.SettingsFile
+	result *collectorfleettypes.SettingsImportResult
+	// clusterIDs has no entry for a cluster that the user must still choose.
+	clusterIDs map[string]valuer.UUID
+}
+
+// record adds a change, and tells whether there is something to write.
+func (i *settingsImport) record(change collectorfleettypes.SettingsChange, exists bool) bool {
+	switch {
+	case !exists:
+		change.Action = collectorfleettypes.SettingsActionAdd
+	case len(change.Fields) > 0:
+		change.Action = collectorfleettypes.SettingsActionChange
+	default:
+		change.Action = collectorfleettypes.SettingsActionSame
+	}
+	i.result.Changes = append(i.result.Changes, change)
+	return change.Action != collectorfleettypes.SettingsActionSame && !i.req.DryRun
+}
+
+func (i *settingsImport) clusters(ctx context.Context) error {
+	saved, err := i.store.ListClusters(ctx, i.orgID)
+	if err != nil {
+		return err
+	}
+	existing := make(map[string]collectorfleettypes.CollectorCluster, len(saved))
+	for _, cluster := range saved {
+		existing[cluster.Name] = cluster
+	}
+	inFile := make(map[string]struct{}, len(i.file.Clusters))
+	for index := range i.file.Clusters {
+		cluster := &i.file.Clusters[index]
+		if cluster.Name, cluster.DataEndpoint, err = collectorfleettypes.ValidateClusterInput(cluster.Name, cluster.DataEndpoint); err != nil {
+			return inItem(err, "cluster", cluster.Name)
+		}
+		if cluster.Labels, err = collectorfleettypes.ValidateClusterLabels(cluster.Labels); err != nil {
+			return inItem(err, "cluster", cluster.Name)
+		}
+		if _, ok := inFile[cluster.Name]; ok {
+			return duplicate("cluster", cluster.Name)
+		}
+		inFile[cluster.Name] = struct{}{}
+	}
+
+	var unresolved []string
+	replaced := map[string]struct{}{}
+	for _, name := range i.file.ClusterNames() {
+		if cluster, ok := existing[name]; ok {
+			i.clusterIDs[name] = cluster.ID
+			continue
+		}
+		_, canCreate := inFile[name]
+		i.result.MissingClusters = append(i.result.MissingClusters, collectorfleettypes.MissingCluster{Name: name, CanCreate: canCreate})
+		if other := i.req.Clusters[name]; other != "" {
+			cluster, ok := existing[other]
+			if !ok {
+				return errors.NewInvalidInputf(errors.CodeInvalidInput, "cluster %q, chosen instead of %q, does not exist", other, name)
+			}
+			i.clusterIDs[name] = cluster.ID
+			replaced[name] = struct{}{}
+			continue
+		}
+		if !canCreate {
+			unresolved = append(unresolved, name)
+		}
+	}
+	if len(unresolved) > 0 && !i.req.DryRun {
+		return errors.NewInvalidInputf(errors.CodeInvalidInput, "choose which clusters to use instead of: %s", strings.Join(unresolved, ", "))
+	}
+
+	for _, want := range i.file.Clusters {
+		if _, ok := replaced[want.Name]; ok {
+			continue
+		}
+		cluster, exists := existing[want.Name]
+		change := collectorfleettypes.SettingsChange{Kind: collectorfleettypes.SettingsKindCluster, Name: want.Name}
+		if exists {
+			change.Fields = changedFields(
+				field{"data endpoint", cluster.DataEndpoint != want.DataEndpoint},
+				field{"labels", !maps.Equal(cluster.Labels, want.Labels)},
+			)
+		} else {
+			// Nobody knows the token. The user replaces it to get the install command.
+			token, err := collectorfleettypes.GenerateClusterToken()
+			if err != nil {
+				return err
+			}
+			cluster = collectorfleettypes.CollectorCluster{
+				Identifiable:  types.Identifiable{ID: valuer.GenerateUUID()},
+				TimeAuditable: i.audit,
+				OrgID:         i.orgID,
+				Name:          want.Name,
+				TokenHash:     collectorfleettypes.HashClusterToken(token),
+			}
+			i.clusterIDs[want.Name] = cluster.ID
+		}
+		if !i.record(change, exists) {
+			continue
+		}
+		cluster.DataEndpoint, cluster.Labels, cluster.UpdatedAt = want.DataEndpoint, want.Labels, i.audit.UpdatedAt
+		save := i.store.CreateCluster
+		if exists {
+			save = i.store.UpdateCluster
+		}
+		if err := save(ctx, &cluster); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// secrets leaves those that exist as they are.
+func (i *settingsImport) secrets(ctx context.Context) error {
+	saved, err := i.store.ListSecrets(ctx, i.orgID)
+	if err != nil {
+		return err
+	}
+	names := map[string]struct{}{}
+	files := map[string]string{}
+	for _, secret := range saved {
+		names[secret.Name] = struct{}{}
+		files[secret.FileName] = secret.Name
+	}
+	seen := map[string]struct{}{}
+	for _, want := range i.file.Secrets {
+		given := i.req.SecretValues[strings.TrimSpace(want.Name)]
+		value := ""
+		if want.Kind == collectorfleettypes.SecretKindUI {
+			// Only its presence is checked here.
+			value = cmp.Or(given, "missing")
+		}
+		name, kind, fileName, err := collectorfleettypes.ValidateSecretInput(collectorfleettypes.PostableSecret{
+			Name: want.Name, Kind: want.Kind, FileName: want.FileName, Value: value,
+		})
+		if err != nil {
+			return inItem(err, "secret", want.Name)
+		}
+		if _, ok := seen[name]; ok {
+			return duplicate("secret", name)
+		}
+		seen[name] = struct{}{}
+		_, exists := names[name]
+		if owner, ok := files[fileName]; ok && !exists {
+			return errors.NewInvalidInputf(errors.CodeInvalidInput, "secret %q cannot be added: secret %q has the same file name", name, owner)
+		}
+		names[name] = struct{}{}
+		files[fileName] = name
+		if !exists && kind == collectorfleettypes.SecretKindUI {
+			i.result.MissingSecrets = append(i.result.MissingSecrets, name)
+		}
+		if !i.record(collectorfleettypes.SettingsChange{Kind: collectorfleettypes.SettingsKindSecret, Name: name}, exists) {
+			continue
+		}
+		ciphertext := ""
+		if kind == collectorfleettypes.SecretKindUI {
+			if given == "" {
+				return errors.NewInvalidInputf(errors.CodeInvalidInput, "enter the value of secret %q", name)
+			}
+			if ciphertext, err = i.cipher.Encrypt(given); err != nil {
+				return err
+			}
+		}
+		if err := i.store.CreateSecret(ctx, &collectorfleettypes.CollectorSecret{
+			Identifiable:  types.Identifiable{ID: valuer.GenerateUUID()},
+			TimeAuditable: i.audit,
+			OrgID:         i.orgID,
+			Name:          name,
+			Kind:          kind,
+			FileName:      fileName,
+			Ciphertext:    ciphertext,
+		}); err != nil {
+			return err
+		}
+	}
+	for _, source := range i.file.Sources {
+		if name := strings.TrimSpace(source.Spec.SecretName); name != "" {
+			if _, ok := names[name]; !ok {
+				return errors.NewInvalidInputf(errors.CodeInvalidInput, "source %q uses secret %q, which is neither here nor in the file", source.Name, name)
+			}
+		}
+	}
+	return nil
+}
+
+func (i *settingsImport) sources(ctx context.Context) error {
+	saved, links, err := i.store.ListSources(ctx, i.orgID)
+	if err != nil {
+		return err
+	}
+	existing := make(map[string]collectorfleettypes.CollectorSource, len(saved))
+	for _, source := range saved {
+		existing[source.Name] = source
+	}
+	seen := map[string]struct{}{}
+	for _, want := range i.file.Sources {
+		name, spec, err := collectorfleettypes.ValidateAndNormalizeSource(want.Kind, want.Name, want.Spec)
+		if err != nil {
+			return inItem(err, "source", want.Name)
+		}
+		if _, ok := seen[name]; ok {
+			return duplicate("source", name)
+		}
+		seen[name] = struct{}{}
+		encoded, err := json.Marshal(spec)
+		if err != nil {
+			return errors.WrapInternalf(err, errors.CodeInternal, "failed to encode source spec")
+		}
+		clusterIDs := i.clusterIDsOf(want.Clusters)
+		source, exists := existing[name]
+		change := collectorfleettypes.SettingsChange{Kind: collectorfleettypes.SettingsKindSource, Name: name}
+		if exists {
+			current, err := decodeSourceSpec(source)
+			if err != nil {
+				return err
+			}
+			currentSpec, err := json.Marshal(current)
+			if err != nil {
+				return errors.WrapInternalf(err, errors.CodeInternal, "failed to encode source spec")
+			}
+			change.Fields = changedFields(
+				field{"settings", string(currentSpec) != string(encoded)},
+				field{"on or off", source.Enabled != want.Enabled},
+				field{"clusters", !sameIDs(links[source.ID.StringValue()], clusterIDs)},
+			)
+		} else {
+			source = collectorfleettypes.CollectorSource{
+				Identifiable:  types.Identifiable{ID: valuer.GenerateUUID()},
+				TimeAuditable: i.audit,
+				OrgID:         i.orgID,
+				Kind:          collectorfleettypes.SourceKindPrometheus,
+				Name:          name,
+			}
+		}
+		if !i.record(change, exists) {
+			continue
+		}
+		source.Spec, source.Enabled, source.UpdatedAt = string(encoded), want.Enabled, i.audit.UpdatedAt
+		save := i.store.CreateSource
+		if exists {
+			save = i.store.UpdateSource
+		}
+		if err := save(ctx, &source, clusterIDs); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (i *settingsImport) pipelines(ctx context.Context) error {
+	saved, err := i.store.ListPipelines(ctx, i.orgID, "")
+	if err != nil {
+		return err
+	}
+	type key struct{ signal, name string }
+	existing := make(map[key]collectorfleettypes.CollectorPipeline, len(saved))
+	current := map[string][]valuer.UUID{}
+	for _, pipeline := range saved {
+		existing[key{pipeline.Signal, pipeline.Name}] = pipeline
+		current[pipeline.Signal] = append(current[pipeline.Signal], pipeline.ID)
+	}
+	imported := map[string][]valuer.UUID{}
+	seen := map[key]struct{}{}
+	for _, want := range i.file.Pipelines {
+		if err := collectorfleettypes.ValidatePipelineSignal(want.Signal); err != nil {
+			return inItem(err, "pipeline", want.Name)
+		}
+		if want.Enabled && !want.AllClusters && len(want.Clusters) == 0 {
+			return errors.NewInvalidInputf(errors.CodeInvalidInput, "%s pipeline %q is on, so it must have clusters", want.Signal, want.Name)
+		}
+		clusterIDs := i.clusterIDsOf(want.Clusters)
+		update := collectorfleettypes.UpdatablePipeline{
+			Name:        want.Name,
+			Description: want.Description,
+			Enabled:     want.Enabled,
+			LogRules:    want.LogRules,
+			MetricRules: want.MetricRules,
+			TraceRules:  want.TraceRules,
+			AllClusters: want.AllClusters,
+		}
+		for _, id := range clusterIDs {
+			update.ClusterIDs = append(update.ClusterIDs, id.StringValue())
+		}
+		next := collectorfleettypes.CollectorPipeline{
+			Identifiable:  types.Identifiable{ID: valuer.GenerateUUID()},
+			TimeAuditable: i.audit,
+			UserAuditable: types.UserAuditable{CreatedBy: i.user, UpdatedBy: i.user},
+			OrgID:         i.orgID,
+			Signal:        want.Signal,
+		}
+		if err := next.Set(update); err != nil {
+			return inItem(err, want.Signal+" pipeline", want.Name)
+		}
+		id := key{next.Signal, next.Name}
+		if _, ok := seen[id]; ok {
+			return duplicate(want.Signal+" pipeline", next.Name)
+		}
+		seen[id] = struct{}{}
+
+		old, exists := existing[id]
+		change := collectorfleettypes.SettingsChange{Kind: collectorfleettypes.SettingsKindPipeline, Signal: next.Signal, Name: next.Name}
+		if exists {
+			next.ID, next.Position, next.CreatedAt, next.CreatedBy = old.ID, old.Position, old.CreatedAt, old.CreatedBy
+			change.Fields = changedFields(
+				field{"rules", old.Rules != next.Rules},
+				field{"description", old.Description != next.Description},
+				field{"on or off", old.Enabled != next.Enabled},
+				field{"clusters", old.AllClusters != next.AllClusters || !next.AllClusters && !sameIDs(old.ClusterIDs, clusterIDs)},
+			)
+		}
+		imported[next.Signal] = append(imported[next.Signal], next.ID)
+		if !i.record(change, exists) {
+			continue
+		}
+		save := i.store.CreatePipeline
+		if exists {
+			save = i.store.UpdatePipeline
+		}
+		if err := save(ctx, &next); err != nil {
+			return err
+		}
+	}
+	for _, signal := range []string{collectorfleettypes.PipelineSignalMetrics, collectorfleettypes.PipelineSignalTraces, collectorfleettypes.PipelineSignalLogs} {
+		order := mergeOrder(current[signal], imported[signal])
+		if slices.Equal(order[:len(current[signal])], current[signal]) {
+			continue
+		}
+		change := collectorfleettypes.SettingsChange{Kind: collectorfleettypes.SettingsKindOrder, Signal: signal, Fields: []string{"order"}}
+		if !i.record(change, true) {
+			continue
+		}
+		if err := i.store.ReorderPipelines(ctx, i.orgID, signal, order); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// mergeOrder puts the imported ones in the order of the file. Those that are not in the
+// file keep their place, and new ones without a place go to the end.
+func mergeOrder(current, imported []valuer.UUID) []valuer.UUID {
+	order := make([]valuer.UUID, 0, len(current)+len(imported))
+	next := 0
+	for _, id := range current {
+		if slices.Contains(imported, id) {
+			id = imported[next]
+			next++
+		}
+		order = append(order, id)
+	}
+	return append(order, imported[next:]...)
+}
+
+// clusterIDsOf leaves out the clusters that the user must still choose.
+func (i *settingsImport) clusterIDsOf(names []string) []valuer.UUID {
+	ids := make([]valuer.UUID, 0, len(names))
+	for _, name := range names {
+		if id, ok := i.clusterIDs[name]; ok && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+func sameIDs(current []string, wanted []valuer.UUID) bool {
+	if len(current) != len(wanted) {
+		return false
+	}
+	return !slices.ContainsFunc(wanted, func(id valuer.UUID) bool {
+		return !slices.Contains(current, id.StringValue())
+	})
+}
+
+type field struct {
+	name    string
+	changed bool
+}
+
+func changedFields(fields ...field) []string {
+	var names []string
+	for _, field := range fields {
+		if field.changed {
+			names = append(names, field.name)
+		}
+	}
+	return names
+}
+
+func inItem(err error, kind, name string) error {
+	if !errors.Ast(err, errors.TypeInvalidInput) {
+		return err
+	}
+	return errors.NewInvalidInputf(errors.CodeInvalidInput, "%s %q: %s", kind, name, err.Error())
+}
+
+func duplicate(kind, name string) error {
+	return errors.NewInvalidInputf(errors.CodeInvalidInput, "%s %q is in the file twice", kind, name)
+}

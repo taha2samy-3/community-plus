@@ -59,6 +59,9 @@ type Handler interface {
 	DeletePipeline(http.ResponseWriter, *http.Request)
 	ReorderPipelines(http.ResponseWriter, *http.Request)
 
+	ExportSettings(http.ResponseWriter, *http.Request)
+	ImportSettings(http.ResponseWriter, *http.Request)
+
 	ListSecrets(http.ResponseWriter, *http.Request)
 	CreateSecret(http.ResponseWriter, *http.Request)
 	ReplaceSecret(http.ResponseWriter, *http.Request)
