@@ -7,6 +7,8 @@ import (
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -48,20 +50,53 @@ func TestFingerprint(t *testing.T) {
 	}
 }
 
+func TestFingerprint_TableCells(t *testing.T) {
+	table := func(rows string) string {
+		return `{"data":{"type":"scalar","data":{"results":[{"columns":[{"name":"errors"},{"name":"calls"}],"data":` + rows + `}]}}}`
+	}
+	want, empty := fingerprint([]byte(table(`[[1,2],[3,4]]`)))
+	assert.False(t, empty)
+
+	otherOrder, _ := fingerprint([]byte(table(`[[3,4],[1,2]]`)))
+	assert.Equal(t, want, otherOrder)
+	swapped, _ := fingerprint([]byte(table(`[[2,1],[3,4]]`)))
+	assert.NotEqual(t, want, swapped)
+}
+
+func TestFingerprint_FieldNamedLikeMetadata_IsData(t *testing.T) {
+	rows := func(meta string) string {
+		return `{"data":{"data":{"results":[{"queryName":"A","nextCursor":"x","rows":[{"data":{"meta":"` + meta + `"}}]}]}}}`
+	}
+	one, _ := fingerprint([]byte(rows("a")))
+	two, _ := fingerprint([]byte(rows("b")))
+	assert.NotEqual(t, one, two)
+}
+
 func TestFingerprintEmpty(t *testing.T) {
-	for _, text := range []string{`{"data":null}`, `{"data":{"rows":[]}}`, `not json`, `[]`} {
+	for _, text := range []string{
+		`{"data":{"type":"raw","data":{"results":[{"queryName":"A","rows":[]}]}}}`,
+		`{"data":{"type":"scalar","data":{"results":[{"queryName":"A","columns":[{"name":"x"}],"data":[]}]}}}`,
+		`{"data":{"type":"time_series","data":{"results":[{"queryName":"A","aggregations":[{"index":0,"series":[{"labels":[{"value":"x"}],"values":[]}]}]}]}}}`,
+		`{"data":null}`, `{"data":{"rows":[]}}`, `not json`, `[]`} {
 		_, empty := fingerprint([]byte(text))
 		assert.True(t, empty, text)
 	}
-	_, empty := fingerprint([]byte(`[{"serviceName":"frontend"}]`))
-	assert.False(t, empty, "a response without an envelope is not empty")
+	for _, text := range []string{
+		`[{"serviceName":"frontend"}]`,
+		`{"data":{"type":"raw","data":{"results":[{"queryName":"A","rows":[{"data":{}}]}]}}}`,
+		`{"data":{"type":"time_series","data":{"results":[{"queryName":"A","aggregations":[{"index":0,"series":[{"values":[{"value":1}]}]}]}]}}}`,
+	} {
+		_, empty := fingerprint([]byte(text))
+		assert.False(t, empty, text)
+	}
 }
 
 func TestPercentile(t *testing.T) {
 	values := []float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
-	assert.Equal(t, 6.0, percentile(values, 0.50))
+	assert.Equal(t, 5.0, percentile(values, 0.50))
 	assert.Equal(t, 10.0, percentile(values, 0.95))
 	assert.Equal(t, 7.0, percentile([]float64{7}, 0.99))
+	assert.Equal(t, 1.0, percentile(values, 0))
 }
 
 func TestMeasureCountsErrors(t *testing.T) {
@@ -229,4 +264,68 @@ func TestSettleFails(t *testing.T) {
 	if err := s.settle(time.Minute); err == nil || !strings.Contains(err.Error(), "broken") {
 		t.Errorf("failed query: %v", err)
 	}
+}
+
+func TestSend(t *testing.T) {
+	batches := []batch{{message: &logspb.LogsData{}, records: 10}}
+
+	testCases := []struct {
+		name   string
+		counts []string // the last one repeats
+		status int
+		err    string
+	}{
+		{name: "CountsOnlyItsOwnRecords", counts: []string{"500", "504", "510"}, status: http.StatusOK},
+		{name: "LostRecords", counts: []string{"500", "504"}, status: http.StatusOK, err: "only 4 of 10 records were stored"},
+		{name: "FailedBatch", counts: []string{"0"}, status: http.StatusServiceUnavailable, err: "1 of 1 batches failed"},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			counts := testCase.counts
+			s := fakeClickHouse(t, func(string) (int, string) {
+				count := counts[0]
+				if len(counts) > 1 {
+					counts = counts[1:]
+				}
+				return http.StatusOK, count
+			})
+			collector := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+				rw.WriteHeader(testCase.status)
+			}))
+			defer collector.Close()
+			s.otlp, s.patience = collector.URL, 300*time.Millisecond
+
+			result, err := s.send("/v1/logs", "logs", batches)
+
+			if testCase.err != "" {
+				require.ErrorContains(t, err, testCase.err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, int64(10), result.Stored)
+		})
+	}
+}
+
+func TestIsStored(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "manifest.json")
+	traces, logs := "5000", "1"
+	s := fakeClickHouse(t, func(sql string) (int, string) {
+		if strings.Contains(sql, "signoz_traces") {
+			return http.StatusOK, traces
+		}
+		return http.StatusOK, logs
+	})
+	assert.False(t, s.isStored(path), "no manifest")
+
+	require.NoError(t, os.WriteFile(path, []byte(`{"largeTraceId":"ab","ingestion":{"logs":{"sent":10}}}`), 0o600))
+	assert.True(t, s.isStored(path))
+	logs = "0"
+	assert.False(t, s.isStored(path))
+	traces, logs = "0", "1"
+	assert.False(t, s.isStored(path), "the stack was removed")
+}
+
+func TestLogs_NoRecords(t *testing.T) {
+	assert.Empty(t, newSeeder().logs(0))
 }

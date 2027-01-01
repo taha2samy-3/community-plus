@@ -24,7 +24,7 @@ loadtest="$out/loadtest"
 (cd "$bench_dir/../.." && go build -o "$loadtest" ./scripts/bench/loadtest)
 "$bench_dir/stack/up.sh"
 # shellcheck disable=SC2086
-[ -f "$out/manifest.json" ] || "$loadtest" seed -manifest "$out/manifest.json" ${SEED_FLAGS:-}
+"$loadtest" seed -manifest "$out/manifest.json" ${SEED_FLAGS:-}
 
 trap stop_server EXIT
 measure() { # <version> <output.json> [build-dir]

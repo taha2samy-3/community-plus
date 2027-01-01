@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -54,7 +55,11 @@ type seeder struct {
 	start, end time.Time
 	otlp       string
 	clickhouse string
+	// patience is how long the number of stored records may stand still.
+	patience time.Duration
 }
+
+var otlpClient = &http.Client{Timeout: time.Minute}
 
 func seed(args []string) error {
 	fs := flag.NewFlagSet("seed", flag.ExitOnError)
@@ -68,6 +73,10 @@ func seed(args []string) error {
 		return err
 	}
 
+	if *traces < 1 || *logs < 0 || *pods < 0 {
+		return errors.New("-traces must be at least 1, and -logs and -pods at least 0")
+	}
+
 	// The data ends a few minutes ago, so that no query depends on the current time.
 	end := time.Now().Add(-5 * time.Minute).Truncate(time.Minute)
 	s := &seeder{
@@ -76,6 +85,11 @@ func seed(args []string) error {
 		end:        end,
 		otlp:       *otlp,
 		clickhouse: *clickhouse,
+		patience:   30 * time.Second,
+	}
+	if s.isStored(*out) {
+		fmt.Println("the data of", *out, "is still stored")
+		return nil
 	}
 	m := manifest{StartMs: s.start.UnixMilli(), EndMs: end.UnixMilli(), Ingestion: map[string]ingest{}}
 
@@ -116,12 +130,35 @@ type batch struct {
 	records int
 }
 
-// send posts the batches and waits until ClickHouse has stored all records, or
-// until the number of stored records stops growing.
+// isStored tells whether ClickHouse still has the traces and logs of a manifest.
+func (s *seeder) isStored(path string) bool {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	var m manifest
+	if json.Unmarshal(raw, &m) != nil {
+		return false
+	}
+	traces, tracesErr := s.query(fmt.Sprintf(
+		"SELECT count() FROM signoz_traces.distributed_signoz_index_v3 WHERE trace_id = '%s' AND timestamp BETWEEN fromUnixTimestamp64Milli(%d) AND fromUnixTimestamp64Milli(%d)",
+		m.LargeTraceID, m.StartMs, m.EndMs))
+	logs, logsErr := s.query(fmt.Sprintf(
+		"SELECT count() >= %d FROM signoz_logs.distributed_logs_v2 WHERE timestamp BETWEEN %d AND %d",
+		m.Ingestion["logs"].Sent, m.StartMs*int64(time.Millisecond), m.EndMs*int64(time.Millisecond)))
+	return tracesErr == nil && logsErr == nil && traces != "0" && logs == "1"
+}
+
+// send posts the batches and waits until ClickHouse has stored all records. It fails
+// when records are missing, because the results would describe other data.
 func (s *seeder) send(path, table string, batches []batch) (ingest, error) {
 	var result ingest
 	var failed atomic.Int64
 	queue := make(chan batch)
+	before, err := s.count(table)
+	if err != nil {
+		return result, err
+	}
 	started := time.Now()
 
 	var wg sync.WaitGroup
@@ -144,21 +181,27 @@ func (s *seeder) send(path, table string, batches []batch) (ingest, error) {
 	close(queue)
 	wg.Wait()
 
+	if result.Errors = failed.Load(); result.Errors > 0 {
+		return result, fmt.Errorf("%d of %d batches failed", result.Errors, len(batches))
+	}
+
 	lastGrowth := time.Now()
-	for result.Stored < result.Sent && time.Since(lastGrowth) < 30*time.Second {
+	for result.Stored < result.Sent && time.Since(lastGrowth) < s.patience {
 		stored, err := s.count(table)
 		if err != nil {
 			return result, err
 		}
-		if stored > result.Stored {
+		if stored -= before; stored > result.Stored {
 			result.Stored, lastGrowth = stored, time.Now()
 			continue
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
+	if result.Stored < result.Sent {
+		return result, fmt.Errorf("only %d of %d records were stored", result.Stored, result.Sent)
+	}
 	result.Seconds = lastGrowth.Sub(started).Seconds()
 	result.PerSec = float64(result.Stored) / result.Seconds
-	result.Errors = failed.Load()
 	return result, nil
 }
 
@@ -181,7 +224,7 @@ func (s *seeder) post(path string, message proto.Message) error {
 	}
 	request.Header.Set("Content-Type", "application/x-protobuf")
 	request.Header.Set("Content-Encoding", "gzip")
-	response, err := http.DefaultClient.Do(request)
+	response, err := otlpClient.Do(request)
 	if err != nil {
 		return err
 	}
@@ -358,7 +401,7 @@ func (s *seeder) trace(size int, add func(string, *tracepb.Span)) string {
 }
 
 func (s *seeder) logs(n int) (batches []batch) {
-	step := int64(window) / int64(n)
+	step := int64(window) / int64(max(n, 1))
 	for from := 0; from < n; from += batchRecords {
 		count := min(batchRecords, n-from)
 		byService := map[string][]*logspb.LogRecord{}
