@@ -148,8 +148,7 @@ func (s *service) PreviewTracesRules(ctx context.Context, orgID valuer.UUID, req
 
 	var filterParts []string
 	if svcName := strings.TrimSpace(req.Service); svcName != "" {
-		escaped := strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(svcName)
-		filterParts = append(filterParts, fmt.Sprintf(`service.name = '%s'`, escaped))
+		filterParts = append(filterParts, "service.name = "+collectorfleettypes.QuoteFilterValue(svcName))
 	}
 	if extra := strings.TrimSpace(req.Filter); extra != "" {
 		filterParts = append(filterParts, "("+extra+")")
@@ -267,6 +266,8 @@ func toFloat64(v any) (float64, bool) {
 	case float32:
 		return float64(n), true
 	case int:
+		return float64(n), true
+	case uint8:
 		return float64(n), true
 	case int64:
 		return float64(n), true

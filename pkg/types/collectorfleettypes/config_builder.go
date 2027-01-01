@@ -40,6 +40,7 @@ type ClusterConfigSource struct {
 
 // ClusterRules are the rules of all enabled pipelines of a cluster, in order.
 type ClusterRules struct {
+	Logs    []LogProcessingRule
 	Metrics []MetricProcessingRule
 	Traces  []TraceProcessingRule
 }
@@ -267,7 +268,7 @@ func BuildClusterCollectorYAML(cluster CollectorCluster, sources []ClusterConfig
 	}
 	pipelines := map[string]any{
 		"metrics": pipeline(metricReceivers, MetricRuleProcessors(rules.Metrics)),
-		"logs":    pipeline([]string{"otlp"}, nil),
+		"logs":    pipeline([]string{"otlp"}, LogRuleProcessors(rules.Logs)),
 		"traces":  pipeline([]string{"otlp"}, TraceRuleProcessors(rules.Traces)),
 	}
 

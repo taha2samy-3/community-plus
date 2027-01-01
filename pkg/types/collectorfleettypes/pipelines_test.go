@@ -17,6 +17,7 @@ func TestCollectorPipeline_SetRejectsWhatCollectorsCannotRun(t *testing.T) {
 		pass   bool
 	}{
 		"metrics":      {PipelineSignalMetrics, UpdatablePipeline{Name: "a", MetricRules: rule}, true},
+		"logs":         {PipelineSignalLogs, UpdatablePipeline{Name: "a", LogRules: []LogProcessingRule{{Type: LogRuleDrop, Service: "a"}}}, true},
 		"no name":      {PipelineSignalMetrics, UpdatablePipeline{Name: " ", MetricRules: rule}, false},
 		"no rules":     {PipelineSignalMetrics, UpdatablePipeline{Name: "a"}, false},
 		"wrong signal": {PipelineSignalTraces, UpdatablePipeline{Name: "a", MetricRules: rule}, false},

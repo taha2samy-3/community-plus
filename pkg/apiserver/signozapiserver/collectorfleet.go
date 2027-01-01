@@ -430,6 +430,25 @@ func (provider *provider) addCollectorFleetRoutes(router *mux.Router) error {
 		return err
 	}
 
+	if err := router.Handle("/api/v1/collectors/preview/logs", handler.New(
+		provider.authzMiddleware.ViewAccess(provider.withCollectorYAMLVisibility(provider.collectorFleetHandler.PreviewLogsRules)),
+		handler.OpenAPIDef{
+			ID:                  "PreviewCollectorLogRules",
+			Tags:                []string{"collectors"},
+			Summary:             "Preview log processing rules against sample logs",
+			Description:         "Read-only simulation of drop, sampling and redaction rules against live or provided logs, with their effect on all logs of the time range. YAML is omitted for viewers.",
+			Request:             new(collectorfleettypes.LogPreviewRequest),
+			RequestContentType:  "application/json",
+			Response:            new(collectorfleettypes.LogPreviewResponse),
+			ResponseContentType: "application/json",
+			SuccessStatusCode:   http.StatusOK,
+			ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusForbidden},
+			SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+		},
+	)).Methods(http.MethodPost).GetError(); err != nil {
+		return err
+	}
+
 	if err := router.Handle("/api/v1/collectors/preview/traces", handler.New(
 		provider.authzMiddleware.ViewAccess(provider.withCollectorYAMLVisibility(provider.collectorFleetHandler.PreviewTracesRules)),
 		handler.OpenAPIDef{
