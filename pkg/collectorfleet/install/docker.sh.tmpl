@@ -1,0 +1,42 @@
+set -e
+mkdir -p {{.Project}} && cd {{.Project}}
+cat > .env <<'EOF'
+SIGNOZ_URL={{.URL}}
+SIGNOZ_CLUSTER_TOKEN={{.Token}}
+SIGNOZ_COLLECTOR_ROLE={{.Role}}
+{{- if .ReadsHost}}
+SIGNOZ_HOST_ROOT=/hostfs
+{{- end}}
+EOF
+echo "SIGNOZ_HOST_NAME=$(hostname)" >> .env
+chmod 600 .env
+cat > compose.yaml <<'EOF'
+name: {{.Project}}
+services:
+  collector:
+    image: {{.Image}}
+    restart: unless-stopped
+    env_file: .env
+    hostname: ${SIGNOZ_HOST_NAME}
+    extra_hosts: ["host.docker.internal:host-gateway"]
+{{- if .ReadsHost}}
+    user: "0:0"
+{{- end}}
+{{- if ne .Access "containers"}}
+    ports:
+      - "{{if eq .Access "machine"}}127.0.0.1:{{end}}{{.GRPCPort}}:4317"
+      - "{{if eq .Access "machine"}}127.0.0.1:{{end}}{{.HTTPPort}}:4318"
+{{- end}}
+    tmpfs:
+      - /etc/signoz-secrets:uid={{if .ReadsHost}}0,gid=0{{else}}10001,gid=10001{{end}},mode=0700
+      - /tmp:mode=1777
+    volumes:
+      - state:/var/lib/otelcol/supervisor
+{{- if .ReadsHost}}
+      - /:/hostfs:ro,rslave
+{{- end}}
+volumes:
+  state:
+EOF
+docker compose up -d
+echo "The collector is starting. It shows up in SigNoz in a few seconds."

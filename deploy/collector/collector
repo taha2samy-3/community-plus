@@ -1,0 +1,5 @@
+#!/bin/sh
+# Fetches the secrets before every start, because new settings can need new ones.
+wget -qO- --header "Authorization: Bearer $SIGNOZ_CLUSTER_TOKEN" \
+  "$SIGNOZ_URL/api/v1/collectors/opamp/secrets?format=tar" | tar -xf - -C /etc/signoz-secrets
+[ "$1" = refresh-secrets ] || exec otelcol-contrib "$@"

@@ -30,7 +30,7 @@ func fillFleet(t *testing.T, svc Service, org valuer.UUID) {
 	}
 	_, err = svc.CreateSource(ctx, org, &collectorfleettypes.PostableSource{
 		Name: "api", ClusterIDs: []string{staging.ID.StringValue(), prod.ID.StringValue()},
-		Spec: collectorfleettypes.PrometheusSourceSpec{Targets: []string{"api:9090"}, AuthKind: collectorfleettypes.AuthKindBearer, SecretName: "token"},
+		Spec: collectorfleettypes.SourceSpec{Targets: []string{"api:9090"}, AuthKind: collectorfleettypes.AuthKindBearer, SecretName: "token"},
 	})
 	require.NoError(t, err)
 	for _, name := range []string{"b", "a"} {

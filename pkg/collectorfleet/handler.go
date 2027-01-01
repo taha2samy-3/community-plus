@@ -48,6 +48,8 @@ type Handler interface {
 	DeleteSource(http.ResponseWriter, *http.Request)
 	PreviewSource(http.ResponseWriter, *http.Request)
 	GetSourceStatus(http.ResponseWriter, *http.Request)
+	GetTelemetry(http.ResponseWriter, *http.Request)
+	InstallScript(http.ResponseWriter, *http.Request)
 	PreviewPipeline(signal string, rw http.ResponseWriter, r *http.Request)
 
 	ListPipelines(http.ResponseWriter, *http.Request)
@@ -394,6 +396,25 @@ func (h *handler) GetSourceStatus(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	render.Success(rw, http.StatusOK, status)
+}
+
+func (h *handler) GetTelemetry(rw http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	orgID, err := orgIDFromContext(ctx)
+	if err != nil {
+		render.Error(rw, err)
+		return
+	}
+	query := r.URL.Query()
+	telemetry, err := h.service.GetTelemetry(ctx, orgID, collectorfleettypes.TelemetryParams{
+		Window: query.Get("window"), Cluster: query.Get("cluster"), Collector: query.Get("collector"),
+	})
+	if err != nil {
+		render.Error(rw, err)
+		return
+	}
+	render.Success(rw, http.StatusOK, telemetry)
 }
 
 func (h *handler) PreviewPipeline(signal string, rw http.ResponseWriter, r *http.Request) {

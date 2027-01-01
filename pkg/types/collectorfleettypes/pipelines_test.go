@@ -31,7 +31,7 @@ func TestCollectorPipeline_SetRejectsWhatCollectorsCannotRun(t *testing.T) {
 	}
 }
 
-func TestBuildClusterCollectorYAML_RunsThePipelinesOfTheCluster(t *testing.T) {
+func TestBuildClusterConfigs_RunsThePipelinesOfTheCluster(t *testing.T) {
 	here, elsewhere := valuer.GenerateUUID(), valuer.GenerateUUID()
 	var pipelines []CollectorPipeline
 	add := func(id, signal, rules string, enabled bool, clusters ...string) {
@@ -47,7 +47,7 @@ func TestBuildClusterCollectorYAML_RunsThePipelinesOfTheCluster(t *testing.T) {
 	add("00000000000f", PipelineSignalLogs, `[{"type":"hide_data","data":"email"}]`, true)
 	steps, err := ProcessorsForCluster(pipelines, here)
 	require.NoError(t, err)
-	raw, _, err := BuildClusterCollectorYAML(CollectorCluster{Name: "prod"}, nil, steps, nil)
+	raw, _, _, err := BuildClusterConfigs(CollectorCluster{Name: "prod"}, nil, steps, nil)
 	require.NoError(t, err)
 
 	var doc struct {

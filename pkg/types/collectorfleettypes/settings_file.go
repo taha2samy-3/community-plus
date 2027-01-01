@@ -56,9 +56,9 @@ type SettingsSource struct {
 	Name string `json:"name"`
 	Kind string `json:"kind"`
 	// Enabled is true when it is left out, as for a source that is created.
-	Enabled  *bool                `json:"enabled,omitempty"`
-	Clusters []string             `json:"clusters,omitempty"`
-	Spec     PrometheusSourceSpec `json:"spec"`
+	Enabled  *bool      `json:"enabled,omitempty"`
+	Clusters []string   `json:"clusters,omitempty"`
+	Spec     SourceSpec `json:"spec"`
 }
 
 type SettingsPipeline struct {

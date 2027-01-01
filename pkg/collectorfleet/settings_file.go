@@ -146,8 +146,8 @@ func clusterNames(ids []string, names map[string]string) []string {
 	return out
 }
 
-func decodeSourceSpec(source collectorfleettypes.CollectorSource) (collectorfleettypes.PrometheusSourceSpec, error) {
-	var spec collectorfleettypes.PrometheusSourceSpec
+func decodeSourceSpec(source collectorfleettypes.CollectorSource) (collectorfleettypes.SourceSpec, error) {
+	var spec collectorfleettypes.SourceSpec
 	if err := json.Unmarshal([]byte(source.Spec), &spec); err != nil {
 		return spec, errors.WrapInternalf(err, errors.CodeInternal, "failed to decode source spec for %q", source.Name)
 	}
@@ -502,6 +502,9 @@ func (i *settingsImport) sources(ctx context.Context) error {
 		source, exists := existing[name]
 		change := collectorfleettypes.SettingsChange{Kind: collectorfleettypes.SettingsKindSource, Name: name}
 		if exists {
+			if source.Kind != collectorfleettypes.SourceKindOf(want.Kind) {
+				return errors.NewInvalidInputf(errors.CodeInvalidInput, "source %q exists already with the kind %s, so delete it or use another name", name, source.Kind)
+			}
 			current, err := decodeSourceSpec(source)
 			if err != nil {
 				return err
@@ -520,7 +523,7 @@ func (i *settingsImport) sources(ctx context.Context) error {
 				Identifiable:  types.Identifiable{ID: valuer.GenerateUUID()},
 				TimeAuditable: i.audit,
 				OrgID:         i.orgID,
-				Kind:          collectorfleettypes.SourceKindPrometheus,
+				Kind:          collectorfleettypes.SourceKindOf(want.Kind),
 				Name:          name,
 			}
 		}

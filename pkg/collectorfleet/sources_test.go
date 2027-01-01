@@ -109,7 +109,7 @@ func TestUISecrets_EncryptedNeverReturnedAndScopedPerCluster(t *testing.T) {
 		Kind:    "prometheus",
 		Name:    "payments",
 		Enabled: &enabled,
-		Spec: collectorfleettypes.PrometheusSourceSpec{
+		Spec: collectorfleettypes.SourceSpec{
 			Targets:    []string{"payments:9090"},
 			AuthKind:   "bearer",
 			SecretName: "pay-token",
@@ -124,7 +124,7 @@ func TestUISecrets_EncryptedNeverReturnedAndScopedPerCluster(t *testing.T) {
 		Kind:    "prometheus",
 		Name:    "disabled-job",
 		Enabled: &disabled,
-		Spec: collectorfleettypes.PrometheusSourceSpec{
+		Spec: collectorfleettypes.SourceSpec{
 			Targets:    []string{"other:9090"},
 			AuthKind:   "bearer",
 			SecretName: "other-token",
@@ -207,7 +207,7 @@ func TestClusterView_ShowsUnappliedChanges(t *testing.T) {
 	_, err = svc.CreateSource(ctx, orgA, &collectorfleettypes.PostableSource{
 		Kind:       "prometheus",
 		Name:       "payments",
-		Spec:       collectorfleettypes.PrometheusSourceSpec{Targets: []string{"payments:9090"}},
+		Spec:       collectorfleettypes.SourceSpec{Targets: []string{"payments:9090"}},
 		ClusterIDs: []string{created.ID.StringValue()},
 	})
 	require.NoError(t, err)
@@ -249,8 +249,8 @@ func TestSecrets_FollowTheDeployedConfig(t *testing.T) {
 	_, err = svc.CreateSecret(ctx, orgA, &collectorfleettypes.PostableSecret{Name: "other", Kind: "ui", FileName: "first.txt", Value: "x"})
 	assert.True(t, errors.Ast(err, errors.TypeAlreadyExists), "two secrets cannot share a file")
 
-	bearer := func(name string) collectorfleettypes.PrometheusSourceSpec {
-		return collectorfleettypes.PrometheusSourceSpec{Targets: []string{"a:9090"}, AuthKind: "bearer", SecretName: name}
+	bearer := func(name string) collectorfleettypes.SourceSpec {
+		return collectorfleettypes.SourceSpec{Targets: []string{"a:9090"}, AuthKind: "bearer", SecretName: name}
 	}
 	ids := []string{cluster.ID.StringValue()}
 	src, err := svc.CreateSource(ctx, orgA, &collectorfleettypes.PostableSource{Kind: "prometheus", Name: "a", Spec: bearer("first"), ClusterIDs: ids})
@@ -328,7 +328,7 @@ func TestGetSourceStatus_LiveMetricsAndDownAndEmpty(t *testing.T) {
 	src, err := svc.CreateSource(ctx, orgA, &collectorfleettypes.PostableSource{
 		Kind: "prometheus",
 		Name: "payments",
-		Spec: collectorfleettypes.PrometheusSourceSpec{Targets: []string{"payments:9090"}},
+		Spec: collectorfleettypes.SourceSpec{Targets: []string{"payments:9090"}},
 	})
 	require.NoError(t, err)
 

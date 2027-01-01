@@ -1,0 +1,26 @@
+# Add these parts to the config of your collector. SigNoz shows its state and its data, and
+# never changes its settings.
+extensions:
+  opamp:
+    server:
+      ws:
+        endpoint: {{.OpAMPURL}}
+        headers:
+          Authorization: Bearer {{.Token}}
+exporters:
+  otlp_http/signoz:
+    endpoint: {{.DataEndpoint}}
+service:
+  extensions: [opamp]
+  telemetry:
+    metrics:
+      readers:
+        - periodic:
+            interval: 30000
+            exporter:
+              otlp: {protocol: http/protobuf, endpoint: {{.DataEndpoint}}/v1/metrics}
+  pipelines:
+    # Add otlp_http/signoz to the exporters of each pipeline.
+    logs: {exporters: [otlp_http/signoz]}
+    metrics: {exporters: [otlp_http/signoz]}
+    traces: {exporters: [otlp_http/signoz]}

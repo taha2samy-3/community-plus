@@ -80,7 +80,9 @@ type InstanceHeartbeat struct {
 	ConfigHash  string
 	ConfigState string
 	ConfigError string
-	SeenAt      time.Time
+	// Details is nil when the collector did not describe itself.
+	Details *collectorfleettypes.CollectorDetails
+	SeenAt  time.Time
 }
 
 const (
@@ -259,6 +261,7 @@ func (s *sqlStore) UpsertInstance(ctx context.Context, update InstanceHeartbeat)
 				ConfigHash:    update.ConfigHash,
 				ConfigState:   update.ConfigState,
 				ConfigError:   update.ConfigError,
+				Details:       update.Details,
 			}
 			_, insertErr := db.NewInsert().Model(inst).Exec(txCtx)
 			return insertErr
@@ -266,6 +269,9 @@ func (s *sqlStore) UpsertInstance(ctx context.Context, update InstanceHeartbeat)
 
 		if update.HasVersion {
 			existing.Version = update.Version
+		}
+		if update.Details != nil {
+			existing.Details = update.Details
 		}
 		if update.HasHealth {
 			existing.LastError = update.LastError
@@ -286,7 +292,7 @@ func (s *sqlStore) UpsertInstance(ctx context.Context, update InstanceHeartbeat)
 		existing.UpdatedAt = update.SeenAt
 		_, err = db.NewUpdate().
 			Model(existing).
-			Column("version", "state", "last_seen_at", "last_error", "config_hash", "config_state", "config_error", "updated_at").
+			Column("version", "state", "last_seen_at", "last_error", "config_hash", "config_state", "config_error", "details", "updated_at").
 			Where("id = ?", existing.ID).
 			Exec(txCtx)
 		return err
@@ -547,6 +553,7 @@ func (s *sqlStore) ListConfigVersions(ctx context.Context, clusterID valuer.UUID
 	var versions []collectorfleettypes.CollectorConfigVersion
 	err := s.sqlstore.BunDBCtx(ctx).NewSelect().
 		Model(&versions).
+		ExcludeColumn("role_yaml").
 		Where("cluster_id = ?", clusterID).
 		OrderExpr("version DESC").
 		Scan(ctx)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"maps"
@@ -330,4 +331,37 @@ func otlpRecords(t *testing.T, signal string, body []byte) []Record {
 		}
 	}
 	return out
+}
+
+// TestConfigs_StartTheCollector needs the same as TestPreview_MatchesTheCollector.
+func TestConfigs_StartTheCollector(t *testing.T) {
+	image := os.Getenv("SIGNOZ_TEST_COLLECTOR_IMAGE")
+	if image == "" {
+		t.Skip("SIGNOZ_TEST_COLLECTOR_IMAGE is not set")
+	}
+	first, others, _, err := BuildClusterConfigs(CollectorCluster{Name: "c", DataEndpoint: "http://signoz:4318"}, allSources(), sampleSteps(t), map[string]string{"db": "/etc/signoz-secrets/db"})
+	require.NoError(t, err)
+	others[RoleStandalone] = first
+	server := httptest.NewTLSServer(http.NotFoundHandler())
+	defer server.Close()
+	authority := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+	for role, config := range others {
+		t.Run(role, func(t *testing.T) {
+			if strings.HasSuffix(role, windowsSuffix) {
+				t.Skip("the image is for Linux")
+			}
+			t.Parallel()
+			file := t.TempDir() + "/config.yaml"
+			require.NoError(t, os.WriteFile(file, []byte(config), 0o644))
+			require.NoError(t, os.WriteFile(file+".secret", []byte("a: #b\n"), 0o644))
+			require.NoError(t, os.WriteFile(file+".crt", authority, 0o644))
+			require.NoError(t, os.WriteFile(file+".token", []byte("token"), 0o644))
+			out, err := exec.Command("docker", "run", "--rm", "--network", "none", "-e", "K8S_NODE_NAME=n", "-v", file+":/config.yaml:ro,z",
+				"-v", file+".secret:/etc/signoz-secrets/db:ro,z",
+				"-e", "KUBERNETES_SERVICE_HOST=127.0.0.1", "-e", "KUBERNETES_SERVICE_PORT=1",
+				"-v", file+".crt:/var/run/secrets/kubernetes.io/serviceaccount/ca.crt:ro,z",
+				"-v", file+".token:/var/run/secrets/kubernetes.io/serviceaccount/token:ro,z", image, "validate", "--config", "/config.yaml").CombinedOutput()
+			assert.NoError(t, err, string(out))
+		})
+	}
 }

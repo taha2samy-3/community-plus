@@ -1,0 +1,87 @@
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$version = '{{.Version}}'
+$name = 'signoz-collector'
+$dir = Join-Path $env:ProgramFiles 'SigNoz Collector'
+$state = Join-Path $env:ProgramData 'SigNoz Collector'
+# The settings name this folder in the same way on every system.
+$secrets = Join-Path $env:SystemDrive '\etc\signoz-secrets'
+$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $admin) { throw 'Run this in PowerShell as administrator.' }
+
+$work = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid())
+New-Item -ItemType Directory -Force $work, $dir, $state, $secrets | Out-Null
+$releases = 'https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download'
+function Get-Release($folder, $file) {
+  Write-Host "Downloading $file"
+  $path = Join-Path $work $file
+  Invoke-WebRequest -UseBasicParsing "$releases/$folder/$file" -OutFile $path
+  Invoke-WebRequest -UseBasicParsing "$releases/$folder/$file.sha256" -OutFile "$path.sha256"
+  $want = ((Get-Content "$path.sha256" -Raw).Trim() -split '\s+')[0]
+  if ((Get-FileHash $path -Algorithm SHA256).Hash -ne $want) { throw "The checksum of $file is wrong." }
+  $path
+}
+$archive = Get-Release "v$version" "otelcol-contrib_${version}_windows_amd64.tar.gz"
+$supervisor = Get-Release "cmd%2Fopampsupervisor%2Fv$version" "opampsupervisor_${version}_windows_amd64.exe"
+
+if (Get-Service $name -ErrorAction SilentlyContinue) {
+  Stop-Service $name -Force
+  sc.exe delete $name | Out-Null
+  Start-Sleep 2
+}
+tar.exe -xzf $archive -C $dir otelcol-contrib.exe
+if ($LASTEXITCODE) { throw 'The collector could not be unpacked.' }
+Copy-Item -Force $supervisor (Join-Path $dir 'opampsupervisor.exe')
+
+@'
+$ErrorActionPreference = 'Stop'
+$headers = @{ Authorization = 'Bearer {{.Token}}' }
+$file = [IO.Path]::GetTempFileName()
+Invoke-WebRequest -UseBasicParsing -Headers $headers '{{.URL}}/api/v1/collectors/opamp/secrets?format=tar' -OutFile $file
+tar.exe -xf $file -C (Join-Path $env:SystemDrive '\etc\signoz-secrets')
+Remove-Item $file
+'@ | Set-Content -Encoding UTF8 (Join-Path $dir 'refresh-secrets.ps1')
+
+$stateYaml = $state -replace '\\', '/'
+$dirYaml = $dir -replace '\\', '/'
+@"
+server:
+  endpoint: '{{.OpAMPURL}}'
+  headers:
+    Authorization: 'Bearer {{.Token}}'
+capabilities:
+  accepts_remote_config: true
+  reports_effective_config: true
+  reports_health: true
+agent:
+  executable: '$dirYaml/otelcol-contrib.exe'
+  automatic_config_rollback: true
+  config_apply_timeout: 30s
+  collector_crash_log_snippet_kib: 1
+  env:
+    SIGNOZ_STORAGE_DIR: '$stateYaml/queue'
+  description:
+    non_identifying_attributes:
+      signoz.collector.role: '{{.Role}}'
+storage:
+  directory: '$stateYaml'
+"@ | Set-Content -Encoding ASCII (Join-Path $dir 'supervisor.yaml')
+
+# The token and the secrets are only for administrators and the system.
+foreach ($path in $dir, $state, $secrets) {
+  icacls.exe $path /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+}
+
+$script = Join-Path $dir 'refresh-secrets.ps1'
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script
+$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$script`""
+$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1)
+Register-ScheduledTask -Force -TaskName "$name-secrets" -Action $action -Trigger $trigger -User 'SYSTEM' | Out-Null
+
+$binary = "`"$(Join-Path $dir 'opampsupervisor.exe')`" --config `"$(Join-Path $dir 'supervisor.yaml')`""
+New-Service -Name $name -DisplayName 'SigNoz collector' -BinaryPathName $binary -StartupType Automatic | Out-Null
+sc.exe failure $name reset= 60 actions= restart/5000 | Out-Null
+Start-Service $name
+Remove-Item -Recurse -Force $work
+Write-Host 'The collector is starting. It shows up in SigNoz in a few seconds.'

@@ -326,6 +326,24 @@ func (provider *provider) addCollectorFleetRoutes(router *mux.Router) error {
 		return err
 	}
 
+	if err := router.Handle("/api/v1/collectors/telemetry", handler.New(
+		provider.authzMiddleware.ViewAccess(provider.collectorFleetHandler.GetTelemetry),
+		handler.OpenAPIDef{
+			ID:                  "GetCollectorTelemetry",
+			Tags:                []string{"collectors"},
+			Summary:             "Show the work of the collectors",
+			Description:         "Returns how much data the collectors received, dropped and sent in a time range, and what CPU, memory and disk they use. The numbers are metrics of the collectors themselves.",
+			RequestQuery:        new(collectorfleettypes.TelemetryParams),
+			Response:            new(collectorfleettypes.CollectorTelemetry),
+			ResponseContentType: "application/json",
+			SuccessStatusCode:   http.StatusOK,
+			ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusNotFound, http.StatusForbidden},
+			SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+		},
+	)).Methods(http.MethodGet).GetError(); err != nil {
+		return err
+	}
+
 	if err := router.Handle("/api/v1/collectors/pipelines", handler.New(
 		provider.authzMiddleware.ViewAccess(provider.collectorFleetHandler.ListPipelines),
 		handler.OpenAPIDef{

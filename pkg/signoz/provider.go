@@ -302,6 +302,7 @@ func NewSQLMigrationProviderFactories(
 		sqlmigration.NewAddSAMLSigningKeyFactory(),
 		sqlmigration.NewAddCollectorVersionClusterFactory(sqlschema),
 		sqlmigration.NewAddCollectorVersionRulesFactory(sqlschema),
+		sqlmigration.NewAddCollectorRolesFactory(sqlschema),
 	)
 }
 

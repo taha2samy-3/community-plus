@@ -56,7 +56,7 @@ func TestSettingsFile_IsNotExportedWithAPassword(t *testing.T) {
 	require.NoError(t, SettingsFile{Clusters: []SettingsCluster{{Name: "a", DataEndpoint: "https://in:4318"}}}.Validate())
 	for _, file := range []SettingsFile{
 		{Clusters: []SettingsCluster{{Name: "a", DataEndpoint: "https://me:hunter2@in:4318"}}},
-		{Sources: []SettingsSource{{Name: "a", Spec: PrometheusSourceSpec{TokenURL: "https://me:hunter2@idp/token"}}}},
+		{Sources: []SettingsSource{{Name: "a", Spec: SourceSpec{TokenURL: "https://me:hunter2@idp/token"}}}},
 	} {
 		err := file.Validate()
 		require.ErrorContains(t, err, `"a"`)
@@ -65,7 +65,7 @@ func TestSettingsFile_IsNotExportedWithAPassword(t *testing.T) {
 }
 
 func TestSettingsFile_RefusesAStoredTargetWithAPassword(t *testing.T) {
-	err := SettingsFile{Sources: []SettingsSource{{Name: "api", Spec: PrometheusSourceSpec{Targets: []string{"api:1", "u:hunter2@api:2"}}}}}.Validate()
+	err := SettingsFile{Sources: []SettingsSource{{Name: "api", Spec: SourceSpec{Targets: []string{"api:1", "u:hunter2@api:2"}}}}}.Validate()
 	require.ErrorContains(t, err, `source "api"`)
 	assert.NotContains(t, err.Error(), "hunter2")
 }
