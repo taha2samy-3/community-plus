@@ -127,6 +127,24 @@ func TestPipelines_StateIsTheOneOfThePipeline(t *testing.T) {
 	applyAndReport(collectorfleettypes.VersionStateApplied)
 	assert.Equal(t, []string{"none", "none"}, states())
 
+	for _, id := range []valuer.UUID{first, second} {
+		_, err = svc.SwitchPipeline(ctx, org, id, "u", true)
+		require.NoError(t, err)
+	}
+	third := create("third")
+	applyAndReport(collectorfleettypes.VersionStateApplied)
+	assert.Equal(t, []string{"applied", "applied", "applied"}, states())
+	require.NoError(t, svc.ReorderPipelines(ctx, org, &collectorfleettypes.PipelineOrder{
+		Signal: "metrics", IDs: []string{second.StringValue(), first.StringValue(), third.StringValue()},
+	}))
+	assert.Equal(t, []string{"not_applied", "not_applied", "applied"}, states(), "collectors run the old order")
+	applyAndReport(collectorfleettypes.VersionStateFailed)
+	assert.Equal(t, []string{"failed", "failed", "applied"}, states())
+	applyAndReport(collectorfleettypes.VersionStateApplied)
+	assert.Equal(t, []string{"applied", "applied", "applied"}, states())
+	require.NoError(t, svc.DeletePipeline(ctx, org, second))
+	assert.Equal(t, []string{"applied", "applied"}, states(), "the order of the others is the same")
+
 	require.NoError(t, svc.DeleteCluster(ctx, org, prod.ID))
 	_, err = svc.SwitchPipeline(ctx, org, first, "u", false)
 	require.NoError(t, err, "a pipeline without clusters can be turned off")

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -175,6 +176,30 @@ func (p CollectorPipeline) Revision() string {
 	return hex.EncodeToString(sum[:8])
 }
 
+// SnapshotPipelines is stored with a config version. It maps the ID of each pipeline that
+// runs in the cluster to "<position>:<revision>".
+func SnapshotPipelines(pipelines []CollectorPipeline, clusterID valuer.UUID) map[string]string {
+	snapshot := make(map[string]string, len(pipelines))
+	for i, pipeline := range pipelines {
+		if pipeline.RunsIn(clusterID) {
+			snapshot[pipeline.ID.StringValue()] = strconv.Itoa(i) + ":" + pipeline.Revision()
+		}
+	}
+	return snapshot
+}
+
+func snapshotEntry(version *CollectorConfigVersion, id valuer.UUID) (int, string, bool) {
+	if version == nil {
+		return 0, "", false
+	}
+	position, revision, ok := strings.Cut(version.Pipelines[id.StringValue()], ":")
+	if !ok {
+		return 0, "", false
+	}
+	index, err := strconv.Atoi(position)
+	return index, revision, err == nil
+}
+
 // PipelineRollout is what the collectors of a cluster were told to run, and what they run.
 type PipelineRollout struct {
 	Cluster CollectorCluster
@@ -184,32 +209,51 @@ type PipelineRollout struct {
 	// State and Error are the ones of Latest.
 	State string
 	Error string
+	// Pipelines are the saved ones in their order.
+	Pipelines []CollectorPipeline
+}
+
+// matches tells whether version has the rules of p, on the same side of the other pipelines
+// of its signal as they are saved now.
+func (r PipelineRollout) matches(version *CollectorConfigVersion, p CollectorPipeline) bool {
+	own, revision, ok := snapshotEntry(version, p.ID)
+	if !ok || revision != p.Revision() {
+		return false
+	}
+	before := true
+	for _, other := range r.Pipelines {
+		if other.ID == p.ID {
+			before = false
+			continue
+		}
+		if other.Signal != p.Signal || !other.RunsIn(r.Cluster.ID) {
+			continue
+		}
+		if position, _, ok := snapshotEntry(version, other.ID); ok && (position < own) != before {
+			return false
+		}
+	}
+	return true
 }
 
 // StatusIn tells what became of the pipeline in a cluster. It is false when the pipeline
 // has nothing to do with the cluster.
 func (p CollectorPipeline) StatusIn(rollout PipelineRollout) (PipelineClusterStatus, bool) {
 	status := PipelineClusterStatus{ClusterID: rollout.Cluster.ID, ClusterName: rollout.Cluster.Name}
-	revision := func(version *CollectorConfigVersion) string {
-		if version == nil {
-			return ""
-		}
-		return version.Pipelines[p.ID.StringValue()]
-	}
-	running, latest := revision(rollout.Running), revision(rollout.Latest)
 	if !p.RunsIn(rollout.Cluster.ID) {
+		_, _, running := snapshotEntry(rollout.Running, p.ID)
+		_, _, latest := snapshotEntry(rollout.Latest, p.ID)
 		status.State = PipelineStateRemoving
-		return status, running != "" || latest != "" && rollout.State != VersionStateFailed
+		return status, running || latest && rollout.State != VersionStateFailed
 	}
-	switch p.Revision() {
-	case latest:
-		status.State, status.Error = rollout.State, rollout.Error
-		if running == latest {
-			// Another part of the settings can be the one that waits or failed.
-			status.State, status.Error = VersionStateApplied, ""
-		}
-	default:
+	switch {
+	case !rollout.matches(rollout.Latest, p):
 		status.State = PipelineStateNotApplied
+	case rollout.matches(rollout.Running, p):
+		// Another part of the settings can be the one that waits or failed.
+		status.State = VersionStateApplied
+	default:
+		status.State, status.Error = rollout.State, rollout.Error
 	}
 	return status, true
 }
