@@ -136,7 +136,7 @@ func (q *querier) QueryRange(ctx context.Context, orgID valuer.UUID, req *qbtype
 
 	// Step interval is the aggregation parameter for timeseries requests.
 	// We need to set if it is unspecified or adjust it if value is not within recommended range
-	reportingIntervals := q.fetchReportingIntervals(ctx, orgID, req.CompositeQuery.Queries, req.Start, req.End)
+	reportingIntervals := q.fetchReportingIntervals(ctx, orgID, req.CompositeQuery.Queries, req.Start, req.End, req.RequestType)
 	intervalWarnings := q.adjustStepInterval(req.CompositeQuery.Queries, req.Start, req.End, reportingIntervals)
 
 	missingMetricQueries, metricWarnings, err := q.resolveMetricMetadata(ctx, orgID, req.CompositeQuery.Queries, req.Start, req.End, req.RequestType)
@@ -1289,17 +1289,18 @@ func (q *querier) constructTraceOperatorDependencyMap(queries []qbtypes.QueryEnv
 	return dependencyQueries, nil
 }
 
-// fetchReportingIntervals returns the reporting interval of the metrics that a
-// query asks at a step below the usual minimum, and that the range allows. Other
-// requests, which are most of them, cost no extra query.
-func (q *querier) fetchReportingIntervals(ctx context.Context, orgID valuer.UUID, queries []qbtypes.QueryEnvelope, start, end uint64) map[string]time.Duration {
+// fetchReportingIntervals returns, by query name, how often the slowest metric of a
+// query reports in the range that the query reads. Only queries that ask for a step
+// below the usual minimum, on a range that allows it, are looked up. Other requests,
+// which are most of them, cost no extra query.
+func (q *querier) fetchReportingIntervals(ctx context.Context, orgID valuer.UUID, queries []qbtypes.QueryEnvelope, start, end uint64, requestType qbtypes.RequestType) map[string]time.Duration {
 	usualMin := querybuilder.MinAllowedStepIntervalForMetric(start, end, 0)
 	if querybuilder.MinAllowedStepIntervalForMetric(start, end, time.Second) >= usualMin {
 		return nil
 	}
 
-	families := make(map[string][]string)
-	var metricNames []string
+	// A query with a time shift reads another range.
+	byRange := make(map[qbtypes.TimeRange][]qbtypes.QueryBuilderQuery[qbtypes.MetricAggregation])
 	for idx := range queries {
 		spec, ok := queries[idx].Spec.(qbtypes.QueryBuilderQuery[qbtypes.MetricAggregation])
 		if !ok || spec.Source == telemetrytypes.SourceMeter {
@@ -1308,41 +1309,52 @@ func (q *querier) fetchReportingIntervals(ctx context.Context, orgID valuer.UUID
 		if step := spec.StepInterval.Seconds(); step == 0 || step >= float64(usualMin) {
 			continue
 		}
-		for _, agg := range spec.Aggregations {
-			if _, seen := families[agg.MetricName]; seen || agg.MetricName == "" {
-				continue
+		timeRange := adjustTimeRangeForShift(spec, qbtypes.TimeRange{From: start, To: end}, requestTypeForQuery(requestType, spec.Disabled))
+		byRange[timeRange] = append(byRange[timeRange], spec)
+	}
+
+	intervals := make(map[string]time.Duration)
+	for timeRange, specs := range byRange {
+		families := make(map[string][]string)
+		var metricNames []string
+		for _, spec := range specs {
+			for _, agg := range spec.Aggregations {
+				if _, seen := families[agg.MetricName]; seen || agg.MetricName == "" {
+					continue
+				}
+				families[agg.MetricName] = querybuilder.FamilyMetricNames(ctx, orgID, q.fl, agg.MetricName)
+				metricNames = append(metricNames, families[agg.MetricName]...)
 			}
-			families[agg.MetricName] = querybuilder.FamilyMetricNames(ctx, orgID, q.fl, agg.MetricName)
-			metricNames = append(metricNames, families[agg.MetricName]...)
 		}
-	}
-	if len(metricNames) == 0 {
-		return nil
-	}
+		if len(metricNames) == 0 {
+			continue
+		}
 
-	fetched, err := q.metadataStore.FetchMetricReportingIntervalMulti(ctx, orgID, start, end, metricNames...)
-	if err != nil {
-		q.logger.WarnContext(ctx, "failed to fetch metric reporting intervals, keeping the usual minimum step", errors.Attr(err), slog.Any("metrics", metricNames))
-		return nil
-	}
-
-	intervals := make(map[string]time.Duration, len(families))
-	for metricName, members := range families {
-		for _, member := range members {
-			if fetched[member] > intervals[metricName] {
-				intervals[metricName] = fetched[member]
-			}
+		// Rates align the start and read one step before it.
+		readFrom := timeRange.From - 2*usualMin*uint64(time.Second/time.Millisecond)
+		fetched, err := q.metadataStore.FetchMetricReportingIntervalMulti(ctx, orgID, readFrom, timeRange.To, metricNames...)
+		if err != nil {
+			q.logger.WarnContext(ctx, "failed to fetch metric reporting intervals, keeping the usual minimum step", errors.Attr(err), slog.Any("metrics", metricNames))
+			continue
+		}
+		for _, spec := range specs {
+			intervals[spec.Name] = slowestReportingInterval(spec, families, fetched)
 		}
 	}
 	return intervals
 }
 
 // slowestReportingInterval is zero when the interval of any aggregation is unknown.
-func slowestReportingInterval(spec qbtypes.QueryBuilderQuery[qbtypes.MetricAggregation], reportingIntervals map[string]time.Duration) time.Duration {
+func slowestReportingInterval(spec qbtypes.QueryBuilderQuery[qbtypes.MetricAggregation], families map[string][]string, fetched map[string]time.Duration) time.Duration {
 	var slowest time.Duration
 	for _, agg := range spec.Aggregations {
-		interval := reportingIntervals[agg.MetricName]
-		if interval <= 0 {
+		var interval time.Duration
+		for _, member := range families[agg.MetricName] {
+			if fetched[member] > interval {
+				interval = fetched[member]
+			}
+		}
+		if interval == 0 {
 			return 0
 		}
 		if interval > slowest {
@@ -1376,7 +1388,7 @@ func (q *querier) adjustStepInterval(queries []qbtypes.QueryEnvelope, start, end
 					// we don't want to return warnings for meter metrics.
 					warnings = nil
 				} else {
-					metricMin := querybuilder.MinAllowedStepIntervalForMetric(start, end, slowestReportingInterval(spec, reportingIntervals))
+					metricMin := querybuilder.MinAllowedStepIntervalForMetric(start, end, reportingIntervals[spec.Name])
 					clampStep(qe, metricRecommended, metricMin, &warnings)
 				}
 			}
