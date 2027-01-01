@@ -382,7 +382,7 @@ func LogRuleProcessors(rules []LogProcessingRule) []NamedProcessor {
 		case LogRuleKeep:
 			drops = append(drops, EscapeCollectorDollar("not ("+logCondition(r, "")+")"))
 		case LogRuleSample:
-			percent := fmt.Sprintf("log.attributes[%q]", logSamplePercent)
+			percent := `log.cache["percent"]`
 			samples = append(samples, where(fmt.Sprintf("set(%s, Double(%q))", percent, fmt.Sprint(r.SamplePercent)), percent+" == nil", scope))
 		case LogRuleRedactAttribute:
 			attribute := fmt.Sprintf("log.attributes[%q]", r.Key)
@@ -405,7 +405,9 @@ func LogRuleProcessors(rules []LogProcessingRule) []NamedProcessor {
 	if len(samples) > 0 {
 		// The sampler can only read its percentage and its random number from attributes. Those
 		// that a log already has are put aside, because they would change the decision.
-		var mark, unmark []string
+		// The rules are decided before that, on the log as it came.
+		mark := append([]string{`delete_key(log.cache, "percent")`}, samples...)
+		var unmark []string
 		for _, key := range logSampleKeys {
 			attribute := fmt.Sprintf("log.attributes[%q]", key)
 			saved := fmt.Sprintf("log.attributes[%q]", logSampleSaved+key)
@@ -416,7 +418,7 @@ func LogRuleProcessors(rules []LogProcessingRule) []NamedProcessor {
 				fmt.Sprintf("delete_key(log.attributes, %q)", logSampleSaved+key))
 		}
 		mark = append(mark, fmt.Sprintf("set(log.attributes[%q], UUID())", logSampleID))
-		mark = append(mark, samples...)
+		mark = append(mark, fmt.Sprintf(`set(log.attributes[%q], log.cache["percent"]) where log.cache["percent"] != nil`, logSamplePercent))
 		processors = append(processors, transformProcessor("transform/logs_sample", "log_statements", mark)...)
 		processors = append(processors, NamedProcessor{Name: "probabilistic_sampler/logs", Config: map[string]any{
 			"sampling_percentage": 100,
