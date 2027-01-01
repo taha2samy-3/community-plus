@@ -24,6 +24,7 @@ import {
 	buildPreview,
 	buildTelemetry,
 	buildVersions,
+	MOVABLE,
 	type SettingsState,
 	SOURCES,
 } from './__story_mockdata__/collectors';
@@ -38,6 +39,7 @@ const PAGES = {
 	sources: 'tab=sources',
 	pipelines: 'tab=pipelines',
 	'pipeline editor': 'tab=pipelines&pipeline=checkout',
+	'time and trace steps': 'tab=pipelines&pipeline=payments',
 	'new pipeline': 'tab=pipelines&pipeline=new',
 	review: 'view=review&cluster=prod-eu',
 	'older version': 'view=review&cluster=prod-eu&version=6',
@@ -51,6 +53,7 @@ const PAGE_NAMES: PageName[] = [
 	'sources',
 	'pipelines',
 	'pipeline editor',
+	'time and trace steps',
 	'new pipeline',
 	'review',
 	'older version',
@@ -159,6 +162,17 @@ export const collectorsMocks = defineStoryMocks({
 				data((req) =>
 					buildPipelines(signalOf(req.url.searchParams.get('signal')), hasPipelines),
 				),
+			),
+			rest.get(
+				'http://localhost/api/v1/logs/pipelines/:version',
+				data(() => ({
+					pipelines: MOVABLE.map(({ name }) => ({ name })),
+					history: [],
+				})),
+			),
+			rest.post(
+				`${API}/pipelines/convert`,
+				data(() => MOVABLE),
 			),
 			rest.post(
 				`${API}/preview/:signal`,

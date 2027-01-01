@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import SettingsPage from 'pages/Settings';
+import { screen, userEvent } from 'storybook/test';
 
 import { storyMocks } from '@/storybook/controls/defineStoryMocks';
 import type { PageStoryArgs } from '@/storybook/runtime/resolveStory';
@@ -19,7 +20,7 @@ const pageStory = storyMocks(collectorsMocks, { layout: 'app' });
  */
 const meta = {
 	title: 'Pages/Settings/Collectors',
-	tags: ['role-gated'],
+	tags: ['role-gated', 'play'],
 	component: SettingsPage,
 	...pageStory,
 	parameters: { ...pageStory.parameters },
@@ -37,6 +38,18 @@ export const Fleet: Story = { args: { page: 'collectors' } };
 
 /** The steps of a pipeline beside real logs before and after them. */
 export const PipelineEditor: Story = { args: { page: 'pipeline editor' } };
+
+/** A time in the layout of Python, and the fields that link a log to its trace. */
+export const TimeAndTrace: Story = { args: { page: 'time and trace steps' } };
+
+/** The log pipelines of SigNoz as steps, with what cannot move. */
+export const MovePipelines: Story = {
+	args: { page: 'pipelines' },
+	play: async (): Promise<void> => {
+		await userEvent.click(await screen.findByTestId('move-pipelines'));
+		await screen.findByTestId('move-table');
+	},
+};
 
 /** What changes for a cluster, and which collectors get it first. */
 export const Review: Story = { args: { page: 'review' } };
