@@ -8,7 +8,7 @@ import { useAppContext } from 'providers/App/App';
 import { USER_ROLES } from 'types/roles';
 
 import ClustersTab from './components/ClustersTab/ClustersTab';
-import ProcessingTab from './components/ProcessingTab/ProcessingTab';
+import PipelinesTab from './components/PipelinesTab/PipelinesTab';
 import SecretsTab from './components/SecretsTab/SecretsTab';
 import SourcesTab from './components/SourcesTab/SourcesTab';
 import { COLLECTORS_TABS } from './constants';
@@ -59,9 +59,9 @@ function CollectorsPage(): JSX.Element {
 				),
 			},
 			{
-				key: 'processing',
-				label: 'Processing preview',
-				children: <ProcessingTab />,
+				key: 'pipelines',
+				label: 'Pipelines',
+				children: <PipelinesTab />,
 			},
 		];
 		if (isAdmin) {

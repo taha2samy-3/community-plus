@@ -3144,6 +3144,48 @@ components:
         yaml:
           type: string
       type: object
+    CollectorfleettypesGettablePipeline:
+      properties:
+        allClusters:
+          type: boolean
+        clusterIds:
+          items:
+            type: string
+          type: array
+        clusters:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesPipelineClusterStatus'
+          nullable: true
+          type: array
+        createdAt:
+          format: date-time
+          type: string
+        createdBy:
+          type: string
+        description:
+          type: string
+        enabled:
+          type: boolean
+        id:
+          type: string
+        metricRules:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesMetricProcessingRule'
+          type: array
+        name:
+          type: string
+        signal:
+          type: string
+        traceRules:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesTraceProcessingRule'
+          type: array
+        updatedAt:
+          format: date-time
+          type: string
+        updatedBy:
+          type: string
+      type: object
     CollectorfleettypesGettableSecret:
       properties:
         createdAt:
@@ -3202,6 +3244,10 @@ components:
       type: object
     CollectorfleettypesMetricPreviewRequest:
       properties:
+        clusterIds:
+          items:
+            type: string
+          type: array
         clusterName:
           type: string
         jobName:
@@ -3239,6 +3285,10 @@ components:
           type: string
         generatedYaml:
           type: string
+        notes:
+          items:
+            type: string
+          type: array
         reductionPercent:
           format: double
           type: number
@@ -3290,6 +3340,34 @@ components:
         dropped:
           type: boolean
       type: object
+    CollectorfleettypesPipelineClusterStatus:
+      properties:
+        clusterId:
+          type: string
+        clusterName:
+          type: string
+        error:
+          type: string
+        state:
+          type: string
+      type: object
+    CollectorfleettypesPipelineOrder:
+      properties:
+        ids:
+          items:
+            type: string
+          nullable: true
+          type: array
+        signal:
+          type: string
+      type: object
+    CollectorfleettypesPipelineSwitch:
+      properties:
+        enabled:
+          type: boolean
+      required:
+      - enabled
+      type: object
     CollectorfleettypesPostableCluster:
       properties:
         dataEndpoint:
@@ -3300,6 +3378,31 @@ components:
           type: object
         name:
           type: string
+      type: object
+    CollectorfleettypesPostablePipeline:
+      properties:
+        allClusters:
+          type: boolean
+        clusterIds:
+          items:
+            type: string
+          type: array
+        description:
+          type: string
+        enabled:
+          type: boolean
+        metricRules:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesMetricProcessingRule'
+          type: array
+        name:
+          type: string
+        signal:
+          type: string
+        traceRules:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesTraceProcessingRule'
+          type: array
       type: object
     CollectorfleettypesPostableSecret:
       properties:
@@ -3461,6 +3564,10 @@ components:
       type: object
     CollectorfleettypesTracePreviewRequest:
       properties:
+        clusterIds:
+          items:
+            type: string
+          type: array
         filter:
           type: string
         limit:
@@ -3578,6 +3685,29 @@ components:
           type: object
         name:
           type: string
+      type: object
+    CollectorfleettypesUpdatablePipeline:
+      properties:
+        allClusters:
+          type: boolean
+        clusterIds:
+          items:
+            type: string
+          type: array
+        description:
+          type: string
+        enabled:
+          type: boolean
+        metricRules:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesMetricProcessingRule'
+          type: array
+        name:
+          type: string
+        traceRules:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesTraceProcessingRule'
+          type: array
       type: object
     CollectorfleettypesUpdatableSecret:
       properties:
@@ -16887,6 +17017,365 @@ paths:
       security:
       - tokenizer: []
       summary: Apply new config version or restore an earlier one
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/pipelines:
+    get:
+      deprecated: false
+      description: Returns the metric or trace pipelines in the order in which they
+        run, and what became of them in each cluster.
+      operationId: ListCollectorPipelines
+      parameters:
+      - description: Which pipelines to return.
+        in: query
+        name: signal
+        required: true
+        schema:
+          description: Which pipelines to return.
+          enum:
+          - metrics
+          - traces
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    items:
+                      $ref: '#/components/schemas/CollectorfleettypesGettablePipeline'
+                    nullable: true
+                    type: array
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: List collector pipelines
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+    post:
+      deprecated: false
+      description: Saves rules for metrics or traces. Collectors run them after the
+        cluster is applied.
+      operationId: CreateCollectorPipeline
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CollectorfleettypesPostablePipeline'
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesGettablePipeline'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Create collector pipeline
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/pipelines/{id}:
+    delete:
+      deprecated: false
+      description: Deletes a pipeline. Collectors stop running it after the cluster
+        is applied.
+      operationId: DeleteCollectorPipeline
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Delete collector pipeline
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+    patch:
+      deprecated: false
+      description: Changes nothing else, so it cannot undo an edit that was made at
+        the same time.
+      operationId: SwitchCollectorPipeline
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CollectorfleettypesPipelineSwitch'
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesGettablePipeline'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Turn a collector pipeline on or off
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+    put:
+      deprecated: false
+      description: Replaces the rules and clusters of a pipeline.
+      operationId: UpdateCollectorPipeline
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CollectorfleettypesUpdatablePipeline'
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesGettablePipeline'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Update collector pipeline
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/pipelines/order:
+    put:
+      deprecated: false
+      description: Sets the order in which the pipelines of a signal run.
+      operationId: ReorderCollectorPipelines
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CollectorfleettypesPipelineOrder'
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Reorder collector pipelines
       tags:
       - collectors
       x-signoz-stability: alpha

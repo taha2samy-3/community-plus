@@ -109,6 +109,8 @@ type CollectorConfigVersion struct {
 	Hash      string      `bun:"hash,type:text,notnull"`
 	State     string      `bun:"state,type:text,notnull"`
 	CreatedBy string      `bun:"created_by,type:text,notnull"`
+	// Pipelines holds the revision of every pipeline in this config, by pipeline ID.
+	Pipelines map[string]string `bun:"pipelines,type:text"`
 }
 
 // DeliveryHash identifies this version to the collectors. A retry or a restore has the
@@ -128,6 +130,12 @@ func (i CollectorInstance) SettingsState() string {
 		return VersionStateSent
 	}
 	return VersionStateFailed
+}
+
+// RejectedConfig tells whether the collector failed to run its last config. Unlike
+// SettingsState, it still knows after the collector disconnects.
+func (i CollectorInstance) RejectedConfig() bool {
+	return i.ConfigState == VersionStateFailed || i.ConfigState == VersionStateApplied && i.LastError != ""
 }
 
 // RolloutState derives what became of a version from the connected collectors: failed if

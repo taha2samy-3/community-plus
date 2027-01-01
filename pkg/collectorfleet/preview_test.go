@@ -53,8 +53,8 @@ func TestPreviewMetricsRules_AllRulesAndCardinalityCollapse(t *testing.T) {
 	assert.False(t, resp.Diffs[0].Dropped)
 	assert.Equal(t, map[string]string{"env": "prod", "version": "v1", "tier": "web$1"}, resp.Diffs[0].After.Labels)
 	assert.True(t, resp.Diffs[2].Dropped)
-	assert.Contains(t, resp.GeneratedYAML, "web$$$$1")
-	assert.Contains(t, resp.GeneratedYAML, "metric_relabel_configs")
+	assert.Contains(t, resp.GeneratedYAML, "web$$1")
+	assert.Contains(t, resp.GeneratedYAML, "transform/metrics")
 
 	// keep_metric and keep_label rules.
 	keepResp, err := svc.PreviewMetricsRules(ctx, orgA, &collectorfleettypes.MetricPreviewRequest{
@@ -162,8 +162,8 @@ func TestPreviewTracesRules_AllRulesTailSampleAndLiveFetch(t *testing.T) {
 	assert.True(t, resp.Diffs[3].Dropped)
 	assert.Contains(t, resp.GeneratedYAML, "tail_sampling")
 	assert.Contains(t, resp.GeneratedYAML, "prod$$1")
-	require.GreaterOrEqual(t, len(resp.Notes), 2)
-	assert.Contains(t, resp.Notes[0], "single collector")
+	require.Len(t, resp.Notes, 1)
+	assert.Contains(t, resp.Notes[0], "same collector")
 
 	// Live raw span fetch via MockQuerier.
 	svc.SetQuerier(&queriertest.MockQuerier{
@@ -240,4 +240,46 @@ func TestPreviewTracesRules_AllRulesTailSampleAndLiveFetch(t *testing.T) {
 		Rules: []collectorfleettypes.TraceProcessingRule{{Type: collectorfleettypes.TraceRuleDropSpan, NameMatch: "("}},
 	})
 	assert.Error(t, err)
+}
+
+func TestPreview_OnlyReadsTheChosenClusters(t *testing.T) {
+	ctx := t.Context()
+	svc, _, org, _ := newTestFleet(t)
+	var ids []string
+	for _, name := range []string{"prod.eu", "prod-us", "dev"} {
+		created, err := svc.CreateCluster(ctx, org, &collectorfleettypes.PostableCluster{Name: name})
+		require.NoError(t, err)
+		ids = append(ids, created.ID.StringValue())
+	}
+	var asked string
+	svc.SetQuerier(&queriertest.MockQuerier{
+		QueryRangeFunc: func(_ context.Context, _ valuer.UUID, req *qbtypes.QueryRangeRequest) (*qbtypes.QueryRangeResponse, error) {
+			switch spec := req.CompositeQuery.Queries[0].Spec.(type) {
+			case qbtypes.PromQuery:
+				asked = spec.Query
+			case qbtypes.QueryBuilderQuery[qbtypes.TraceAggregation]:
+				asked = spec.Filter.Expression
+			}
+			return &qbtypes.QueryRangeResponse{}, nil
+		},
+	})
+	metrics := func(ids ...string) error {
+		_, err := svc.PreviewMetricsRules(ctx, org, &collectorfleettypes.MetricPreviewRequest{ClusterIDs: ids, Rules: []collectorfleettypes.MetricProcessingRule{{Type: collectorfleettypes.MetricRuleDropLabel, Label: "pod"}}})
+		return err
+	}
+	traces := func(ids ...string) error {
+		_, err := svc.PreviewTracesRules(ctx, org, &collectorfleettypes.TracePreviewRequest{ClusterIDs: ids, Filter: "a = 1 OR b = 2", Rules: []collectorfleettypes.TraceProcessingRule{{Type: collectorfleettypes.TraceRuleRedactAttribute, Key: "k"}}})
+		return err
+	}
+
+	require.NoError(t, metrics(ids[:2]...))
+	assert.Contains(t, asked, `"k8s.cluster.name"=~"prod\\.eu|prod-us"`)
+	require.NoError(t, traces(ids[:2]...))
+	assert.Equal(t, `(a = 1 OR b = 2) AND resource.k8s.cluster.name IN ('prod.eu', 'prod-us')`, asked)
+	require.NoError(t, traces())
+	assert.NotContains(t, asked, "k8s.cluster.name")
+
+	unknown := valuer.GenerateUUID().StringValue()
+	require.Error(t, metrics(unknown))
+	require.Error(t, traces(unknown))
 }

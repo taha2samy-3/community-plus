@@ -1,5 +1,6 @@
 import type {
 	MetricRuleType,
+	PipelineSignal,
 	PrometheusAuthKind,
 	SourceStatusWindow,
 	TraceRuleType,
@@ -11,7 +12,7 @@ import type { RuleFieldDefinition, RuleTypeDefinition } from './types';
 export const COLLECTORS_TABS = [
 	'clusters',
 	'sources',
-	'processing',
+	'pipelines',
 	'secrets',
 ] as const;
 
@@ -28,6 +29,14 @@ export const OTLP_ACCESS_OPTIONS: { value: OtlpAccess; label: string }[] = [
 	{ value: 'containers', label: 'Only containers, no open ports' },
 ];
 
+/** Collectors run each kind of rule in one step, so the list decides only within a kind. */
+export const RULE_ORDER: Record<PipelineSignal, string> = {
+	metrics:
+		'Collectors first drop metrics, then change labels from top to bottom. The labels that you gave to a cluster always stay.',
+	traces:
+		'Collectors first drop spans, then change attributes. Whole traces are sampled where the first sample rule stands, and the rules below it run on what is left.',
+};
+
 export const AUTH_OPTIONS: { value: PrometheusAuthKind; label: string }[] = [
 	{ value: 'none', label: 'None' },
 	{ value: 'bearer', label: 'Bearer token' },
@@ -40,6 +49,11 @@ const METRIC_REGEX: RuleFieldDefinition = {
 	name: 'match',
 	label: 'Metric name (regex)',
 	placeholder: '^http_',
+};
+const METRIC_SCOPE: RuleFieldDefinition = {
+	name: 'match',
+	label: 'Only metrics (regex)',
+	placeholder: 'All metrics',
 };
 const LABEL: RuleFieldDefinition = {
 	name: 'label',
@@ -60,10 +74,19 @@ const SPAN_MATCH: RuleFieldDefinition[] = [
 	},
 ];
 
+const SPAN_SCOPE: RuleFieldDefinition[] = [
+	{ name: 'service', label: 'Only service', placeholder: 'All services' },
+	{
+		name: 'nameMatch',
+		label: 'Only spans (regex)',
+		placeholder: 'All spans',
+	},
+];
+
 export const METRIC_RULES: RuleTypeDefinition<MetricRuleType>[] = [
 	{ type: 'drop_metric', label: 'Drop metric', fields: [METRIC_REGEX] },
 	{ type: 'keep_metric', label: 'Keep only metric', fields: [METRIC_REGEX] },
-	{ type: 'drop_label', label: 'Drop label', fields: [LABEL] },
+	{ type: 'drop_label', label: 'Drop label', fields: [LABEL, METRIC_SCOPE] },
 	{
 		type: 'keep_label',
 		label: 'Keep only labels',
@@ -75,15 +98,16 @@ export const METRIC_RULES: RuleTypeDefinition<MetricRuleType>[] = [
 		fields: [
 			LABEL,
 			{ name: 'target', label: 'New name', placeholder: 'instance_group' },
+			METRIC_SCOPE,
 		],
 	},
 	{
 		type: 'set_label',
 		label: 'Set label',
 		fields: [
-			METRIC_REGEX,
 			LABEL,
 			{ name: 'value', label: 'Value', placeholder: 'prod' },
+			METRIC_SCOPE,
 		],
 	},
 ];
@@ -94,18 +118,31 @@ export const TRACE_RULES: RuleTypeDefinition<TraceRuleType>[] = [
 	{
 		type: 'set_attribute',
 		label: 'Set attribute',
-		fields: [ATTRIBUTE, { name: 'value', label: 'Value', placeholder: 'prod' }],
+		fields: [
+			ATTRIBUTE,
+			{ name: 'value', label: 'Value', placeholder: 'prod' },
+			...SPAN_SCOPE,
+		],
 	},
-	{ type: 'remove_attribute', label: 'Remove attribute', fields: [ATTRIBUTE] },
+	{
+		type: 'remove_attribute',
+		label: 'Remove attribute',
+		fields: [ATTRIBUTE, ...SPAN_SCOPE],
+	},
 	{
 		type: 'rename_attribute',
 		label: 'Rename attribute',
 		fields: [
 			ATTRIBUTE,
 			{ name: 'target', label: 'New name', placeholder: 'enduser.email' },
+			...SPAN_SCOPE,
 		],
 	},
-	{ type: 'redact_attribute', label: 'Redact attribute', fields: [ATTRIBUTE] },
+	{
+		type: 'redact_attribute',
+		label: 'Redact attribute',
+		fields: [ATTRIBUTE, ...SPAN_SCOPE],
+	},
 	{
 		type: 'tail_sample',
 		label: 'Keep a sample of traces',

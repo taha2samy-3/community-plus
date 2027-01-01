@@ -3,6 +3,7 @@ package collectorfleet
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"sync"
 	"time"
@@ -47,6 +48,13 @@ type Service interface {
 	ListClusterVersions(ctx context.Context, orgID, clusterID valuer.UUID) ([]collectorfleettypes.GettableConfigVersion, error)
 	RestoreClusterVersion(ctx context.Context, orgID valuer.UUID, userID string, clusterID valuer.UUID, version int) (*collectorfleettypes.GettableConfigVersion, error)
 
+	ListPipelines(ctx context.Context, orgID valuer.UUID, signal string) ([]collectorfleettypes.GettablePipeline, error)
+	CreatePipeline(ctx context.Context, orgID valuer.UUID, user string, req *collectorfleettypes.PostablePipeline) (*collectorfleettypes.GettablePipeline, error)
+	UpdatePipeline(ctx context.Context, orgID, id valuer.UUID, user string, req *collectorfleettypes.UpdatablePipeline) (*collectorfleettypes.GettablePipeline, error)
+	SwitchPipeline(ctx context.Context, orgID, id valuer.UUID, user string, enabled bool) (*collectorfleettypes.GettablePipeline, error)
+	DeletePipeline(ctx context.Context, orgID, id valuer.UUID) error
+	ReorderPipelines(ctx context.Context, orgID valuer.UUID, req *collectorfleettypes.PipelineOrder) error
+
 	ListSecrets(ctx context.Context, orgID valuer.UUID) ([]collectorfleettypes.GettableSecret, error)
 	CreateSecret(ctx context.Context, orgID valuer.UUID, req *collectorfleettypes.PostableSecret) (*collectorfleettypes.GettableSecret, error)
 	ReplaceSecret(ctx context.Context, orgID, id valuer.UUID, req *collectorfleettypes.UpdatableSecret) (*collectorfleettypes.GettableSecret, error)
@@ -74,6 +82,8 @@ type service struct {
 	connections map[string]map[opampTypes.Connection]*liveOpAMPConn // clusterID -> conn -> entry
 
 	rolloutMu sync.Mutex
+	// lostReports holds the collectors whose last report could not be stored.
+	lostReports sync.Map
 
 	opampOnce    sync.Once
 	opampHandler http.Handler
@@ -343,9 +353,9 @@ func (s *service) addConfigStatus(ctx context.Context, cluster collectorfleettyp
 	}
 	view.ConfigVersion = latest.Version
 	view.ConfigState = latest.RolloutState(instances, s.now(), s.staleAfter)
-	_, hash, err := s.renderClusterConfig(ctx, cluster, sources)
+	wanted, err := s.renderClusterConfig(ctx, cluster, sources)
 	// A config that cannot be built is reported by Apply, and must not hide the cluster.
-	view.UnappliedChanges = err != nil || hash != latest.Hash
+	view.UnappliedChanges = err != nil || wanted.Hash != latest.Hash || !maps.Equal(wanted.Pipelines, latest.Pipelines)
 	if len(view.Collectors) == 0 {
 		return nil
 	}
@@ -363,20 +373,35 @@ func (s *service) addConfigStatus(ctx context.Context, cluster collectorfleettyp
 	return nil
 }
 
-func (s *service) renderClusterConfig(ctx context.Context, cluster collectorfleettypes.CollectorCluster, sources []collectorfleettypes.CollectorSource) (string, string, error) {
+// renderClusterConfig returns the config that the saved settings stand for. It is not stored.
+func (s *service) renderClusterConfig(ctx context.Context, cluster collectorfleettypes.CollectorCluster, sources []collectorfleettypes.CollectorSource) (*collectorfleettypes.CollectorConfigVersion, error) {
 	secretFiles, err := s.secretFileMap(ctx, cluster.OrgID)
 	if err != nil {
-		return "", "", err
+		return nil, err
 	}
 	configSources := make([]collectorfleettypes.ClusterConfigSource, 0, len(sources))
 	for _, src := range sources {
 		var spec collectorfleettypes.PrometheusSourceSpec
 		if err := json.Unmarshal([]byte(src.Spec), &spec); err != nil {
-			return "", "", errors.WrapInternalf(err, errors.CodeInternal, "failed to decode source spec for %q", src.Name)
+			return nil, errors.WrapInternalf(err, errors.CodeInternal, "failed to decode source spec for %q", src.Name)
 		}
 		configSources = append(configSources, collectorfleettypes.ClusterConfigSource{Name: src.Name, Spec: spec})
 	}
-	return collectorfleettypes.BuildClusterCollectorYAML(cluster, configSources, secretFiles)
+	pipelines, err := s.store.ListPipelines(ctx, cluster.OrgID, "")
+	if err != nil {
+		return nil, err
+	}
+	rules, err := collectorfleettypes.RulesForCluster(pipelines, cluster.ID)
+	if err != nil {
+		return nil, err
+	}
+	yamlStr, hash, err := collectorfleettypes.BuildClusterCollectorYAML(cluster, configSources, rules, secretFiles)
+	if err != nil {
+		return nil, err
+	}
+	return &collectorfleettypes.CollectorConfigVersion{
+		ClusterID: cluster.ID, YAML: yamlStr, Hash: hash, Pipelines: collectorfleettypes.SnapshotPipelines(pipelines, cluster.ID),
+	}, nil
 }
 
 func (s *service) ApplyClusterConfig(ctx context.Context, orgID valuer.UUID, userID string, clusterID valuer.UUID) (*collectorfleettypes.GettableConfigVersion, error) {
@@ -388,7 +413,7 @@ func (s *service) ApplyClusterConfig(ctx context.Context, orgID valuer.UUID, use
 	if err != nil {
 		return nil, err
 	}
-	yamlStr, hashHex, err := s.renderClusterConfig(ctx, *cluster, sources)
+	wanted, err := s.renderClusterConfig(ctx, *cluster, sources)
 	if err != nil {
 		return nil, err
 	}
@@ -396,18 +421,24 @@ func (s *service) ApplyClusterConfig(ctx context.Context, orgID valuer.UUID, use
 	if err != nil && !errors.Ast(err, errors.TypeNotFound) {
 		return nil, err
 	}
-	if err == nil && latest.Hash == hashHex {
+	if err == nil && latest.Hash == wanted.Hash {
 		instances, err := s.store.ListInstancesByCluster(ctx, clusterID)
 		if err != nil {
 			return nil, err
 		}
 		latest.State = latest.RolloutState(instances, s.now(), s.staleAfter)
 		if latest.State != collectorfleettypes.VersionStateFailed {
+			if !maps.Equal(latest.Pipelines, wanted.Pipelines) {
+				latest.Pipelines = wanted.Pipelines
+				if err := s.store.UpdateConfigVersionPipelines(ctx, latest); err != nil {
+					return nil, err
+				}
+			}
 			unchanged := toGettableConfigVersion(*latest)
 			return &unchanged, nil
 		}
 	}
-	return s.saveAndPushConfigVersion(ctx, clusterID, yamlStr, hashHex, userID)
+	return s.saveAndPushConfigVersion(ctx, wanted, userID)
 }
 
 func (s *service) ListClusterVersions(ctx context.Context, orgID, clusterID valuer.UUID) ([]collectorfleettypes.GettableConfigVersion, error) {
@@ -446,16 +477,20 @@ func (s *service) RestoreClusterVersion(ctx context.Context, orgID valuer.UUID, 
 	if err := s.checkCredentialsExist(ctx, orgID, target); err != nil {
 		return nil, err
 	}
-	return s.saveAndPushConfigVersion(ctx, clusterID, target.YAML, target.Hash, userID)
+	return s.saveAndPushConfigVersion(ctx, &collectorfleettypes.CollectorConfigVersion{
+		ClusterID: clusterID, YAML: target.YAML, Hash: target.Hash, Pipelines: target.Pipelines,
+	}, userID)
 }
 
-func (s *service) saveAndPushConfigVersion(ctx context.Context, clusterID valuer.UUID, yamlStr, hashHex, userID string) (*collectorfleettypes.GettableConfigVersion, error) {
+func (s *service) saveAndPushConfigVersion(ctx context.Context, ver *collectorfleettypes.CollectorConfigVersion, userID string) (*collectorfleettypes.GettableConfigVersion, error) {
 	now := s.now()
-	ver, err := s.store.CreateNextConfigVersion(ctx, clusterID, yamlStr, hashHex, collectorfleettypes.VersionStatePending, userID, now)
-	if err != nil {
+	ver.TimeAuditable = types.TimeAuditable{CreatedAt: now, UpdatedAt: now}
+	ver.State = collectorfleettypes.VersionStatePending
+	ver.CreatedBy = userID
+	if err := s.store.CreateNextConfigVersion(ctx, ver); err != nil {
 		return nil, err
 	}
-	if s.pushConfigToCluster(ctx, clusterID, ver) {
+	if s.pushConfigToCluster(ctx, ver.ClusterID, ver) {
 		sentAt := s.now()
 		if err := s.store.MarkConfigVersionSent(ctx, ver.ID, sentAt); err != nil {
 			return nil, err
@@ -493,7 +528,7 @@ func (s *service) pushConfigToCluster(ctx context.Context, clusterID valuer.UUID
 			s.logger.Errorf(ctx, "failed to send the config to collector %s: %v", entry.instanceUID, err)
 			continue
 		}
-		entry.session.setKnownHash(ver.DeliveryHash())
+		entry.session.markOffered(ver.DeliveryHash())
 		sent = true
 	}
 	return sent

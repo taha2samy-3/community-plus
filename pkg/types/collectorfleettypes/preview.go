@@ -1,9 +1,12 @@
 package collectorfleettypes
 
 import (
+	"encoding/hex"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"math"
+	"math/big"
 	"regexp"
 	"slices"
 	"sort"
@@ -16,6 +19,7 @@ import (
 
 const (
 	MaxPreviewSamples     = 50
+	maxSlowTraceMs        = 24 * 60 * 60 * 1000
 	DefaultPreviewSamples = 20
 
 	SampleSourceLive     = "live"
@@ -53,13 +57,15 @@ type MetricProcessingRule struct {
 }
 
 type MetricPreviewRequest struct {
-	Window      string                 `json:"window,omitempty"`
-	Limit       int                    `json:"limit,omitempty"`
-	MetricName  string                 `json:"metricName,omitempty"`
-	JobName     string                 `json:"jobName,omitempty"`
-	ClusterName string                 `json:"clusterName,omitempty"`
-	Samples     []MetricSample         `json:"samples,omitempty"`
-	Rules       []MetricProcessingRule `json:"rules"`
+	Window      string `json:"window,omitempty"`
+	Limit       int    `json:"limit,omitempty"`
+	MetricName  string `json:"metricName,omitempty"`
+	JobName     string `json:"jobName,omitempty"`
+	ClusterName string `json:"clusterName,omitempty"`
+	// ClusterIDs limits the samples to these clusters. All when it is empty.
+	ClusterIDs []string               `json:"clusterIds,omitempty"`
+	Samples    []MetricSample         `json:"samples,omitempty"`
+	Rules      []MetricProcessingRule `json:"rules"`
 }
 
 type MetricSampleDiff struct {
@@ -79,6 +85,7 @@ type MetricPreviewResponse struct {
 	ReductionPercent   float64            `json:"reductionPercent"`
 	Diffs              []MetricSampleDiff `json:"diffs"`
 	GeneratedYAML      string             `json:"generatedYaml,omitempty"`
+	Notes              []string           `json:"notes,omitempty"`
 	Error              string             `json:"error,omitempty"`
 }
 
@@ -107,12 +114,14 @@ type TraceProcessingRule struct {
 }
 
 type TracePreviewRequest struct {
-	Window  string                `json:"window,omitempty"`
-	Limit   int                   `json:"limit,omitempty"`
-	Service string                `json:"service,omitempty"`
-	Filter  string                `json:"filter,omitempty"`
-	Spans   []TraceSampleSpan     `json:"spans,omitempty"`
-	Rules   []TraceProcessingRule `json:"rules"`
+	Window  string `json:"window,omitempty"`
+	Limit   int    `json:"limit,omitempty"`
+	Service string `json:"service,omitempty"`
+	Filter  string `json:"filter,omitempty"`
+	// ClusterIDs limits the samples to these clusters. All when it is empty.
+	ClusterIDs []string              `json:"clusterIds,omitempty"`
+	Spans      []TraceSampleSpan     `json:"spans,omitempty"`
+	Rules      []TraceProcessingRule `json:"rules"`
 }
 
 type TraceSpanDiff struct {
@@ -223,7 +232,34 @@ func compileMetricRules(rules []MetricProcessingRule) ([]compiledMetricRule, err
 	return out, nil
 }
 
-func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule, sampleSource string) (*MetricPreviewResponse, error) {
+// restoreClusterLabels does what a collector does after the rules: it sets the labels of
+// its cluster again. Only those that the sample had are known to come from there.
+func restoreClusterLabels(before MetricSample, after *MetricSample, clusters []CollectorCluster) []string {
+	index := slices.IndexFunc(clusters, func(c CollectorCluster) bool { return c.Name == before.Labels[clusterNameAttribute] })
+	if index < 0 {
+		return nil
+	}
+	labels := maps.Clone(clusters[index].Labels)
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	labels[clusterNameAttribute] = clusters[index].Name
+	var changes []string
+	for _, key := range slices.Sorted(maps.Keys(labels)) {
+		if _, ok := before.Labels[key]; !ok || after.Labels[key] == labels[key] {
+			continue
+		}
+		if after.Labels == nil {
+			after.Labels = map[string]string{}
+		}
+		after.Labels[key] = labels[key]
+		changes = append(changes, fmt.Sprintf("%s stays, it is a label of the cluster", key))
+	}
+	return changes
+}
+
+// SimulateMetricsPreview needs the clusters to keep their labels, as collectors do.
+func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule, sampleSource string, clusters ...CollectorCluster) (*MetricPreviewResponse, error) {
 	compiled, err := compileMetricRules(rules)
 	if err != nil {
 		return nil, err
@@ -263,6 +299,10 @@ func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule
 					continue
 				}
 				if _, ok := cur.Labels[r.Label]; ok {
+					if cr.nameRe != nil && isResourceLabel(r.Label) {
+						changes = append(changes, fmt.Sprintf("%s stays, it belongs to the resource", r.Label))
+						continue
+					}
 					delete(cur.Labels, r.Label)
 					changes = append(changes, fmt.Sprintf("removed label %s", r.Label))
 				}
@@ -283,6 +323,10 @@ func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule
 					continue
 				}
 				if val, ok := cur.Labels[r.Label]; ok {
+					if cr.nameRe != nil && isResourceLabel(r.Label) {
+						changes = append(changes, fmt.Sprintf("%s stays, it belongs to the resource", r.Label))
+						continue
+					}
 					delete(cur.Labels, r.Label)
 					if cur.Labels == nil {
 						cur.Labels = map[string]string{}
@@ -307,6 +351,9 @@ func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule
 			}
 		}
 
+		if !dropped {
+			changes = append(changes, restoreClusterLabels(beforeCopy, &cur, clusters)...)
+		}
 		if len(cur.Labels) == 0 {
 			cur.Labels = nil
 		}
@@ -335,11 +382,19 @@ func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule
 		reduction = math.Round((float64(uniqueBefore-uniqueAfter)/float64(uniqueBefore))*1000) / 10
 	}
 
-	yamlStr, err := buildMetricRelabelYAML(rules)
+	yamlStr, err := processorsYAML(MetricRuleProcessors(rules))
 	if err != nil {
 		return nil, err
 	}
+	var notes []string
+	if slices.ContainsFunc(rules, func(r MetricProcessingRule) bool { return r.Match != "" && r.Label != "" }) {
+		notes = append(notes, metricResourceNote)
+	}
+	if uniqueAfter < len(samples)-droppedCount && uniqueAfter < uniqueBefore {
+		notes = append(notes, metricMergeNote)
+	}
 	return &MetricPreviewResponse{
+		Notes:              notes,
 		SampleSource:       sampleSource,
 		BeforeCount:        len(samples),
 		AfterCount:         len(samples) - droppedCount,
@@ -352,83 +407,112 @@ func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule
 	}, nil
 }
 
-// containsRegex makes a Prometheus regex, which must match the whole value, behave like the
-// ones of the preview, which may match any part of it.
-func containsRegex(expr string) string {
-	if expr == "" {
-		return "(?s:.*)"
-	}
-	return "(?s:.*)(?:" + expr + ")(?s:.*)"
+const metricMergeNote = "Some series now have the same labels. Collectors do not add their values together, so charts of these series can be wrong."
+
+const metricResourceNote = "A rule with a metric name does not change labels of the whole resource, because other metrics share them. The preview knows the standard ones, such as service.name and k8s.pod.name, so a label that your apps add to the resource can look changed here and stay."
+
+var resourceLabelPrefixes = []string{"service.", "k8s.", "host.", "container.", "cloud.", "os.", "process.", "telemetry.", "deployment."}
+
+// isResourceLabel goes by the OpenTelemetry names, because stored series do not tell a
+// resource label from a label of the data point.
+func isResourceLabel(label string) bool {
+	return slices.ContainsFunc(resourceLabelPrefixes, func(prefix string) bool { return strings.HasPrefix(label, prefix) })
 }
 
-func buildMetricRelabelYAML(rules []MetricProcessingRule) (string, error) {
-	relabels := make([]map[string]any, 0, len(rules))
-	// The replacement of a relabel rule has its own meaning for the dollar sign.
-	literal := func(value string) string { return strings.ReplaceAll(value, "$", "$$") }
-	replace := func(r MetricProcessingRule, target, value string) map[string]any {
-		entry := map[string]any{
-			"target_label": EscapeCollectorDollar(target),
-			"replacement":  EscapeCollectorDollar(literal(value)),
-			"action":       "replace",
+// MetricRuleProcessors returns the collector processors that do what the rules say, in the
+// order in which they must run.
+func MetricRuleProcessors(rules []MetricProcessingRule) []NamedProcessor {
+	var conditions, statements []string
+	edit := func(statement, condition string) {
+		if condition != "" {
+			statement += " where " + condition
 		}
-		if r.Match != "" {
-			entry["source_labels"] = []string{"__name__"}
-			entry["regex"] = EscapeCollectorDollar(containsRegex(r.Match))
+		statements = append(statements, EscapeCollectorDollar(statement))
+	}
+	and := func(a, b string) string {
+		if a == "" || b == "" {
+			return a + b
 		}
-		return entry
+		return a + " and " + b
 	}
 	for _, r := range rules {
+		scope := ""
+		// A label is either on the data point or on the resource, which several metrics share.
+		owners := []string{"datapoint.attributes", "resource.attributes"}
+		if r.Match != "" {
+			scope = fmt.Sprintf("IsMatch(metric.name, %q)", r.Match)
+			owners = owners[:1]
+		}
 		switch r.Type {
-		case MetricRuleDropMetric, MetricRuleKeepMetric:
-			action := "drop"
-			if r.Type == MetricRuleKeepMetric {
-				action = "keep"
-			}
-			relabels = append(relabels, map[string]any{
-				"source_labels": []string{"__name__"},
-				"regex":         EscapeCollectorDollar(containsRegex(r.Match)),
-				"action":        action,
-			})
+		case MetricRuleDropMetric:
+			conditions = append(conditions, EscapeCollectorDollar(fmt.Sprintf("IsMatch(name, %q)", r.Match)))
+		case MetricRuleKeepMetric:
+			conditions = append(conditions, EscapeCollectorDollar(fmt.Sprintf("not (IsMatch(name, %q))", r.Match)))
 		case MetricRuleDropLabel:
-			// Prometheus removes a label that becomes empty.
-			relabels = append(relabels, replace(r, r.Label, ""))
+			for _, owner := range owners {
+				edit(fmt.Sprintf("delete_key(%s, %q)", owner, r.Label), scope)
+			}
 		case MetricRuleKeepLabel:
-			relabels = append(relabels, map[string]any{
-				"regex":  EscapeCollectorDollar("__name__|" + containsRegex(r.Label)),
-				"action": "labelkeep",
-			})
+			for _, owner := range owners {
+				edit(fmt.Sprintf("keep_matching_keys(%s, %q)", owner, r.Label), scope)
+			}
 		case MetricRuleRenameLabel:
 			if r.Label == r.Target {
 				continue
 			}
-			relabels = append(relabels, map[string]any{
-				"source_labels": []string{"__name__", EscapeCollectorDollar(r.Label)},
-				"separator":     ";",
-				"regex":         EscapeCollectorDollar(containsRegex(r.Match) + ";(?P<renamed>(?s:.+))"),
-				"target_label":  EscapeCollectorDollar(r.Target),
-				"replacement":   EscapeCollectorDollar("${renamed}"),
-				"action":        "replace",
-			}, replace(r, r.Label, ""))
+			for _, owner := range owners {
+				label := fmt.Sprintf("%s[%q]", owner, r.Label)
+				edit(fmt.Sprintf("set(%s[%q], %s)", owner, r.Target, label), and(label+" != nil", scope))
+				edit(fmt.Sprintf("delete_key(%s, %q)", owner, r.Label), scope)
+			}
 		case MetricRuleSetLabel:
-			relabels = append(relabels, replace(r, r.Label, r.Value))
+			edit(fmt.Sprintf("set(datapoint.attributes[%q], %q)", r.Label, r.Value), scope)
+			if scope == "" {
+				label := fmt.Sprintf("resource.attributes[%q]", r.Label)
+				edit(fmt.Sprintf("set(%s, %q)", label, r.Value), label+" != nil")
+			}
 		}
 	}
-	doc := map[string]any{
-		"receivers": map[string]any{
-			"prometheus": map[string]any{
-				"config": map[string]any{
-					"scrape_configs": []any{
-						map[string]any{
-							"metric_relabel_configs": relabels,
-						},
-					},
-				},
-			},
-		},
+	return append(
+		filterProcessor("filter/metrics", "metrics", "metric", conditions),
+		transformProcessor("transform/metrics", "metric_statements", statements)...,
+	)
+}
+
+// NamedProcessor is one entry of the processors section of a collector config.
+type NamedProcessor struct {
+	Name   string
+	Config map[string]any
+}
+
+// Data that a rule cannot handle must still arrive.
+const ruleErrorMode = "ignore"
+
+func filterProcessor(name, signal, context string, conditions []string) []NamedProcessor {
+	if len(conditions) == 0 {
+		return nil
 	}
-	b, err := yaml.Marshal(doc)
+	return []NamedProcessor{{Name: name, Config: map[string]any{
+		"error_mode": ruleErrorMode,
+		signal:       map[string]any{context: conditions},
+	}}}
+}
+
+func transformProcessor(name, key string, statements []string) []NamedProcessor {
+	if len(statements) == 0 {
+		return nil
+	}
+	return []NamedProcessor{{Name: name, Config: map[string]any{"error_mode": ruleErrorMode, key: statements}}}
+}
+
+func processorsYAML(processors []NamedProcessor) (string, error) {
+	byName := make(map[string]any, len(processors))
+	for _, p := range processors {
+		byName[p.Name] = p.Config
+	}
+	b, err := yaml.Marshal(map[string]any{"processors": byName})
 	if err != nil {
-		return "", errors.WrapInternalf(err, errors.CodeInternal, "failed to marshal metric rules yaml")
+		return "", errors.WrapInternalf(err, errors.CodeInternal, "failed to marshal the processors")
 	}
 	return string(b), nil
 }
@@ -475,6 +559,9 @@ func compileTraceRules(rules []TraceProcessingRule) ([]compiledTraceRule, error)
 			if r.MinDurationMs < 0 {
 				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "rule %d (tail_sample): minDurationMs cannot be negative", i+1)
 			}
+			if r.MinDurationMs > maxSlowTraceMs {
+				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "rule %d (tail_sample): minDurationMs can be at most 24 hours", i+1)
+			}
 			if r.SamplePercent < 0 || r.SamplePercent > 100 {
 				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "rule %d (tail_sample): samplePercent must be between 0 and 100", i+1)
 			}
@@ -508,17 +595,76 @@ func SimulateTracesPreview(spans []TraceSampleSpan, rules []TraceProcessingRule,
 		spans = spans[:MaxPreviewSamples]
 	}
 
-	diffs := make([]TraceSpanDiff, 0, len(spans))
+	diffs := make([]TraceSpanDiff, len(spans))
+	for i, span := range spans {
+		after := cloneTraceSpan(span)
+		diffs[i] = TraceSpanDiff{Before: cloneTraceSpan(span), After: &after}
+	}
+	before, hasTailSample := splitAtSample(rules)
+	applySpanRules(diffs, compiled[:before])
+	if hasTailSample {
+		sampleTraces(diffs, rules)
+		applySpanRules(diffs, compiled[before:])
+	}
 	droppedCount := 0
+	for _, diff := range diffs {
+		if diff.Dropped {
+			droppedCount++
+		}
+	}
 
-	for _, s := range spans {
-		beforeCopy := cloneTraceSpan(s)
-		cur := cloneTraceSpan(s)
+	reduction := 0.0
+	if len(spans) > 0 {
+		reduction = math.Round((float64(droppedCount)/float64(len(spans)))*1000) / 10
+	}
+
+	yamlStr, err := processorsYAML(TraceRuleProcessors(rules))
+	if err != nil {
+		return nil, err
+	}
+	var notes []string
+	if hasTailSample {
+		notes = append(notes, "All spans of a trace must reach the same collector, so run one collector in each cluster.")
+		if sampleSource == SampleSourceLive {
+			notes = append(notes, "A trace may have more spans than this sample, so a collector can keep traces that are dropped here.")
+		}
+	}
+
+	return &TracePreviewResponse{
+		SampleSource:     sampleSource,
+		BeforeCount:      len(spans),
+		AfterCount:       len(spans) - droppedCount,
+		DroppedCount:     droppedCount,
+		ReductionPercent: reduction,
+		Diffs:            diffs,
+		GeneratedYAML:    yamlStr,
+		Notes:            notes,
+	}, nil
+}
+
+// splitAtSample returns how many rules run before the traces are sampled, and whether a rule
+// samples at all. All tail_sample rules run together, where the first one stands.
+func splitAtSample(rules []TraceProcessingRule) (int, bool) {
+	i := slices.IndexFunc(rules, func(r TraceProcessingRule) bool { return r.Type == TraceRuleTailSample })
+	if i < 0 {
+		return len(rules), false
+	}
+	return i, true
+}
+
+// applySpanRules runs the rules that look at one span at a time on the spans that are left.
+func applySpanRules(diffs []TraceSpanDiff, rules []compiledTraceRule) {
+	for i := range diffs {
+		diff := &diffs[i]
+		if diff.Dropped {
+			continue
+		}
+		cur := *diff.After
 		dropped := false
-		reason := ""
-		var changes []string
+		reason := diff.Reason
+		changes := diff.Changes
 
-		for _, cr := range compiled {
+		for _, cr := range rules {
 			r := cr.rule
 			switch r.Type {
 			case TraceRuleDropSpan:
@@ -577,63 +723,23 @@ func SimulateTracesPreview(spans []TraceSampleSpan, rules []TraceProcessingRule,
 		if len(cur.Attributes) == 0 {
 			cur.Attributes = nil
 		}
-		diff := TraceSpanDiff{Before: beforeCopy, Dropped: dropped, Reason: reason, Changes: changes}
-		if !dropped {
-			diff.After = &cur
+		diff.Dropped, diff.Reason = dropped, reason
+		if dropped {
+			diff.After, diff.Changes = nil, nil
+			continue
 		}
-		diffs = append(diffs, diff)
+		diff.After, diff.Changes = &cur, changes
 	}
-
-	hasTailSample := sampleTraces(diffs, rules)
-	for _, diff := range diffs {
-		if diff.Dropped {
-			droppedCount++
-		}
-	}
-
-	reduction := 0.0
-	if len(spans) > 0 {
-		reduction = math.Round((float64(droppedCount)/float64(len(spans)))*1000) / 10
-	}
-
-	yamlStr, err := buildTraceProcessorsYAML(rules)
-	if err != nil {
-		return nil, err
-	}
-	notes := []string{
-		"For AI (gen_ai.*) span mapping rules, SigNoz also exposes POST /api/v1/span_mapper_groups/test.",
-	}
-	if hasTailSample {
-		tailNotes := []string{"tail_sampling requires all spans of a trace to reach a single collector."}
-		if sampleSource == SampleSourceLive {
-			tailNotes = append(tailNotes, "A trace may have more spans than this sample, so a collector can keep traces that are dropped here.")
-		}
-		notes = append(tailNotes, notes...)
-	}
-
-	return &TracePreviewResponse{
-		SampleSource:     sampleSource,
-		BeforeCount:      len(spans),
-		AfterCount:       len(spans) - droppedCount,
-		DroppedCount:     droppedCount,
-		ReductionPercent: reduction,
-		Diffs:            diffs,
-		GeneratedYAML:    yamlStr,
-		Notes:            notes,
-	}, nil
 }
 
 // sampleTraces applies the tail_sample rules to the spans that are left. Like the
 // tail_sampling processor, it keeps or drops whole traces, and one match is enough.
-func sampleTraces(diffs []TraceSpanDiff, rules []TraceProcessingRule) bool {
+func sampleTraces(diffs []TraceSpanDiff, rules []TraceProcessingRule) {
 	var policies []TraceProcessingRule
 	for _, r := range rules {
 		if r.Type == TraceRuleTailSample {
 			policies = append(policies, r)
 		}
-	}
-	if len(policies) == 0 {
-		return false
 	}
 	traces := map[string][]int{}
 	for i, diff := range diffs {
@@ -656,11 +762,10 @@ func sampleTraces(diffs []TraceSpanDiff, rules []TraceProcessingRule) bool {
 			diffs[member].Reason = reason
 			if !kept {
 				diffs[member].Dropped = true
-				diffs[member].After = nil
+				diffs[member].After, diffs[member].Changes = nil, nil
 			}
 		}
 	}
-	return true
 }
 
 func sampleTrace(spans []TraceSampleSpan, policies []TraceProcessingRule) (string, bool) {
@@ -680,13 +785,18 @@ func sampleTrace(spans []TraceSampleSpan, policies []TraceProcessingRule) (strin
 		switch {
 		case p.KeepErrors && hasError:
 			return "kept: trace with an error", true
-		case p.MinDurationMs > 0 && durationMs >= p.MinDurationMs:
-			return fmt.Sprintf("kept: slow trace (>= %.0f ms)", p.MinDurationMs), true
-		case p.SamplePercent > 0 && traceHashBucket(spans[0].TraceID, spans[0].SpanID) < p.SamplePercent:
-			return fmt.Sprintf("kept: sampled (%.0f%%)", p.SamplePercent), true
+		case p.MinDurationMs > 0 && durationMs >= float64(latencyThresholdMs(p)):
+			return fmt.Sprintf("kept: slow trace (>= %d ms)", latencyThresholdMs(p)), true
+		case p.SamplePercent > 0 && inTraceSample(spans[0].TraceID, p.SamplePercent):
+			return fmt.Sprintf("kept: sampled (%g%%)", p.SamplePercent), true
 		}
 	}
 	return "dropped by tail_sample", false
+}
+
+// latencyThresholdMs rounds up, because collectors only take whole milliseconds.
+func latencyThresholdMs(r TraceProcessingRule) int64 {
+	return int64(math.Ceil(r.MinDurationMs))
 }
 
 // spanCondition is the OTTL form of spanMatches. Empty when the rule covers every span.
@@ -701,11 +811,56 @@ func spanCondition(r TraceProcessingRule, nameField string) string {
 	return strings.Join(parts, " and ")
 }
 
-func buildTraceProcessorsYAML(rules []TraceProcessingRule) (string, error) {
-	processors := map[string]any{}
+// TraceRuleProcessors returns the collector processors that do what the rules say, in the
+// order in which they must run.
+func TraceRuleProcessors(rules []TraceProcessingRule) []NamedProcessor {
+	before, hasTailSample := splitAtSample(rules)
+	processors := spanRuleProcessors(rules[:before], "")
+	if !hasTailSample {
+		return processors
+	}
+	processors = append(processors, NamedProcessor{
+		Name:   "tail_sampling",
+		Config: map[string]any{"policies": tailSamplePolicies(rules)},
+	})
+	return append(processors, spanRuleProcessors(rules[before:], "_sampled")...)
+}
+
+func tailSamplePolicies(rules []TraceProcessingRule) []map[string]any {
+	var policies []map[string]any
+	for i, r := range rules {
+		if r.Type != TraceRuleTailSample {
+			continue
+		}
+		if r.KeepErrors {
+			policies = append(policies, map[string]any{
+				"name":        fmt.Sprintf("errors-%d", i+1),
+				"type":        "status_code",
+				"status_code": map[string]any{"status_codes": []string{"ERROR"}},
+			})
+		}
+		if r.MinDurationMs > 0 {
+			policies = append(policies, map[string]any{
+				"name":    fmt.Sprintf("slow-%d", i+1),
+				"type":    "latency",
+				"latency": map[string]any{"threshold_ms": latencyThresholdMs(r)},
+			})
+		}
+		if r.SamplePercent > 0 {
+			policies = append(policies, map[string]any{
+				"name":          fmt.Sprintf("sample-%d", i+1),
+				"type":          "probabilistic",
+				"probabilistic": map[string]any{"sampling_percentage": r.SamplePercent},
+			})
+		}
+	}
+	return policies
+}
+
+// spanRuleProcessors leaves out tail_sample rules.
+func spanRuleProcessors(rules []TraceProcessingRule, suffix string) []NamedProcessor {
 	var filterConds []string
 	var statements []string
-	var tailPolicies []map[string]any
 
 	edit := func(statement string, conditions ...string) {
 		conditions = slices.DeleteFunc(conditions, func(c string) bool { return c == "" })
@@ -714,7 +869,7 @@ func buildTraceProcessorsYAML(rules []TraceProcessingRule) (string, error) {
 		}
 		statements = append(statements, EscapeCollectorDollar(statement))
 	}
-	for i, r := range rules {
+	for _, r := range rules {
 		attribute := fmt.Sprintf("span.attributes[%q]", r.Key)
 		scope := spanCondition(r, "span.name")
 		switch r.Type {
@@ -736,53 +891,13 @@ func buildTraceProcessorsYAML(rules []TraceProcessingRule) (string, error) {
 			edit(fmt.Sprintf("delete_key(span.attributes, %q)", r.Key), scope)
 		case TraceRuleRedactAttribute:
 			edit(fmt.Sprintf("set(%s, %q)", attribute, "[REDACTED]"), attribute+" != nil", scope)
-		case TraceRuleTailSample:
-			if r.KeepErrors {
-				tailPolicies = append(tailPolicies, map[string]any{
-					"name":        fmt.Sprintf("errors-%d", i+1),
-					"type":        "status_code",
-					"status_code": map[string]any{"status_codes": []string{"ERROR"}},
-				})
-			}
-			if r.MinDurationMs > 0 {
-				tailPolicies = append(tailPolicies, map[string]any{
-					"name":    fmt.Sprintf("slow-%d", i+1),
-					"type":    "latency",
-					"latency": map[string]any{"threshold_ms": int64(math.Ceil(r.MinDurationMs))},
-				})
-			}
-			if r.SamplePercent > 0 {
-				tailPolicies = append(tailPolicies, map[string]any{
-					"name":          fmt.Sprintf("sample-%d", i+1),
-					"type":          "probabilistic",
-					"probabilistic": map[string]any{"sampling_percentage": r.SamplePercent},
-				})
-			}
 		}
 	}
 
-	if len(filterConds) > 0 {
-		processors["filter/traces"] = map[string]any{
-			"traces": map[string]any{"span": filterConds},
-		}
-	}
-	if len(statements) > 0 {
-		processors["transform/traces"] = map[string]any{
-			"trace_statements": statements,
-		}
-	}
-	if len(tailPolicies) > 0 {
-		processors["tail_sampling"] = map[string]any{
-			"policies": tailPolicies,
-		}
-	}
-
-	doc := map[string]any{"processors": processors}
-	b, err := yaml.Marshal(doc)
-	if err != nil {
-		return "", errors.WrapInternalf(err, errors.CodeInternal, "failed to marshal trace rules yaml")
-	}
-	return string(b), nil
+	return append(
+		filterProcessor("filter/traces"+suffix, "traces", "span", filterConds),
+		transformProcessor("transform/traces"+suffix, "trace_statements", statements)...,
+	)
 }
 
 func cloneMetricSample(s MetricSample) MetricSample {
@@ -827,12 +942,15 @@ func metricSeriesKey(s MetricSample) string {
 	return b.String()
 }
 
-func traceHashBucket(traceID, spanID string) float64 {
-	id := traceID
-	if id == "" {
-		id = spanID
+// inTraceSample decides like the probabilistic policy of the tail_sampling processor.
+func inTraceSample(traceID string, percent float64) bool {
+	id, err := hex.DecodeString(traceID)
+	if err != nil {
+		id = []byte(traceID)
 	}
 	h := fnv.New64a()
-	_, _ = h.Write([]byte(id))
-	return float64(h.Sum64()%10000) / 100.0
+	_, _ = h.Write([]byte("default-hash-seed"))
+	_, _ = h.Write(id)
+	threshold, _ := new(big.Float).Mul(new(big.Float).SetUint64(math.MaxUint64), big.NewFloat(percent/100)).Uint64()
+	return h.Sum64() <= threshold
 }

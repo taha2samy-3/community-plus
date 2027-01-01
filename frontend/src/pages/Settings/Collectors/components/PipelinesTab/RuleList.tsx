@@ -28,7 +28,7 @@ function RuleList<TType extends string>({
 	);
 
 	return (
-		<div className={styles.section}>
+		<div className={styles.ruleList}>
 			{drafts.rules.map((rule) => {
 				const definition = definitions.find(({ type }) => type === rule.type);
 				return (

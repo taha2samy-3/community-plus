@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -564,4 +565,147 @@ type fakeConnection struct{ opampConnection }
 func (fakeConnection) Send(_ context.Context, msg *protobufs.ServerToAgent) error {
 	_, err := proto.Marshal(msg)
 	return err
+}
+
+type brokenInstances struct{ Store }
+
+func (brokenInstances) ListInstancesByCluster(context.Context, valuer.UUID) ([]collectorfleettypes.CollectorInstance, error) {
+	return nil, errors.NewInternalf(errors.CodeInternal, "database is gone")
+}
+
+func TestOpAMP_RejectedConfigIsNotSentAgain(t *testing.T) {
+	ctx := t.Context()
+	svc, _, org, _ := newTestFleet(t)
+	fleet := svc.(*service)
+	created, err := svc.CreateCluster(ctx, org, &collectorfleettypes.PostableCluster{Name: "prod", DataEndpoint: "http://ingest:4318"})
+	require.NoError(t, err)
+	cluster, err := fleet.AuthenticateBearerToken(ctx, "Bearer "+created.Token)
+	require.NoError(t, err)
+
+	uid := valuer.GenerateUUID()
+	rawUID, err := uid.MarshalBinary()
+	require.NoError(t, err)
+	session := &opampSession{cluster: cluster}
+	report := func(on *opampSession, hash []byte, status protobufs.RemoteConfigStatuses, message string) *protobufs.ServerToAgent {
+		return fleet.onMessage(ctx, on, fakeConnection{}, &protobufs.AgentToServer{
+			InstanceUid:        rawUID,
+			RemoteConfigStatus: &protobufs.RemoteConfigStatus{LastRemoteConfigHash: hash, Status: status, ErrorMessage: message},
+		})
+	}
+	state := func() string {
+		view, err := svc.GetCluster(ctx, org, created.ID)
+		require.NoError(t, err)
+		return view.ConfigState
+	}
+
+	_, err = svc.ApplyClusterConfig(ctx, org, "admin", created.ID)
+	require.NoError(t, err)
+	old := report(session, []byte("none"), protobufs.RemoteConfigStatuses_RemoteConfigStatuses_APPLIED, "").GetRemoteConfig().GetConfigHash()
+	require.NotEmpty(t, old)
+	report(session, old, protobufs.RemoteConfigStatuses_RemoteConfigStatuses_APPLIED, "")
+
+	_, err = svc.UpdateCluster(ctx, org, created.ID, &collectorfleettypes.UpdatableCluster{Name: "prod", DataEndpoint: "http://other:4318"})
+	require.NoError(t, err)
+	second, err := svc.ApplyClusterConfig(ctx, org, "admin", created.ID)
+	require.NoError(t, err)
+	latest, err := fleet.store.GetLatestConfigVersion(ctx, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, second.Version, latest.Version)
+	hash, err := hex.DecodeString(latest.DeliveryHash())
+	require.NoError(t, err)
+
+	report(session, hash, protobufs.RemoteConfigStatuses_RemoteConfigStatuses_FAILED, "no such file")
+	for name, on := range map[string]*opampSession{
+		"same connection": session,
+		"new connection":  {cluster: cluster},
+		"polling":         {cluster: cluster, isHTTP: true},
+	} {
+		assert.Nil(t, report(on, old, protobufs.RemoteConfigStatuses_RemoteConfigStatuses_APPLIED, "").GetRemoteConfig(), name)
+		assert.Equal(t, collectorfleettypes.VersionStateFailed, state(), name)
+	}
+
+	silent := &protobufs.AgentToServer{InstanceUid: rawUID, AgentDescription: &protobufs.AgentDescription{}}
+	for name, isHTTP := range map[string]bool{"connection": false, "polling": true} {
+		assert.Nil(t, fleet.onMessage(ctx, &opampSession{cluster: cluster, isHTTP: isHTTP}, fakeConnection{}, silent).GetRemoteConfig(), "a %s that does not report its config", name)
+	}
+
+	working := fleet.store
+	fleet.store = brokenInstances{working}
+	unknown := report(&opampSession{cluster: cluster}, old, protobufs.RemoteConfigStatuses_RemoteConfigStatuses_APPLIED, "")
+	fleet.store = working
+	assert.Nil(t, unknown.GetRemoteConfig(), "the database cannot tell that the config was rejected")
+	assert.Zero(t, unknown.GetFlags(), "the collector would answer at once, again and again")
+	recovered := fleet.onMessage(ctx, &opampSession{cluster: cluster}, fakeConnection{}, silent)
+	assert.Equal(t, uint64(protobufs.ServerToAgentFlags_ServerToAgentFlags_ReportFullState), recovered.GetFlags())
+	assert.Zero(t, report(&opampSession{cluster: cluster}, old, protobufs.RemoteConfigStatuses_RemoteConfigStatuses_APPLIED, "").GetFlags())
+	assert.Equal(t, collectorfleettypes.VersionStateFailed, state())
+
+	_, err = svc.ApplyClusterConfig(ctx, org, "admin", created.ID)
+	require.NoError(t, err)
+	retry := report(&opampSession{cluster: cluster}, old, protobufs.RemoteConfigStatuses_RemoteConfigStatuses_APPLIED, "").GetRemoteConfig()
+	require.NotNil(t, retry, "a retry is a new version")
+	assert.NotEqual(t, hash, retry.GetConfigHash())
+}
+
+func TestOpAMP_ConfigThatCrashedTheCollectorIsNotSentAgain(t *testing.T) {
+	ctx := t.Context()
+	svc, _, org, _ := newTestFleet(t)
+	fleet := svc.(*service)
+	created, err := svc.CreateCluster(ctx, org, &collectorfleettypes.PostableCluster{Name: "prod", DataEndpoint: "http://ingest:4318"})
+	require.NoError(t, err)
+	cluster, err := fleet.AuthenticateBearerToken(ctx, "Bearer "+created.Token)
+	require.NoError(t, err)
+	uid := valuer.GenerateUUID()
+	rawUID, err := uid.MarshalBinary()
+	require.NoError(t, err)
+	session := &opampSession{cluster: cluster}
+	report := func(hash []byte, health *protobufs.ComponentHealth) *protobufs.ServerToAgent {
+		msg := &protobufs.AgentToServer{InstanceUid: rawUID, Health: health}
+		if hash != nil {
+			msg.RemoteConfigStatus = &protobufs.RemoteConfigStatus{LastRemoteConfigHash: hash, Status: protobufs.RemoteConfigStatuses_RemoteConfigStatuses_APPLIED}
+		}
+		return fleet.onMessage(ctx, session, fakeConnection{}, msg)
+	}
+
+	_, err = svc.ApplyClusterConfig(ctx, org, "admin", created.ID)
+	require.NoError(t, err)
+	hash := report([]byte("old"), nil).GetRemoteConfig().GetConfigHash()
+	require.NotEmpty(t, hash)
+	report(hash, &protobufs.ComponentHealth{Healthy: false, LastError: "out of memory"})
+
+	assert.Nil(t, report([]byte("old"), nil).GetRemoteConfig())
+	assert.Nil(t, report(nil, &protobufs.ComponentHealth{Healthy: true}).GetRemoteConfig())
+	assert.Nil(t, report([]byte("old"), nil).GetRemoteConfig(), "the earlier version being healthy does not repair this one")
+
+	view, err := svc.GetCluster(ctx, org, created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, collectorfleettypes.VersionStateFailed, view.ConfigState)
+	instances, err := fleet.store.ListInstancesByCluster(ctx, created.ID)
+	require.NoError(t, err)
+	require.Len(t, instances, 1)
+	assert.Equal(t, "out of memory", instances[0].ConfigError)
+}
+
+func TestOpAMP_LostReportBelongsToOneCluster(t *testing.T) {
+	ctx := t.Context()
+	svc, _, org, _ := newTestFleet(t)
+	fleet := svc.(*service)
+	var sessions []*opampSession
+	for _, name := range []string{"eu", "us"} {
+		created, err := svc.CreateCluster(ctx, org, &collectorfleettypes.PostableCluster{Name: name, DataEndpoint: "http://ingest:4318"})
+		require.NoError(t, err)
+		_, err = svc.ApplyClusterConfig(ctx, org, "admin", created.ID)
+		require.NoError(t, err)
+		cluster, err := fleet.AuthenticateBearerToken(ctx, "Bearer "+created.Token)
+		require.NoError(t, err)
+		sessions = append(sessions, &opampSession{cluster: cluster})
+	}
+	uid := valuer.GenerateUUID()
+	rawUID, err := uid.MarshalBinary()
+	require.NoError(t, err)
+	msg := &protobufs.AgentToServer{InstanceUid: rawUID, AgentDescription: &protobufs.AgentDescription{}}
+
+	fleet.skipReport(ctx, sessions[0], msg, errors.NewInternalf(errors.CodeInternal, "database is gone"))
+	assert.Zero(t, fleet.onMessage(ctx, sessions[1], fakeConnection{}, msg).GetFlags())
+	assert.NotZero(t, fleet.onMessage(ctx, sessions[0], fakeConnection{}, msg).GetFlags())
 }

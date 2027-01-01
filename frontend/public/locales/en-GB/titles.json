@@ -54,6 +54,8 @@
 	"SERVICE_ACCOUNTS_SETTINGS": "Service Accounts | SigNoz",
 	"MCP_SERVER": "MCP Server | SigNoz",
 	"AI_CONNECTORS": "AI Connectors | SigNoz",
+	"METRICS_EXPLORER_PIPELINES": "Metrics Pipelines | SigNoz",
+	"TRACES_PIPELINES": "Traces Pipelines | SigNoz",
 	"COLLECTORS": "Collectors | SigNoz",
 	"AI_ASSISTANT": "AI Assistant | SigNoz",
 	"SERVICE_TOP_LEVEL_OPERATIONS": "Service Operations | SigNoz",

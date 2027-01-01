@@ -323,6 +323,113 @@ func (provider *provider) addCollectorFleetRoutes(router *mux.Router) error {
 		return err
 	}
 
+	if err := router.Handle("/api/v1/collectors/pipelines", handler.New(
+		provider.authzMiddleware.ViewAccess(provider.collectorFleetHandler.ListPipelines),
+		handler.OpenAPIDef{
+			ID:                  "ListCollectorPipelines",
+			Tags:                []string{"collectors"},
+			Summary:             "List collector pipelines",
+			Description:         "Returns the metric or trace pipelines in the order in which they run, and what became of them in each cluster.",
+			RequestQuery:        new(collectorfleettypes.PipelineParams),
+			Response:            new([]collectorfleettypes.GettablePipeline),
+			ResponseContentType: "application/json",
+			SuccessStatusCode:   http.StatusOK,
+			ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusForbidden},
+			SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+		},
+	)).Methods(http.MethodGet).GetError(); err != nil {
+		return err
+	}
+
+	if err := router.Handle("/api/v1/collectors/pipelines", handler.New(
+		provider.authzMiddleware.AdminAccess(provider.collectorFleetHandler.CreatePipeline),
+		handler.OpenAPIDef{
+			ID:                  "CreateCollectorPipeline",
+			Tags:                []string{"collectors"},
+			Summary:             "Create collector pipeline",
+			Description:         "Saves rules for metrics or traces. Collectors run them after the cluster is applied.",
+			Request:             new(collectorfleettypes.PostablePipeline),
+			RequestContentType:  "application/json",
+			Response:            new(collectorfleettypes.GettablePipeline),
+			ResponseContentType: "application/json",
+			SuccessStatusCode:   http.StatusCreated,
+			ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusConflict, http.StatusForbidden},
+			SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+		},
+	)).Methods(http.MethodPost).GetError(); err != nil {
+		return err
+	}
+
+	if err := router.Handle("/api/v1/collectors/pipelines/order", handler.New(
+		provider.authzMiddleware.AdminAccess(provider.collectorFleetHandler.ReorderPipelines),
+		handler.OpenAPIDef{
+			ID:                 "ReorderCollectorPipelines",
+			Tags:               []string{"collectors"},
+			Summary:            "Reorder collector pipelines",
+			Description:        "Sets the order in which the pipelines of a signal run.",
+			Request:            new(collectorfleettypes.PipelineOrder),
+			RequestContentType: "application/json",
+			SuccessStatusCode:  http.StatusNoContent,
+			ErrorStatusCodes:   []int{http.StatusBadRequest, http.StatusForbidden},
+			SecuritySchemes:    []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+		},
+	)).Methods(http.MethodPut).GetError(); err != nil {
+		return err
+	}
+
+	if err := router.Handle("/api/v1/collectors/pipelines/{id}", handler.New(
+		provider.authzMiddleware.AdminAccess(provider.collectorFleetHandler.UpdatePipeline),
+		handler.OpenAPIDef{
+			ID:                  "UpdateCollectorPipeline",
+			Tags:                []string{"collectors"},
+			Summary:             "Update collector pipeline",
+			Description:         "Replaces the rules and clusters of a pipeline.",
+			Request:             new(collectorfleettypes.UpdatablePipeline),
+			RequestContentType:  "application/json",
+			Response:            new(collectorfleettypes.GettablePipeline),
+			ResponseContentType: "application/json",
+			SuccessStatusCode:   http.StatusOK,
+			ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusForbidden},
+			SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+		},
+	)).Methods(http.MethodPut).GetError(); err != nil {
+		return err
+	}
+
+	if err := router.Handle("/api/v1/collectors/pipelines/{id}", handler.New(
+		provider.authzMiddleware.AdminAccess(provider.collectorFleetHandler.SwitchPipeline),
+		handler.OpenAPIDef{
+			ID:                  "SwitchCollectorPipeline",
+			Tags:                []string{"collectors"},
+			Summary:             "Turn a collector pipeline on or off",
+			Description:         "Changes nothing else, so it cannot undo an edit that was made at the same time.",
+			Request:             new(collectorfleettypes.PipelineSwitch),
+			RequestContentType:  "application/json",
+			Response:            new(collectorfleettypes.GettablePipeline),
+			ResponseContentType: "application/json",
+			SuccessStatusCode:   http.StatusOK,
+			ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusNotFound, http.StatusForbidden},
+			SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+		},
+	)).Methods(http.MethodPatch).GetError(); err != nil {
+		return err
+	}
+
+	if err := router.Handle("/api/v1/collectors/pipelines/{id}", handler.New(
+		provider.authzMiddleware.AdminAccess(provider.collectorFleetHandler.DeletePipeline),
+		handler.OpenAPIDef{
+			ID:                "DeleteCollectorPipeline",
+			Tags:              []string{"collectors"},
+			Summary:           "Delete collector pipeline",
+			Description:       "Deletes a pipeline. Collectors stop running it after the cluster is applied.",
+			SuccessStatusCode: http.StatusNoContent,
+			ErrorStatusCodes:  []int{http.StatusBadRequest, http.StatusNotFound, http.StatusForbidden},
+			SecuritySchemes:   []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+		},
+	)).Methods(http.MethodDelete).GetError(); err != nil {
+		return err
+	}
+
 	if err := router.Handle("/api/v1/collectors/preview/metrics", handler.New(
 		provider.authzMiddleware.ViewAccess(provider.withCollectorYAMLVisibility(provider.collectorFleetHandler.PreviewMetricsRules)),
 		handler.OpenAPIDef{

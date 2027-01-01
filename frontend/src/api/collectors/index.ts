@@ -247,6 +247,7 @@ export interface MetricPreviewRequest {
 	metricName?: string;
 	jobName?: string;
 	clusterName?: string;
+	clusterIds?: string[];
 	samples?: MetricSample[];
 	rules: MetricProcessingRule[];
 }
@@ -268,6 +269,7 @@ export interface MetricPreviewResponse {
 	reductionPercent: number;
 	diffs: MetricSampleDiff[];
 	generatedYaml?: string;
+	notes?: string[];
 	error?: string;
 }
 
@@ -309,6 +311,7 @@ export interface TracePreviewRequest {
 	limit?: number;
 	service?: string;
 	filter?: string;
+	clusterIds?: string[];
 	spans?: TraceSampleSpan[];
 	rules: TraceProcessingRule[];
 }
@@ -332,6 +335,83 @@ export interface TracePreviewResponse {
 	notes?: string[];
 	error?: string;
 }
+
+export type PipelineSignal = 'metrics' | 'traces';
+
+/**
+ * `not_applied` means that the cluster does not have the current rules yet, and `removing`
+ * that it still has rules which were turned off or moved. `removal_failed` means that the
+ * collectors refused the settings without them.
+ */
+export type PipelineState =
+	| ConfigVersionState
+	| 'not_applied'
+	| 'removing'
+	| 'removal_failed';
+
+export interface PipelineClusterStatus {
+	clusterId: string;
+	clusterName: string;
+	state: PipelineState;
+	error?: string;
+}
+
+export interface UpdatePipelineInput {
+	name: string;
+	description?: string;
+	enabled: boolean;
+	metricRules?: MetricProcessingRule[];
+	traceRules?: TraceProcessingRule[];
+	allClusters: boolean;
+	clusterIds?: string[];
+}
+
+export interface CreatePipelineInput extends UpdatePipelineInput {
+	signal: PipelineSignal;
+}
+
+export interface CollectorPipeline extends CreatePipelineInput {
+	id: string;
+	clusters: PipelineClusterStatus[];
+	createdBy: string;
+	updatedBy: string;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export const listPipelines = async (
+	signal: PipelineSignal,
+): Promise<CollectorPipeline[]> =>
+	unwrap(await axios.get('/collectors/pipelines', { params: { signal } }));
+
+export const createPipeline = async (
+	input: CreatePipelineInput,
+): Promise<CollectorPipeline> =>
+	unwrap(await axios.post('/collectors/pipelines', input));
+
+export const updatePipeline = async (
+	id: string,
+	input: UpdatePipelineInput,
+): Promise<CollectorPipeline> =>
+	unwrap(await axios.put(`/collectors/pipelines/${id}`, input));
+
+export const switchPipeline = async (
+	id: string,
+	enabled: boolean,
+): Promise<CollectorPipeline> =>
+	unwrap(await axios.patch(`/collectors/pipelines/${id}`, { enabled }));
+
+export const deletePipeline = async (id: string): Promise<void> => {
+	await axios.delete(`/collectors/pipelines/${id}`);
+};
+
+/** Takes every pipeline of the signal, first to run first. */
+export const reorderPipelines = async (
+	signal: PipelineSignal,
+	ids: string[],
+): Promise<void> => {
+	await axios.put('/collectors/pipelines/order', { signal, ids });
+};
 
 export const applyClusterConfig = async (
 	id: string,

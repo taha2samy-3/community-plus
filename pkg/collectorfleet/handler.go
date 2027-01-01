@@ -51,6 +51,13 @@ type Handler interface {
 	PreviewMetricsRules(http.ResponseWriter, *http.Request)
 	PreviewTracesRules(http.ResponseWriter, *http.Request)
 
+	ListPipelines(http.ResponseWriter, *http.Request)
+	CreatePipeline(http.ResponseWriter, *http.Request)
+	UpdatePipeline(http.ResponseWriter, *http.Request)
+	SwitchPipeline(http.ResponseWriter, *http.Request)
+	DeletePipeline(http.ResponseWriter, *http.Request)
+	ReorderPipelines(http.ResponseWriter, *http.Request)
+
 	ListSecrets(http.ResponseWriter, *http.Request)
 	CreateSecret(http.ResponseWriter, *http.Request)
 	ReplaceSecret(http.ResponseWriter, *http.Request)

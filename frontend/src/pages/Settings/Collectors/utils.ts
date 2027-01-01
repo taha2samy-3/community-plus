@@ -4,6 +4,7 @@ import type {
 	ConfigVersionState,
 	MetricProcessingRule,
 	MetricRuleType,
+	PipelineState,
 	PrometheusSourceSpec,
 	SourceStatusResponse,
 	TargetState,
@@ -18,6 +19,7 @@ import { toAPIError } from 'utils/errorUtils';
 
 import type {
 	RuleDraft,
+	RuleTypeDefinition,
 	SourceFormValues,
 	SourceSummary,
 	StatusView,
@@ -215,6 +217,19 @@ export function describeVersionState(
 		: VERSION_STATES[state];
 }
 
+export function describePipelineState(state: PipelineState): StatusView {
+	switch (state) {
+		case 'not_applied':
+			return { label: 'Changes to apply', color: 'warning' };
+		case 'removing':
+			return { label: 'Runs until you apply', color: 'warning' };
+		case 'removal_failed':
+			return { label: 'Still runs, removal failed', color: 'danger' };
+		default:
+			return describeVersionState(state);
+	}
+}
+
 const TARGET_STATES: Record<TargetState, StatusView> = {
 	up: { label: 'Up', color: 'success' },
 	down: { label: 'Down', color: 'danger' },
@@ -289,6 +304,42 @@ export function toSourceSpec(
 		default:
 			return spec;
 	}
+}
+
+/** Form values of saved rules, or one empty rule to start with. */
+export function toRuleDrafts<TType extends string>(
+	rules: { type: TType }[] | undefined,
+	firstType: TType,
+): Omit<RuleDraft<TType>, 'id'>[] {
+	if (!rules) {
+		return [{ type: firstType, values: {} }];
+	}
+	return rules.map(({ type, ...fields }) => ({
+		type,
+		values: Object.fromEntries(
+			Object.entries(fields).map(([name, value]) => [name, String(value)]),
+		),
+	}));
+}
+
+/** One line for each rule: its type and the fields that are set. */
+export function summarizeRules<TType extends string>(
+	rules: { type: TType }[],
+	definitions: RuleTypeDefinition<TType>[],
+): string[] {
+	return rules.map((rule) => {
+		const [{ values }] = toRuleDrafts([rule], rule.type);
+		const definition = definitions.find(({ type }) => type === rule.type);
+		const parts = (definition?.fields ?? [])
+			.filter(({ name }) => values[name] && values[name] !== 'false')
+			.map(({ name, label, kind }) => {
+				if (kind === 'boolean') {
+					return label;
+				}
+				return kind === 'number' ? `${label} ${values[name]}` : values[name];
+			});
+		return `${definition?.label ?? rule.type}: ${parts.join(', ')}`;
+	});
 }
 
 export function toMetricRule(

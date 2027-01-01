@@ -82,6 +82,8 @@ export const ROUTE_SURFACES: Partial<
 	METRICS_EXPLORER: Surface.metricsummary,
 	METRICS_EXPLORER_EXPLORER: Surface.metricexplorer,
 	METRICS_EXPLORER_VOLUME_CONTROL: Surface.metricvolume_control,
+	METRICS_EXPLORER_PIPELINES: null,
+	TRACES_PIPELINES: null,
 	ALL_ERROR: Surface.exceptionlist,
 	ERROR_DETAIL: Surface.exceptiondetail,
 	API_MONITORING: Surface.api_monitoringexplorer,
