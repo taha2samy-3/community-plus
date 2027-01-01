@@ -154,18 +154,10 @@ func (s *service) PreviewMetricsRules(ctx context.Context, orgID valuer.UUID, re
 }
 
 // chosenClusters returns the names of the clusters with these IDs, also those that their
-// collectors had before. A name belongs to another cluster once its collectors got it. The note
-// tells when another cluster had a name too, because stored data only has the name.
+// collectors had before or still have. The note tells when another cluster had a name too,
+// because stored data only has the name.
 func chosenClusters(clusters, delivered []collectorfleettypes.CollectorCluster, ids []string) ([]string, string, error) {
 	isChosen := func(c collectorfleettypes.CollectorCluster) bool { return slices.Contains(ids, c.ID.StringValue()) }
-	has := func(c collectorfleettypes.CollectorCluster, name string) bool {
-		return slices.ContainsFunc(delivered, func(d collectorfleettypes.CollectorCluster) bool { return d.ID == c.ID && d.Name == name })
-	}
-	isTaken := func(name string) bool {
-		return slices.ContainsFunc(clusters, func(c collectorfleettypes.CollectorCluster) bool {
-			return c.Name == name && !isChosen(c) && has(c, name)
-		})
-	}
 	var names, shared []string
 	for _, id := range ids {
 		index := slices.IndexFunc(clusters, func(c collectorfleettypes.CollectorCluster) bool { return c.ID.StringValue() == id })
@@ -175,7 +167,7 @@ func chosenClusters(clusters, delivered []collectorfleettypes.CollectorCluster, 
 		names = append(names, clusters[index].Name)
 	}
 	for _, c := range delivered {
-		if isChosen(c) && !isTaken(c.Name) {
+		if isChosen(c) {
 			names = append(names, c.Name)
 		}
 	}

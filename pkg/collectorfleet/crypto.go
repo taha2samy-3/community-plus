@@ -150,14 +150,6 @@ func (c *SecretCipher) ActiveKeyID() string {
 	return c.activeKeyID
 }
 
-// Ready tells why secrets cannot be stored.
-func (c *SecretCipher) Ready() error {
-	if c == nil || len(c.keys) == 0 {
-		return errors.NewInvalidInputf(errors.CodeInvalidInput, "collector secrets encryption key is not configured (%s or %s)", EnvSecretsKey, EnvSecretsKeyFile)
-	}
-	return nil
-}
-
 // Encrypt seals plaintext using the active key and encodes the key number as k<id>:<base64>.
 func (c *SecretCipher) Encrypt(plaintext string) (string, error) {
 	if err := c.Ready(); err != nil {
@@ -173,6 +165,14 @@ func (c *SecretCipher) Encrypt(plaintext string) (string, error) {
 	}
 	sealed := aead.Seal(nonce, nonce, []byte(plaintext), nil)
 	return "k" + c.activeKeyID + ":" + base64.StdEncoding.EncodeToString(sealed), nil
+}
+
+// Ready tells why secrets cannot be stored.
+func (c *SecretCipher) Ready() error {
+	if c == nil || len(c.keys) == 0 {
+		return errors.NewInvalidInputf(errors.CodeInvalidInput, "collector secrets encryption key is not configured (%s or %s)", EnvSecretsKey, EnvSecretsKeyFile)
+	}
+	return nil
 }
 
 // Decrypt accepts both key-numbered ciphertexts (k<id>:<base64>) and legacy v1:<base64>.
