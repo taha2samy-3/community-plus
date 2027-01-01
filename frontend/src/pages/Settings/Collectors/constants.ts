@@ -34,7 +34,7 @@ export const RULE_ORDER: Record<PipelineSignal, string> = {
 	metrics:
 		'Collectors first drop metrics, then change labels from top to bottom.',
 	traces:
-		'Collectors first drop spans, then change attributes from top to bottom, and sample whole traces last.',
+		'Collectors first drop spans, then change attributes. Whole traces are sampled where the first sample rule stands, and the rules below it run on what is left.',
 };
 
 export const AUTH_OPTIONS: { value: PrometheusAuthKind; label: string }[] = [
