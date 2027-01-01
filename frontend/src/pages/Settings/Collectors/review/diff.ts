@@ -536,7 +536,11 @@ export function affectedFieldInCondition(
 		if (specs.length === 0) {
 			return [];
 		}
-		const fields = [...new Set(specs.flatMap(touchedFields))];
+		// Prefer fields directly touched by pipeline steps over top-level filter-only fields.
+		const stepFields = specs.flatMap((spec) =>
+			touchedFields({ steps: spec.steps }),
+		);
+		const fields = [...new Set([...stepFields, ...specs.flatMap(touchedFields)])];
 		const scope = mergeSpecScopes(specs);
 
 		let disjointByFilter = false;
