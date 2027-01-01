@@ -489,7 +489,6 @@ func (t *telemetryMetaStore) PromotePaths(ctx context.Context, entry telemetryty
 	if err := batch.Send(); err != nil {
 		return errors.WrapInternalf(err, CodeFailedToSendBatch, "failed to send batch")
 	}
-	t.evolutions.clear()
 	return nil
 }
 

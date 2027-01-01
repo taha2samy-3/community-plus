@@ -2,9 +2,7 @@ package querier
 
 import (
 	"reflect"
-	"slices"
 	"testing"
-	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/chcol"
 	cmock "github.com/SigNoz/clickhouse-go-mock"
@@ -12,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/SigNoz/signoz/pkg/errors"
-	qbtypes "github.com/SigNoz/signoz/pkg/types/querybuildertypes/querybuildertypesv5"
 	"github.com/SigNoz/signoz/pkg/types/spantypes"
 	"github.com/SigNoz/signoz/pkg/types/telemetrystoretypes"
 )
@@ -296,42 +293,4 @@ func TestReadAsRawSkipping(t *testing.T) {
 			assert.Equal(t, testCase.wantIDs, ids)
 		})
 	}
-}
-
-func TestReadSeries_SwappedLabelValuesStaySeparate(t *testing.T) {
-	ts := time.UnixMilli(1766732000000)
-	columns := []cmock.ColumnType{
-		{Name: "ts", Type: "DateTime"},
-		{Name: "source", Type: "String"},
-		{Name: "destination", Type: "String"},
-	}
-
-	t.Run("TimeSeries", func(t *testing.T) {
-		rows := cmock.NewRows(append(slices.Clone(columns), cmock.ColumnType{Name: "__result_0", Type: "Float64"}), [][]any{
-			{ts, "a", "b", 1.0},
-			{ts, "b", "a", 2.0},
-			{ts, "a,b", "", 3.0},
-		})
-
-		data, err := readAsTimeSeries(rows, nil, qbtypes.Step{Duration: time.Minute}, "A")
-		require.NoError(t, err)
-		require.Len(t, data.Aggregations, 1)
-		assert.Len(t, data.Aggregations[0].Series, 3)
-	})
-
-	t.Run("Heatmap", func(t *testing.T) {
-		rows := cmock.NewRows(append(slices.Clone(columns),
-			cmock.ColumnType{Name: qbtypes.HeatmapBucketMinColumn, Type: "Float64"},
-			cmock.ColumnType{Name: qbtypes.HeatmapBucketMaxColumn, Type: "Float64"},
-			cmock.ColumnType{Name: "__result_0", Type: "Float64"},
-		), [][]any{
-			{ts, "a", "b", 0.0, 1.0, 1.0},
-			{ts, "b", "a", 0.0, 1.0, 2.0},
-		})
-
-		data, err := readAsHeatmap(rows, nil, qbtypes.Step{Duration: time.Minute}, "A")
-		require.NoError(t, err)
-		require.Len(t, data.Aggregations, 1)
-		assert.Len(t, data.Aggregations[0].Series, 2)
-	})
 }

@@ -397,8 +397,6 @@ func (b *logQueryStatementBuilder) buildListQuery(
 		return nil, err
 	}
 
-	querybuilder.AddLogsCursorCondition(sb, query)
-
 	// Add order by
 	for _, orderBy := range query.Order {
 

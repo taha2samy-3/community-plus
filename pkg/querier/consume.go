@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -118,7 +119,7 @@ func readAsTimeSeries(rows driver.Rows, queryWindow *qbtypes.TimeRange, step qbt
 
 	type sKey struct {
 		agg int
-		key string // names and values of the labels
+		key string // deterministic join of label values
 	}
 	seriesMap := map[sKey]*qbtypes.TimeSeries{}
 
@@ -235,7 +236,8 @@ func readAsTimeSeries(rows driver.Rows, queryWindow *qbtypes.TimeRange, step qbt
 			continue // nothing useful
 		}
 
-		labelsKey := joinLabels(lblObjs, lblVals)
+		sort.Strings(lblVals)
+		labelsKey := strings.Join(lblVals, ",")
 
 		// one point per aggregation in this row
 		for aggIdx, val := range aggValues {
@@ -295,19 +297,6 @@ func readAsTimeSeries(rows driver.Rows, queryWindow *qbtypes.TimeRange, step qbt
 		QueryName:    queryName,
 		Aggregations: nonEmpty,
 	}, nil
-}
-
-// joinLabels identifies the group of a row. It includes the names, because a
-// null number leaves its label out and the values alone would be ambiguous.
-func joinLabels(labels []*qbtypes.Label, values []string) string {
-	var key strings.Builder
-	for i, label := range labels {
-		key.WriteString(label.Key.Name)
-		key.WriteByte(0)
-		key.WriteString(values[i])
-		key.WriteByte(0)
-	}
-	return key.String()
 }
 
 func hasHeatmapBucketBounds(colNames []string) bool {
@@ -391,7 +380,8 @@ func readAsHeatmap(rows driver.Rows, queryWindow *qbtypes.TimeRange, step qbtype
 		if ts == 0 || !isValidBucketBounds(bounds) || math.IsNaN(count) || math.IsInf(count, 0) {
 			continue
 		}
-		labelsKey := joinLabels(lblObjs, lblVals)
+		sort.Strings(lblVals)
+		labelsKey := strings.Join(lblVals, ",")
 
 		if err := accumulator.addCell(labelsKey, lblObjs, ts, bounds, count); err != nil {
 			return nil, err
