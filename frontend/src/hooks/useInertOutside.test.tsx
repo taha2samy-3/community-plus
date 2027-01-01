@@ -1,5 +1,6 @@
 import { useRef } from 'react';
 import { render, screen } from '@testing-library/react';
+import AppToaster from 'components/AppToaster/AppToaster';
 
 import { useInertOutside } from './useInertOutside';
 
@@ -9,6 +10,9 @@ function Page({ isFullscreen }: { isFullscreen: boolean }): JSX.Element {
 	return (
 		<>
 			<nav data-testid="nav" />
+			<div data-testid="toaster-place">
+				<AppToaster />
+			</div>
 			<main data-testid="main">
 				<div ref={ref} data-testid="view" />
 				<div data-testid="covered" />
@@ -18,6 +22,15 @@ function Page({ isFullscreen }: { isFullscreen: boolean }): JSX.Element {
 }
 
 describe('useInertOutside', () => {
+	it('leaves the toasts usable', () => {
+		render(<Page isFullscreen />);
+
+		const place = screen.getByTestId('toaster-place');
+		expect(place).toHaveAttribute('inert');
+		const regions = screen.getAllByRole('region', { name: /Notifications/ });
+		regions.forEach((region) => expect(place).not.toContainElement(region));
+	});
+
 	it('makes only the covered parts of the page inert, and restores them', () => {
 		const { rerender } = render(<Page isFullscreen />);
 
