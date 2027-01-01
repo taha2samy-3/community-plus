@@ -66,12 +66,19 @@ jobs:
           COMPARE_WITH: ${{ inputs.compare_with }}
           CUSTOM: ${{ inputs.baseline }}
           TARGET: ${{ github.base_ref }}
-          BASELINE: ${{ inputs.baseline || github.event.pull_request.base.sha || env.UPSTREAM_BASE }}
-          CURRENT: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASELINE: ${{ inputs.baseline || env.UPSTREAM_BASE }}
+          CURRENT: ${{ github.sha }}
         run: |
+          # The commit of this event merges the pull request into its target. Its first
+          # parent is the target as it was merged, so only the pull request differs.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            BASELINE=$(gh api "repos/$GITHUB_REPOSITORY/commits/$CURRENT" --jq '.parents[0].sha')
+          fi
           if [ -n "$PULL_REQUEST" ]; then
             [[ "$PULL_REQUEST" =~ ^[0-9]+$ ]] || { echo "::error::the pull request must be a number"; exit 1; }
-            read -r CURRENT TARGET < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$PULL_REQUEST" --jq '"\(.head.sha) \(.base.ref)"')
+            read -r CURRENT TARGET SOURCE < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$PULL_REQUEST" --jq '"\(.head.sha) \(.base.ref) \(.head.repo.full_name)"')
+            # The run shares its cache with the default branch, and can write comments.
+            [ "$SOURCE" = "$GITHUB_REPOSITORY" ] || { echo "::error::only for branches of this repository"; exit 1; }
             # Where the pull request left its target, so that only its own changes count.
             [ -n "$CUSTOM" ] || [ "$COMPARE_WITH" = upstream ] ||
               BASELINE=$(gh api "repos/$GITHUB_REPOSITORY/compare/$TARGET...$CURRENT" --jq .merge_base_commit.sha)
@@ -268,12 +275,14 @@ jobs:
       contents: write # pictures of the flame graphs, on the bench-results branch
       pull-requests: write # the comment
     env:
-      GH_TOKEN: ${{ github.token }}
       PULL_REQUEST: ${{ github.event.pull_request.number || inputs.pull_request }}
       # Pull requests from other repositories get a read-only token.
       CAN_WRITE: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
+      # The report scripts come from the pull request, so they get no token.
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           pattern: bench-*
@@ -289,6 +298,8 @@ jobs:
       - name: publish pictures
         id: pictures
         if: env.CAN_WRITE == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           sudo apt-get install -y -qq librsvg2-bin > /dev/null
           cd "$RUNNER_TEMP"
@@ -317,6 +328,7 @@ jobs:
             rm -rf branch
             if ! git clone -q --depth 1 --branch bench-results "$remote" branch 2>/dev/null; then
               git init -q -b bench-results branch
+              git -C branch remote add origin "$remote"
               echo "Pictures for the performance reports. Written by the community-bench workflow." > branch/README.md
             fi
             # Keep only the latest run of a pull request.
@@ -370,6 +382,8 @@ jobs:
       # writes a new one at the end of the conversation and removes the old one.
       - name: comment
         if: env.PULL_REQUEST != '' && env.CAN_WRITE == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           comments="repos/$GITHUB_REPOSITORY/issues/$PULL_REQUEST/comments"
           mapfile -t old < <(gh api --paginate "$comments" \

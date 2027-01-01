@@ -136,11 +136,13 @@ jobs:
       contents: read
       pull-requests: write
     env:
-      GH_TOKEN: ${{ github.token }}
       PULL_REQUEST: ${{ github.event.pull_request.number }}
       CAN_WRITE: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
+      # The report script comes from the pull request, so it gets no token.
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           pattern: integration-junit-*
@@ -153,6 +155,8 @@ jobs:
           cat "$RUNNER_TEMP/integration-report.md" >> "$GITHUB_STEP_SUMMARY"
       - name: comment on pull request
         if: env.PULL_REQUEST != '' && env.CAN_WRITE == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PULL_REQUEST/comments" \
             --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- community-integration -->"))) | .id' | head -n 1)
