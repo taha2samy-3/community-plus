@@ -168,3 +168,33 @@ func roleOf(i int) string {
 	}
 	return collectorfleettypes.RoleStandalone
 }
+
+func TestGetClusterChanges(t *testing.T) {
+	svc, _, org, other := newTestFleet(t)
+	ctx := t.Context()
+	cluster, err := svc.CreateCluster(ctx, org, &collectorfleettypes.PostableCluster{Name: "prod", DataEndpoint: "http://ingest:4318"})
+	require.NoError(t, err)
+	_, err = svc.ApplyClusterConfig(ctx, org, "me", cluster.ID)
+	require.NoError(t, err)
+	_, err = svc.CreateSource(ctx, org, &collectorfleettypes.PostableSource{Kind: "host_metrics", Name: "host", ClusterIDs: []string{cluster.ID.StringValue()}})
+	require.NoError(t, err)
+
+	changes, err := svc.GetClusterChanges(ctx, org, cluster.ID, 0)
+	require.NoError(t, err)
+	require.Equal(t, 1, changes.FromVersion)
+	require.Zero(t, changes.ToVersion)
+	require.Equal(t, []collectorfleettypes.VersionChange{{Kind: "source", Action: "added", Name: "host"}}, changes.Changes)
+	require.NotContains(t, changes.FromYAML, "host_metrics/host")
+	require.Contains(t, changes.ToYAML, "host_metrics/host")
+
+	_, err = svc.ApplyClusterConfig(ctx, org, "me", cluster.ID)
+	require.NoError(t, err)
+	changes, err = svc.GetClusterChanges(ctx, org, cluster.ID, 1)
+	require.NoError(t, err)
+	require.Equal(t, 2, changes.FromVersion)
+	require.Equal(t, 1, changes.ToVersion)
+	require.Equal(t, "removed", changes.Changes[0].Action)
+
+	_, err = svc.GetClusterChanges(ctx, other, cluster.ID, 0)
+	require.Error(t, err)
+}

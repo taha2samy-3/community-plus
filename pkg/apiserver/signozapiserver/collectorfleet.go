@@ -183,6 +183,24 @@ func (provider *provider) addCollectorFleetRoutes(router *mux.Router) error {
 		return err
 	}
 
+	if err := router.Handle("/api/v1/collectors/clusters/{id}/changes", handler.New(
+		provider.authzMiddleware.ViewAccess(provider.withCollectorYAMLVisibility(provider.collectorFleetHandler.GetClusterChanges)),
+		handler.OpenAPIDef{
+			ID:                  "GetCollectorClusterChanges",
+			Tags:                []string{"collectors"},
+			Summary:             "Compare config versions of a cluster",
+			Description:         "Lists what is different between the newest version and another one, or the saved settings that are not applied yet. YAML is omitted for viewers.",
+			RequestQuery:        new(collectorfleettypes.ChangesParams),
+			Response:            new(collectorfleettypes.ClusterChanges),
+			ResponseContentType: "application/json",
+			SuccessStatusCode:   http.StatusOK,
+			ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusNotFound, http.StatusForbidden},
+			SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+		},
+	)).Methods(http.MethodGet).GetError(); err != nil {
+		return err
+	}
+
 	if err := router.Handle("/api/v1/collectors/clusters/{id}/versions", handler.New(
 		provider.authzMiddleware.AdminAccess(provider.collectorFleetHandler.CreateOrRestoreClusterVersion),
 		handler.OpenAPIDef{

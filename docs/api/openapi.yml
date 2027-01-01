@@ -3009,6 +3009,27 @@ components:
       required:
       - config
       type: object
+    CollectorfleettypesClusterChanges:
+      properties:
+        changes:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesVersionChange'
+          nullable: true
+          type: array
+        fromVersion:
+          type: integer
+        fromYaml:
+          type: string
+        rounds:
+          items:
+            type: integer
+          nullable: true
+          type: array
+        toVersion:
+          type: integer
+        toYaml:
+          type: string
+      type: object
     CollectorfleettypesCollectorDetails:
       properties:
         address:
@@ -3368,6 +3389,16 @@ components:
           type: array
         signal:
           type: string
+      type: object
+    CollectorfleettypesPipelineSpec:
+      properties:
+        filter:
+          type: string
+        steps:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesPipelineStep'
+          nullable: true
+          type: array
       type: object
     CollectorfleettypesPipelineStep:
       properties:
@@ -4080,6 +4111,21 @@ components:
         value:
           format: double
           type: number
+      type: object
+    CollectorfleettypesVersionChange:
+      properties:
+        action:
+          type: string
+        after:
+          $ref: '#/components/schemas/CollectorfleettypesPipelineSpec'
+        before:
+          $ref: '#/components/schemas/CollectorfleettypesPipelineSpec'
+        kind:
+          type: string
+        name:
+          type: string
+        signal:
+          type: string
       type: object
     CommonJSONRef:
       properties:
@@ -17173,6 +17219,77 @@ paths:
       security:
       - tokenizer: []
       summary: Apply cluster collector configuration
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/clusters/{id}/changes:
+    get:
+      deprecated: false
+      description: Lists what is different between the newest version and another
+        one, or the saved settings that are not applied yet. YAML is omitted for viewers.
+      operationId: GetCollectorClusterChanges
+      parameters:
+      - description: Version to compare the newest one with. The saved settings when
+          empty.
+        in: query
+        name: version
+        schema:
+          description: Version to compare the newest one with. The saved settings
+            when empty.
+          type: integer
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesClusterChanges'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Compare config versions of a cluster
       tags:
       - collectors
       x-signoz-stability: alpha

@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/http"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/SigNoz/signoz/pkg/errors"
@@ -39,6 +40,7 @@ type Handler interface {
 	RotateClusterToken(http.ResponseWriter, *http.Request)
 	ApplyClusterConfig(http.ResponseWriter, *http.Request)
 	ListClusterVersions(http.ResponseWriter, *http.Request)
+	GetClusterChanges(http.ResponseWriter, *http.Request)
 	CreateOrRestoreClusterVersion(http.ResponseWriter, *http.Request)
 
 	ListSources(http.ResponseWriter, *http.Request)
@@ -232,6 +234,33 @@ func (h *handler) ListClusterVersions(rw http.ResponseWriter, r *http.Request) {
 		}
 	}
 	render.Success(rw, http.StatusOK, versions)
+}
+
+func (h *handler) GetClusterChanges(rw http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	orgID, clusterID, err := orgAndClusterID(ctx, r)
+	if err != nil {
+		render.Error(rw, err)
+		return
+	}
+	version := 0
+	if raw := r.URL.Query().Get("version"); raw != "" {
+		if version, err = strconv.Atoi(raw); err != nil || version < 1 {
+			render.Error(rw, errors.NewInvalidInputf(errors.CodeInvalidInput, "version must be a number from 1"))
+			return
+		}
+	}
+	changes, err := h.service.GetClusterChanges(ctx, orgID, clusterID, version)
+	if err != nil {
+		render.Error(rw, err)
+		return
+	}
+	if !canViewYAML(ctx) {
+		changes.FromYAML, changes.ToYAML = "", ""
+	}
+	render.Success(rw, http.StatusOK, changes)
 }
 
 func (h *handler) CreateOrRestoreClusterVersion(rw http.ResponseWriter, r *http.Request) {

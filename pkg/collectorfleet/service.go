@@ -45,6 +45,8 @@ type Service interface {
 
 	ApplyClusterConfig(ctx context.Context, orgID valuer.UUID, userID string, clusterID valuer.UUID) (*collectorfleettypes.GettableConfigVersion, error)
 	ListClusterVersions(ctx context.Context, orgID, clusterID valuer.UUID) ([]collectorfleettypes.GettableConfigVersion, error)
+	// GetClusterChanges compares the newest version with another one, or with what is saved.
+	GetClusterChanges(ctx context.Context, orgID, clusterID valuer.UUID, version int) (*collectorfleettypes.ClusterChanges, error)
 	RestoreClusterVersion(ctx context.Context, orgID valuer.UUID, userID string, clusterID valuer.UUID, version int) (*collectorfleettypes.GettableConfigVersion, error)
 
 	ListPipelines(ctx context.Context, orgID valuer.UUID, signal string) ([]collectorfleettypes.GettablePipeline, error)
@@ -472,6 +474,43 @@ func (s *service) ListClusterVersions(ctx context.Context, orgID, clusterID valu
 		out[i] = toGettableConfigVersion(v)
 	}
 	return out, nil
+}
+
+func (s *service) GetClusterChanges(ctx context.Context, orgID, clusterID valuer.UUID, version int) (*collectorfleettypes.ClusterChanges, error) {
+	cluster, err := s.store.GetCluster(ctx, orgID, clusterID)
+	if err != nil {
+		return nil, err
+	}
+	from := &collectorfleettypes.CollectorConfigVersion{}
+	if latest, err := s.store.GetLatestConfigVersion(ctx, clusterID); err == nil {
+		from = latest
+	} else if !errors.Ast(err, errors.TypeNotFound) {
+		return nil, err
+	}
+	var to *collectorfleettypes.CollectorConfigVersion
+	if version > 0 {
+		to, err = s.store.GetConfigVersion(ctx, clusterID, version)
+	} else {
+		var sources []collectorfleettypes.CollectorSource
+		if sources, err = s.store.ListEnabledSourcesForCluster(ctx, clusterID); err == nil {
+			to, err = s.renderClusterConfig(ctx, *cluster, sources)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	changes, err := collectorfleettypes.CompareVersions(*from, *to)
+	if err != nil {
+		return nil, err
+	}
+	instances, err := s.store.ListInstancesByCluster(ctx, clusterID)
+	if err != nil {
+		return nil, err
+	}
+	return &collectorfleettypes.ClusterChanges{
+		FromVersion: from.Version, ToVersion: to.Version, Changes: changes, FromYAML: from.YAML, ToYAML: to.YAML,
+		Rounds: collectorfleettypes.Rounds(to.Rollout(instances, s.now(), s.staleAfter).Total),
+	}, nil
 }
 
 func (s *service) RestoreClusterVersion(ctx context.Context, orgID valuer.UUID, userID string, clusterID valuer.UUID, version int) (*collectorfleettypes.GettableConfigVersion, error) {
