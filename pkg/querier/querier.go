@@ -136,7 +136,8 @@ func (q *querier) QueryRange(ctx context.Context, orgID valuer.UUID, req *qbtype
 
 	// Step interval is the aggregation parameter for timeseries requests.
 	// We need to set if it is unspecified or adjust it if value is not within recommended range
-	intervalWarnings := q.adjustStepInterval(req.CompositeQuery.Queries, req.Start, req.End)
+	reportingIntervals := q.fetchReportingIntervals(ctx, orgID, req.CompositeQuery.Queries, req.Start, req.End)
+	intervalWarnings := q.adjustStepInterval(req.CompositeQuery.Queries, req.Start, req.End, reportingIntervals)
 
 	missingMetricQueries, metricWarnings, err := q.resolveMetricMetadata(ctx, orgID, req.CompositeQuery.Queries, req.Start, req.End, req.RequestType)
 	if err != nil {
@@ -460,6 +461,10 @@ func (q *querier) resolveMetricMetadata(ctx context.Context, orgID valuer.UUID, 
 			for _, member := range familyNames {
 				if reducedMetricsSet[member] {
 					spec.Aggregations[i].Reduced = true
+					// reduced metrics are stored in buckets of a minute
+					if spec.StepInterval.Duration < time.Minute {
+						spec.StepInterval = qbtypes.Step{Duration: time.Minute}
+					}
 					break
 				}
 			}
@@ -601,14 +606,9 @@ func (q *querier) QueryRawStream(ctx context.Context, orgID valuer.UUID, req *qb
 	ticker := time.NewTicker(q.liveDataRefresh)
 	defer ticker.Stop()
 
-	// we are creating a custom ticker wrapper to trigger it instantly
-	tick := make(chan time.Time, 1)
-	tick <- time.Now() // initial tick
-	go func() {
-		for t := range ticker.C {
-			tick <- t
-		}
-	}()
+	// A ticker first fires after its interval, so the first query has its own channel.
+	first := make(chan struct{}, 1)
+	first <- struct{}{}
 
 	for {
 		select {
@@ -616,38 +616,39 @@ func (q *querier) QueryRawStream(ctx context.Context, orgID valuer.UUID, req *qb
 			done := true
 			client.Done <- &done
 			return
-		case <-tick:
-			// timestamp end is not specified here
-			timeRange := adjustTimeRangeForShift(spec, qbtypes.TimeRange{From: tsStart}, req.RequestType)
-			liveTailStmtBuilder := q.logStmtBuilder
-			if spec.Source == telemetrytypes.SourceAudit {
-				liveTailStmtBuilder = q.auditStmtBuilder
-			}
-			bq := newBuilderQuery(q.logger, q.telemetryStore, orgID, liveTailStmtBuilder, query.Type, spec, timeRange, req.RequestType, map[string]qbtypes.VariableItem{
-				"id": {
-					Value: updatedLogID,
-				},
-			}, q.builderConfig)
-			queries[spec.Name] = bq
+		case <-first:
+		case <-ticker.C:
+		}
 
-			qbResp, qbErr := q.run(ctx, orgID, queries, req, nil, event, nil)
-			if qbErr != nil {
-				client.Error <- qbErr
-				return
-			}
+		// timestamp end is not specified here
+		timeRange := adjustTimeRangeForShift(spec, qbtypes.TimeRange{From: tsStart}, req.RequestType)
+		liveTailStmtBuilder := q.logStmtBuilder
+		if spec.Source == telemetrytypes.SourceAudit {
+			liveTailStmtBuilder = q.auditStmtBuilder
+		}
+		bq := newBuilderQuery(q.logger, q.telemetryStore, orgID, liveTailStmtBuilder, query.Type, spec, timeRange, req.RequestType, map[string]qbtypes.VariableItem{
+			"id": {
+				Value: updatedLogID,
+			},
+		}, q.builderConfig)
+		queries[spec.Name] = bq
 
-			if qbResp == nil || len(qbResp.Data.Results) == 0 || qbResp.Data.Results[0] == nil {
-				continue
-			}
-			data := qbResp.Data.Results[0].(*qbtypes.RawData)
-			for i := len(data.Rows) - 1; i >= 0; i-- {
-				client.Logs <- data.Rows[i]
-				if i == 0 {
-					tsStart = uint64(data.Rows[i].Timestamp.UnixNano())
-					updatedLogID = data.Rows[i].Data["id"].(string)
-				}
-			}
+		qbResp, qbErr := q.run(ctx, orgID, queries, req, nil, event, nil)
+		if qbErr != nil {
+			client.Error <- qbErr
+			return
+		}
 
+		if qbResp == nil || len(qbResp.Data.Results) == 0 || qbResp.Data.Results[0] == nil {
+			continue
+		}
+		data := qbResp.Data.Results[0].(*qbtypes.RawData)
+		for i := len(data.Rows) - 1; i >= 0; i-- {
+			client.Logs <- data.Rows[i]
+			if i == 0 {
+				tsStart = uint64(data.Rows[i].Timestamp.UnixNano())
+				updatedLogID = data.Rows[i].Data["id"].(string)
+			}
 		}
 	}
 }
@@ -1288,23 +1289,85 @@ func (q *querier) constructTraceOperatorDependencyMap(queries []qbtypes.QueryEnv
 	return dependencyQueries, nil
 }
 
+// fetchReportingIntervals returns the reporting interval of the metrics that a
+// query asks at a step below the usual minimum, and that the range allows. Other
+// requests, which are most of them, cost no extra query.
+func (q *querier) fetchReportingIntervals(ctx context.Context, orgID valuer.UUID, queries []qbtypes.QueryEnvelope, start, end uint64) map[string]time.Duration {
+	usualMin := querybuilder.MinAllowedStepIntervalForMetric(start, end, 0)
+	if querybuilder.MinAllowedStepIntervalForMetric(start, end, time.Second) >= usualMin {
+		return nil
+	}
+
+	families := make(map[string][]string)
+	var metricNames []string
+	for idx := range queries {
+		spec, ok := queries[idx].Spec.(qbtypes.QueryBuilderQuery[qbtypes.MetricAggregation])
+		if !ok || spec.Source == telemetrytypes.SourceMeter {
+			continue
+		}
+		if step := spec.StepInterval.Seconds(); step == 0 || step >= float64(usualMin) {
+			continue
+		}
+		for _, agg := range spec.Aggregations {
+			if _, seen := families[agg.MetricName]; seen || agg.MetricName == "" {
+				continue
+			}
+			families[agg.MetricName] = querybuilder.FamilyMetricNames(ctx, orgID, q.fl, agg.MetricName)
+			metricNames = append(metricNames, families[agg.MetricName]...)
+		}
+	}
+	if len(metricNames) == 0 {
+		return nil
+	}
+
+	fetched, err := q.metadataStore.FetchMetricReportingIntervalMulti(ctx, orgID, start, end, metricNames...)
+	if err != nil {
+		q.logger.WarnContext(ctx, "failed to fetch metric reporting intervals, keeping the usual minimum step", errors.Attr(err), slog.Any("metrics", metricNames))
+		return nil
+	}
+
+	intervals := make(map[string]time.Duration, len(families))
+	for metricName, members := range families {
+		for _, member := range members {
+			if fetched[member] > intervals[metricName] {
+				intervals[metricName] = fetched[member]
+			}
+		}
+	}
+	return intervals
+}
+
+// slowestReportingInterval is zero when the interval of any aggregation is unknown.
+func slowestReportingInterval(spec qbtypes.QueryBuilderQuery[qbtypes.MetricAggregation], reportingIntervals map[string]time.Duration) time.Duration {
+	var slowest time.Duration
+	for _, agg := range spec.Aggregations {
+		interval := reportingIntervals[agg.MetricName]
+		if interval <= 0 {
+			return 0
+		}
+		if interval > slowest {
+			slowest = interval
+		}
+	}
+	return slowest
+}
+
 // adjustStepInterval normalizes each query's step interval in place and returns
 // any clamp warnings emitted along the way.
-func (q *querier) adjustStepInterval(queries []qbtypes.QueryEnvelope, start, end uint64) []string {
+func (q *querier) adjustStepInterval(queries []qbtypes.QueryEnvelope, start, end uint64, reportingIntervals map[string]time.Duration) []string {
 	// Compute the per-signal bounds once per call — they only depend on start/end.
 	traceLogRecommended := querybuilder.RecommendedStepInterval(start, end)
 	traceLogMin := querybuilder.MinAllowedStepInterval(start, end)
 	meterRecommended := querybuilder.RecommendedStepIntervalForMeter(start, end)
 	meterMin := querybuilder.MinAllowedStepIntervalForMeter(start, end)
 	metricRecommended := querybuilder.RecommendedStepIntervalForMetric(start, end)
-	metricMin := querybuilder.MinAllowedStepIntervalForMetric(start, end)
 
 	warnings := make([]string, 0)
 	for idx := range queries {
 		qe := &queries[idx]
 		switch qe.Type {
 		case qbtypes.QueryTypeBuilder:
-			switch qe.Spec.(type) {
+			switch spec := qe.Spec.(type) {
 			case qbtypes.QueryBuilderQuery[qbtypes.TraceAggregation], qbtypes.QueryBuilderQuery[qbtypes.LogAggregation]:
 				clampStep(qe, traceLogRecommended, traceLogMin, &warnings)
 			case qbtypes.QueryBuilderQuery[qbtypes.MetricAggregation]:
@@ -1313,13 +1376,18 @@ func (q *querier) adjustStepInterval(queries []qbtypes.QueryEnvelope, start, end
 					// we don't want to return warnings for meter metrics.
 					warnings = nil
 				} else {
+					metricMin := querybuilder.MinAllowedStepIntervalForMetric(start, end, slowestReportingInterval(spec, reportingIntervals))
 					clampStep(qe, metricRecommended, metricMin, &warnings)
 				}
 			}
 		case qbtypes.QueryTypePromQL:
-			// PromQL only fills an unset step — no min clamp.
-			if qe.GetStepInterval().Seconds() == 0 {
-				qe.SetStepInterval(secondsStep(metricRecommended))
+			promQuery, ok := qe.Spec.(qbtypes.PromQuery)
+			if ok && promQuery.SkipStepAlignment {
+				if qe.GetStepInterval().Seconds() == 0 {
+					qe.SetStepInterval(secondsStep(metricRecommended))
+				}
+			} else {
+				clampStep(qe, metricRecommended, traceLogMin, &warnings)
 			}
 		case qbtypes.QueryTypeBuilderAI:
 			clampStep(qe, traceLogRecommended, traceLogMin, &warnings)

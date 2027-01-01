@@ -16,6 +16,7 @@ import (
 	"github.com/SigNoz/signoz/pkg/cache"
 	"github.com/SigNoz/signoz/pkg/cache/memorycache"
 	"github.com/SigNoz/signoz/pkg/cache/rediscache"
+	"github.com/SigNoz/signoz/pkg/collectorfleet"
 	"github.com/SigNoz/signoz/pkg/emailing"
 	"github.com/SigNoz/signoz/pkg/emailing/noopemailing"
 	"github.com/SigNoz/signoz/pkg/emailing/smtpemailing"
@@ -40,6 +41,7 @@ import (
 	"github.com/SigNoz/signoz/pkg/modules/serviceaccount"
 	"github.com/SigNoz/signoz/pkg/modules/session/implsession"
 	"github.com/SigNoz/signoz/pkg/modules/tag"
+	"github.com/SigNoz/signoz/pkg/modules/totp/impltotp"
 	"github.com/SigNoz/signoz/pkg/modules/user"
 	"github.com/SigNoz/signoz/pkg/modules/user/impluser"
 	"github.com/SigNoz/signoz/pkg/pprof"
@@ -55,8 +57,10 @@ import (
 	"github.com/SigNoz/signoz/pkg/sharder/singlesharder"
 	"github.com/SigNoz/signoz/pkg/sqlmigration"
 	"github.com/SigNoz/signoz/pkg/sqlschema"
+	"github.com/SigNoz/signoz/pkg/sqlschema/postgressqlschema"
 	"github.com/SigNoz/signoz/pkg/sqlschema/sqlitesqlschema"
 	"github.com/SigNoz/signoz/pkg/sqlstore"
+	"github.com/SigNoz/signoz/pkg/sqlstore/postgressqlstore"
 	"github.com/SigNoz/signoz/pkg/sqlstore/sqlitesqlstore"
 	"github.com/SigNoz/signoz/pkg/sqlstore/sqlstorehook"
 	"github.com/SigNoz/signoz/pkg/statsreporter"
@@ -111,12 +115,14 @@ func NewPProfProviderFactories() factory.NamedMap[factory.ProviderFactory[pprof.
 func NewSQLStoreProviderFactories() factory.NamedMap[factory.ProviderFactory[sqlstore.SQLStore, sqlstore.Config]] {
 	return factory.MustNewNamedMap(
 		sqlitesqlstore.NewFactory(sqlstorehook.NewLoggingFactory(), sqlstorehook.NewInstrumentationFactory()),
+		postgressqlstore.NewFactory(sqlstorehook.NewLoggingFactory(), sqlstorehook.NewInstrumentationFactory()),
 	)
 }
 
 func NewSQLSchemaProviderFactories(sqlstore sqlstore.SQLStore) factory.NamedMap[factory.ProviderFactory[sqlschema.SQLSchema, sqlschema.Config]] {
 	return factory.MustNewNamedMap(
 		sqlitesqlschema.NewFactory(sqlstore),
+		postgressqlschema.NewFactory(sqlstore),
 	)
 }
 
@@ -290,6 +296,8 @@ func NewSQLMigrationProviderFactories(
 		sqlmigration.NewAddAuthClientIDToAuthTokenFactory(sqlstore, sqlschema),
 		sqlmigration.NewAddMCPAuthClientFactory(authClientConfig.Domain),
 		sqlmigration.NewAddAuditMeterFieldTuplesFactory(sqlstore),
+		sqlmigration.NewAddFactorTOTPFactory(sqlstore, sqlschema),
+		sqlmigration.NewAddCollectorFleetFactory(sqlstore, sqlschema),
 	)
 }
 
@@ -364,6 +372,7 @@ func NewAPIServerProviderFactories(orgGetter organization.Getter, authz authz.Au
 			implsession.NewHandler(modules.Session, globalConfig),
 			implauthdomain.NewHandler(modules.AuthDomain),
 			modules.AuthDomain,
+			impltotp.NewHandler(modules.TOTP),
 			handlers.AuthClientHandler,
 			implpreference.NewHandler(modules.Preference),
 			handlers.Global,
@@ -409,6 +418,8 @@ func NewAPIServerProviderFactories(orgGetter organization.Getter, authz authz.Au
 			web,
 			modules.QuickFilter,
 			handlers.QuickFilter,
+			modules.CollectorFleet,
+			collectorfleet.NewHandler(modules.CollectorFleet),
 		),
 	)
 }

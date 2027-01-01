@@ -6,6 +6,7 @@ import (
 	"github.com/SigNoz/signoz/pkg/authn"
 	"github.com/SigNoz/signoz/pkg/authz"
 	"github.com/SigNoz/signoz/pkg/cache"
+	"github.com/SigNoz/signoz/pkg/collectorfleet"
 	"github.com/SigNoz/signoz/pkg/emailing"
 	"github.com/SigNoz/signoz/pkg/factory"
 	"github.com/SigNoz/signoz/pkg/flagger"
@@ -49,6 +50,8 @@ import (
 	"github.com/SigNoz/signoz/pkg/modules/spanpercentile"
 	"github.com/SigNoz/signoz/pkg/modules/spanpercentile/implspanpercentile"
 	"github.com/SigNoz/signoz/pkg/modules/tag"
+	"github.com/SigNoz/signoz/pkg/modules/totp"
+	"github.com/SigNoz/signoz/pkg/modules/totp/impltotp"
 	"github.com/SigNoz/signoz/pkg/modules/tracedetail"
 	"github.com/SigNoz/signoz/pkg/modules/tracedetail/impltracedetail"
 	"github.com/SigNoz/signoz/pkg/modules/tracefunnel"
@@ -97,6 +100,8 @@ type Modules struct {
 	SpanMapper           spanmapper.Module
 	LLMPricingRule       llmpricingrule.Module
 	Tag                  tag.Module
+	TOTP                 totp.Module
+	CollectorFleet       collectorfleet.Service
 }
 
 func NewModules(
@@ -137,6 +142,9 @@ func NewModules(
 	}
 	userSetter := impluser.NewSetter(impluser.NewStore(sqlstore, providerSettings), tokenizer, emailing, providerSettings, orgSetter, authz, analytics, config.User, userRoleStore, userGetter, onDeleteUser)
 	ruleStore := sqlrulestore.NewRuleStore(sqlstore, queryParser, providerSettings)
+	totpModule := impltotp.NewModule(providerSettings, impltotp.NewStore(sqlstore), userGetter)
+	collectorFleetService := collectorfleet.NewService(collectorfleet.NewStore(sqlstore), collectorfleet.NewSlogLogger(providerSettings.Logger))
+	collectorFleetService.SetQuerier(querier)
 	authDomainModule := implauthdomain.NewModule(implauthdomain.NewStore(sqlstore), authNs, authz)
 
 	return Modules{
@@ -154,7 +162,7 @@ func NewModules(
 		RawDataExport:        implrawdataexport.NewModule(querier),
 		AuthClient:           authClient,
 		AuthDomain:           authDomainModule,
-		Session:              implsession.NewModule(providerSettings, authNs, userSetter, userGetter, authDomainModule, tokenizer, orgGetter, authz, authClient, cache, config.Global),
+		Session:              implsession.NewModule(providerSettings, authNs, userSetter, userGetter, authDomainModule, tokenizer, orgGetter, authz, authClient, cache, config.Global, totpModule),
 		SpanPercentile:       implspanpercentile.NewModule(querier, providerSettings),
 		Services:             implservices.NewModule(querier, telemetryStore),
 		MetricsExplorer:      implmetricsexplorer.NewModule(telemetryStore, telemetryMetadataStore, cache, ruleStore, dashboard, fl, providerSettings, config.MetricsExplorer),
@@ -170,5 +178,7 @@ func NewModules(
 		SpanMapper:           spanMapper,
 		LLMPricingRule:       impllmpricingrule.NewModule(impllmpricingrule.NewStore(sqlstore), querier, telemetryMetadataStore, providerSettings),
 		Tag:                  tagModule,
+		TOTP:                 totpModule,
+		CollectorFleet:       collectorFleetService,
 	}
 }
