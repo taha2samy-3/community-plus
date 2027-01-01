@@ -6,6 +6,7 @@ from testcontainers.keycloak import KeycloakContainer
 
 from fixtures import reuse, types
 from fixtures.logger import setup_logger
+from fixtures.network import free_port
 
 logger = setup_logger(__name__)
 
@@ -30,6 +31,16 @@ def idp(
         )
         container.with_env("KC_HTTP_PORT", "6060")
         container.with_env("KC_HTTP_MANAGEMENT_PORT", "6061")
+
+        # The browser and signoz reach keycloak under different addresses. By default
+        # keycloak expects the issuer of a token to match the address of each request,
+        # so the userinfo endpoint would reject the tokens that signoz sends. Fix the
+        # issuer to the address of the browser, which needs a port known in advance.
+        port = free_port()
+        container.with_bind_ports(6060, port)
+        container.with_env("KC_HOSTNAME", f"http://{container.get_container_host_ip()}:{port}")
+        container.with_env("KC_HOSTNAME_BACKCHANNEL_DYNAMIC", "true")
+
         container.with_network(network)
         container.start()
 
