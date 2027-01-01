@@ -140,7 +140,7 @@ describe('SignalPipelines', () => {
 
 		await user.click(await screen.findByTestId('pipeline-open-no-pods'));
 		expect(screen.getByTestId('preview-scope')).toHaveTextContent(
-			'Only data with the cluster name prod-eu.',
+			'Only data of prod-eu.',
 		);
 		await user.click(screen.getByTestId('preview-run'));
 		await waitFor(() =>

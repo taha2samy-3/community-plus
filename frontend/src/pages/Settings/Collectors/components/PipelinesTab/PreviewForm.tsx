@@ -29,7 +29,7 @@ function describeScope(clusters?: CollectorCluster[]): string {
 	if (clusters.length === 0) {
 		return 'Choose a cluster to try the rules.';
 	}
-	return `Only data with the cluster name ${clusters.map(({ name }) => name).join(' or ')}.`;
+	return `Only data of ${clusters.map(({ name }) => name).join(' or ')}.`;
 }
 
 function PreviewForm({
@@ -71,6 +71,7 @@ function PreviewForm({
 					size="sm"
 					loading={isRunning}
 					disabled={clusters?.length === 0}
+					disabledTooltip="Choose a cluster first"
 					onClick={onRun}
 					testId="preview-run"
 				>
