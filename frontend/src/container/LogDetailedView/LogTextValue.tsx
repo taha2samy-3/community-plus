@@ -39,7 +39,7 @@ function LogTextValue({
 
 	useEffect(() => {
 		if (copyState.error) {
-			toast.danger('Could not copy the value', { position: 'top-right' });
+			toast.warning('Could not copy the value', { position: 'top-right' });
 			return;
 		}
 		// Without clipboard access the user gets a prompt to copy by hand.
