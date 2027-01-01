@@ -37,8 +37,7 @@ function SourcePrometheusFields({
 					value={values.discoveryMode}
 					onChange={(mode): void =>
 						change({
-							discoveryMode:
-								mode === 'kubernetes_pods' ? 'kubernetes_pods' : 'static',
+							discoveryMode: mode === 'kubernetes_pods' ? 'kubernetes_pods' : 'static',
 						})
 					}
 					testId="source-discovery-mode"
