@@ -8,14 +8,17 @@ import {
 import {
 	CollectorCluster,
 	CollectorConfigVersion,
+	CollectorPipeline,
 	CollectorSecret,
 	CollectorSource,
 	getCluster,
 	getSourceStatus,
 	listClusters,
 	listClusterVersions,
+	listPipelines,
 	listSecrets,
 	listSources,
+	PipelineSignal,
 	SourceStatusResponse,
 	SourceStatusWindow,
 } from 'api/collectors';
@@ -44,6 +47,14 @@ export function useClusterVersions(
 		() => listClusterVersions(id),
 		{ refetchInterval: CLUSTERS_REFRESH_MS },
 	);
+}
+
+export function usePipelines(
+	signal: PipelineSignal,
+): UseQueryResult<CollectorPipeline[]> {
+	return useQuery([ROOT_KEY, 'pipelines', signal], () => listPipelines(signal), {
+		refetchInterval: CLUSTERS_REFRESH_MS,
+	});
 }
 
 export function useSources(): UseQueryResult<CollectorSource[]> {

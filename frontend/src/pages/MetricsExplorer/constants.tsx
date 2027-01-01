@@ -1,7 +1,7 @@
 import Loadable from 'components/Loadable';
 import { TabRoutes } from 'components/RouteTab/types';
 import ROUTES from 'constants/routes';
-import { BarChart, Compass, Gauge } from '@signozhq/icons';
+import { BarChart, Compass, Gauge, Workflow } from '@signozhq/icons';
 
 const SummaryPage = Loadable(() => import('container/MetricsExplorer/Summary'));
 
@@ -13,6 +13,8 @@ const VolumeControlTab = Loadable(
 	() =>
 		import('container/MetricsExplorer/VolumeControl/components/VolumeControlTab/VolumeControlTab'),
 );
+
+const PipelinesPage = Loadable(() => import('pages/MetricsPipelines'));
 
 export const Summary: TabRoutes = {
 	Component: SummaryPage,
@@ -45,4 +47,15 @@ export const VolumeControl: TabRoutes = {
 	),
 	route: ROUTES.METRICS_EXPLORER_VOLUME_CONTROL,
 	key: ROUTES.METRICS_EXPLORER_VOLUME_CONTROL,
+};
+
+export const Pipelines: TabRoutes = {
+	Component: PipelinesPage,
+	name: (
+		<div className="tab-item">
+			<Workflow size={16} /> Pipelines
+		</div>
+	),
+	route: ROUTES.METRICS_EXPLORER_PIPELINES,
+	key: ROUTES.METRICS_EXPLORER_PIPELINES,
 };

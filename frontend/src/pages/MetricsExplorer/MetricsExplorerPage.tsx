@@ -10,7 +10,7 @@ import { useQueryBuilder } from 'hooks/queryBuilder/useQueryBuilder';
 import { useShareBuilderUrl } from 'hooks/queryBuilder/useShareBuilderUrl';
 import { DataSource } from 'types/common/queryBuilder';
 
-import { Explorer, Summary, VolumeControl } from './constants';
+import { Explorer, Pipelines, Summary, VolumeControl } from './constants';
 
 import './MetricsExplorerPage.styles.scss';
 
@@ -19,7 +19,12 @@ function MetricsExplorerPage(): JSX.Element {
 	const { isVolumeControlEnabled } = useVolumeControlFeatureGate();
 
 	const routes: TabRoutes[] = useMemo(
-		() => [Summary, ...(isVolumeControlEnabled ? [VolumeControl] : []), Explorer],
+		() => [
+			Summary,
+			...(isVolumeControlEnabled ? [VolumeControl] : []),
+			Explorer,
+			Pipelines,
+		],
 		[isVolumeControlEnabled],
 	);
 

@@ -79,6 +79,7 @@ type MetricPreviewResponse struct {
 	ReductionPercent   float64            `json:"reductionPercent"`
 	Diffs              []MetricSampleDiff `json:"diffs"`
 	GeneratedYAML      string             `json:"generatedYaml,omitempty"`
+	Notes              []string           `json:"notes,omitempty"`
 	Error              string             `json:"error,omitempty"`
 }
 
@@ -335,11 +336,19 @@ func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule
 		reduction = math.Round((float64(uniqueBefore-uniqueAfter)/float64(uniqueBefore))*1000) / 10
 	}
 
-	yamlStr, err := buildMetricRelabelYAML(rules)
+	yamlStr, err := processorsYAML(MetricRuleProcessors(rules))
 	if err != nil {
 		return nil, err
 	}
+	var notes []string
+	if slices.ContainsFunc(rules, func(r MetricProcessingRule) bool { return r.Match != "" && r.Label != "" }) {
+		notes = append(notes, metricResourceNote)
+	}
+	if uniqueAfter < len(samples)-droppedCount && uniqueAfter < uniqueBefore {
+		notes = append(notes, metricMergeNote)
+	}
 	return &MetricPreviewResponse{
+		Notes:              notes,
 		SampleSource:       sampleSource,
 		BeforeCount:        len(samples),
 		AfterCount:         len(samples) - droppedCount,
@@ -352,83 +361,104 @@ func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule
 	}, nil
 }
 
-// containsRegex makes a Prometheus regex, which must match the whole value, behave like the
-// ones of the preview, which may match any part of it.
-func containsRegex(expr string) string {
-	if expr == "" {
-		return "(?s:.*)"
-	}
-	return "(?s:.*)(?:" + expr + ")(?s:.*)"
-}
+const metricMergeNote = "Some series now have the same labels. Collectors do not add their values together, so charts of these series can be wrong."
 
-func buildMetricRelabelYAML(rules []MetricProcessingRule) (string, error) {
-	relabels := make([]map[string]any, 0, len(rules))
-	// The replacement of a relabel rule has its own meaning for the dollar sign.
-	literal := func(value string) string { return strings.ReplaceAll(value, "$", "$$") }
-	replace := func(r MetricProcessingRule, target, value string) map[string]any {
-		entry := map[string]any{
-			"target_label": EscapeCollectorDollar(target),
-			"replacement":  EscapeCollectorDollar(literal(value)),
-			"action":       "replace",
+const metricResourceNote = "A rule with a metric name does not change labels of the whole resource, such as service.name, because other metrics share them."
+
+// MetricRuleProcessors returns the collector processors that do what the rules say, in the
+// order in which they must run.
+func MetricRuleProcessors(rules []MetricProcessingRule) []NamedProcessor {
+	var conditions, statements []string
+	edit := func(statement, condition string) {
+		if condition != "" {
+			statement += " where " + condition
 		}
-		if r.Match != "" {
-			entry["source_labels"] = []string{"__name__"}
-			entry["regex"] = EscapeCollectorDollar(containsRegex(r.Match))
+		statements = append(statements, EscapeCollectorDollar(statement))
+	}
+	and := func(a, b string) string {
+		if a == "" || b == "" {
+			return a + b
 		}
-		return entry
+		return a + " and " + b
 	}
 	for _, r := range rules {
+		scope := ""
+		// A label is either on the data point or on the resource, which several metrics share.
+		owners := []string{"datapoint.attributes", "resource.attributes"}
+		if r.Match != "" {
+			scope = fmt.Sprintf("IsMatch(metric.name, %q)", r.Match)
+			owners = owners[:1]
+		}
 		switch r.Type {
-		case MetricRuleDropMetric, MetricRuleKeepMetric:
-			action := "drop"
-			if r.Type == MetricRuleKeepMetric {
-				action = "keep"
-			}
-			relabels = append(relabels, map[string]any{
-				"source_labels": []string{"__name__"},
-				"regex":         EscapeCollectorDollar(containsRegex(r.Match)),
-				"action":        action,
-			})
+		case MetricRuleDropMetric:
+			conditions = append(conditions, EscapeCollectorDollar(fmt.Sprintf("IsMatch(name, %q)", r.Match)))
+		case MetricRuleKeepMetric:
+			conditions = append(conditions, EscapeCollectorDollar(fmt.Sprintf("not (IsMatch(name, %q))", r.Match)))
 		case MetricRuleDropLabel:
-			// Prometheus removes a label that becomes empty.
-			relabels = append(relabels, replace(r, r.Label, ""))
+			for _, owner := range owners {
+				edit(fmt.Sprintf("delete_key(%s, %q)", owner, r.Label), scope)
+			}
 		case MetricRuleKeepLabel:
-			relabels = append(relabels, map[string]any{
-				"regex":  EscapeCollectorDollar("__name__|" + containsRegex(r.Label)),
-				"action": "labelkeep",
-			})
+			for _, owner := range owners {
+				edit(fmt.Sprintf("keep_matching_keys(%s, %q)", owner, r.Label), scope)
+			}
 		case MetricRuleRenameLabel:
 			if r.Label == r.Target {
 				continue
 			}
-			relabels = append(relabels, map[string]any{
-				"source_labels": []string{"__name__", EscapeCollectorDollar(r.Label)},
-				"separator":     ";",
-				"regex":         EscapeCollectorDollar(containsRegex(r.Match) + ";(?P<renamed>(?s:.+))"),
-				"target_label":  EscapeCollectorDollar(r.Target),
-				"replacement":   EscapeCollectorDollar("${renamed}"),
-				"action":        "replace",
-			}, replace(r, r.Label, ""))
+			for _, owner := range owners {
+				label := fmt.Sprintf("%s[%q]", owner, r.Label)
+				edit(fmt.Sprintf("set(%s[%q], %s)", owner, r.Target, label), and(label+" != nil", scope))
+				edit(fmt.Sprintf("delete_key(%s, %q)", owner, r.Label), scope)
+			}
 		case MetricRuleSetLabel:
-			relabels = append(relabels, replace(r, r.Label, r.Value))
+			edit(fmt.Sprintf("set(datapoint.attributes[%q], %q)", r.Label, r.Value), scope)
+			if scope == "" {
+				label := fmt.Sprintf("resource.attributes[%q]", r.Label)
+				edit(fmt.Sprintf("set(%s, %q)", label, r.Value), label+" != nil")
+			}
 		}
 	}
-	doc := map[string]any{
-		"receivers": map[string]any{
-			"prometheus": map[string]any{
-				"config": map[string]any{
-					"scrape_configs": []any{
-						map[string]any{
-							"metric_relabel_configs": relabels,
-						},
-					},
-				},
-			},
-		},
+	return append(
+		filterProcessor("filter/metrics", "metrics", "metric", conditions),
+		transformProcessor("transform/metrics", "metric_statements", statements)...,
+	)
+}
+
+// NamedProcessor is one entry of the processors section of a collector config.
+type NamedProcessor struct {
+	Name   string
+	Config map[string]any
+}
+
+// Data that a rule cannot handle must still arrive.
+const ruleErrorMode = "ignore"
+
+func filterProcessor(name, signal, context string, conditions []string) []NamedProcessor {
+	if len(conditions) == 0 {
+		return nil
 	}
-	b, err := yaml.Marshal(doc)
+	return []NamedProcessor{{Name: name, Config: map[string]any{
+		"error_mode": ruleErrorMode,
+		signal:       map[string]any{context: conditions},
+	}}}
+}
+
+func transformProcessor(name, key string, statements []string) []NamedProcessor {
+	if len(statements) == 0 {
+		return nil
+	}
+	return []NamedProcessor{{Name: name, Config: map[string]any{"error_mode": ruleErrorMode, key: statements}}}
+}
+
+func processorsYAML(processors []NamedProcessor) (string, error) {
+	byName := make(map[string]any, len(processors))
+	for _, p := range processors {
+		byName[p.Name] = p.Config
+	}
+	b, err := yaml.Marshal(map[string]any{"processors": byName})
 	if err != nil {
-		return "", errors.WrapInternalf(err, errors.CodeInternal, "failed to marshal metric rules yaml")
+		return "", errors.WrapInternalf(err, errors.CodeInternal, "failed to marshal the processors")
 	}
 	return string(b), nil
 }
@@ -577,8 +607,9 @@ func SimulateTracesPreview(spans []TraceSampleSpan, rules []TraceProcessingRule,
 		if len(cur.Attributes) == 0 {
 			cur.Attributes = nil
 		}
-		diff := TraceSpanDiff{Before: beforeCopy, Dropped: dropped, Reason: reason, Changes: changes}
+		diff := TraceSpanDiff{Before: beforeCopy, Dropped: dropped, Reason: reason}
 		if !dropped {
+			diff.Changes = changes
 			diff.After = &cur
 		}
 		diffs = append(diffs, diff)
@@ -596,19 +627,16 @@ func SimulateTracesPreview(spans []TraceSampleSpan, rules []TraceProcessingRule,
 		reduction = math.Round((float64(droppedCount)/float64(len(spans)))*1000) / 10
 	}
 
-	yamlStr, err := buildTraceProcessorsYAML(rules)
+	yamlStr, err := processorsYAML(TraceRuleProcessors(rules))
 	if err != nil {
 		return nil, err
 	}
-	notes := []string{
-		"For AI (gen_ai.*) span mapping rules, SigNoz also exposes POST /api/v1/span_mapper_groups/test.",
-	}
+	var notes []string
 	if hasTailSample {
-		tailNotes := []string{"tail_sampling requires all spans of a trace to reach a single collector."}
+		notes = append(notes, "All spans of a trace must reach the same collector, so run one collector in each cluster.")
 		if sampleSource == SampleSourceLive {
-			tailNotes = append(tailNotes, "A trace may have more spans than this sample, so a collector can keep traces that are dropped here.")
+			notes = append(notes, "A trace may have more spans than this sample, so a collector can keep traces that are dropped here.")
 		}
-		notes = append(tailNotes, notes...)
 	}
 
 	return &TracePreviewResponse{
@@ -701,8 +729,9 @@ func spanCondition(r TraceProcessingRule, nameField string) string {
 	return strings.Join(parts, " and ")
 }
 
-func buildTraceProcessorsYAML(rules []TraceProcessingRule) (string, error) {
-	processors := map[string]any{}
+// TraceRuleProcessors returns the collector processors that do what the rules say, in the
+// order in which they must run.
+func TraceRuleProcessors(rules []TraceProcessingRule) []NamedProcessor {
 	var filterConds []string
 	var statements []string
 	var tailPolicies []map[string]any
@@ -761,28 +790,17 @@ func buildTraceProcessorsYAML(rules []TraceProcessingRule) (string, error) {
 		}
 	}
 
-	if len(filterConds) > 0 {
-		processors["filter/traces"] = map[string]any{
-			"traces": map[string]any{"span": filterConds},
-		}
-	}
-	if len(statements) > 0 {
-		processors["transform/traces"] = map[string]any{
-			"trace_statements": statements,
-		}
-	}
+	processors := append(
+		filterProcessor("filter/traces", "traces", "span", filterConds),
+		transformProcessor("transform/traces", "trace_statements", statements)...,
+	)
 	if len(tailPolicies) > 0 {
-		processors["tail_sampling"] = map[string]any{
-			"policies": tailPolicies,
-		}
+		processors = append(processors, NamedProcessor{
+			Name:   "tail_sampling",
+			Config: map[string]any{"policies": tailPolicies},
+		})
 	}
-
-	doc := map[string]any{"processors": processors}
-	b, err := yaml.Marshal(doc)
-	if err != nil {
-		return "", errors.WrapInternalf(err, errors.CodeInternal, "failed to marshal trace rules yaml")
-	}
-	return string(b), nil
+	return processors
 }
 
 func cloneMetricSample(s MetricSample) MetricSample {

@@ -15,6 +15,7 @@ Both run in a collector, but they answer different questions, often for differen
 |---|---|---|
 | **Settings → Collectors** | Sources, Clusters, Secrets | In progress |
 | **Logs → Pipelines** | Parsing and editing logs | Exists, stays where it is |
+| **Metrics → Pipelines**, **Traces → Pipelines** | Dropping and editing metrics and spans in the collectors, with a preview and the result in each cluster | Exists, also in **Settings → Collectors → Pipelines** |
 | **Metrics → Volume Control** | Reducing the volume of metrics | UI page exists; its Community backend (`pkg/modules/metricreductionrule`) returns an enterprise-only error |
 
 Reasons:

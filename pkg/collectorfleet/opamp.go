@@ -33,6 +33,8 @@ type opampSession struct {
 	// knownHash is the config last sent to or reported by the collector on this connection.
 	// Collectors leave unchanged fields out, so most messages do not repeat it.
 	knownHash string
+	// offeredHash is the version last sent on this connection, whatever the collector reports later.
+	offeredHash string
 }
 
 func (s *opampSession) setKnownHash(hash string) {
@@ -41,10 +43,16 @@ func (s *opampSession) setKnownHash(hash string) {
 	s.knownHash = hash
 }
 
-func (s *opampSession) getKnownHash() string {
+func (s *opampSession) markOffered(hash string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.knownHash
+	s.knownHash, s.offeredHash = hash, hash
+}
+
+func (s *opampSession) hasConfig(hash string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.knownHash == hash || s.offeredHash == hash
 }
 
 type noopOpAMPLogger struct{}
@@ -166,11 +174,25 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 			heartbeat.ConfigError = rcStatus.GetErrorMessage()
 		}
 	}
+	rejected := ""
+	if heartbeat.ConfigHash != "" {
+		rejected = s.rejectedHash(ctx, session.cluster.ID, uid)
+		if rejected == heartbeat.ConfigHash {
+			rejected = ""
+		}
+	}
+	if rejected != "" {
+		// The collector went back to an earlier version. Storing that, or sending the
+		// rejected version again, would hide the failure and make the collector crash in a loop.
+		heartbeat.ConfigHash, heartbeat.ConfigState, heartbeat.ConfigError = "", "", ""
+	}
 	if err := s.store.UpsertInstance(ctx, heartbeat); err != nil {
 		s.logger.Errorf(ctx, "failed to store the state of collector %s: %v", uid, err)
 	}
 
 	switch {
+	case rejected != "":
+		session.setKnownHash(rejected)
 	case heartbeat.ConfigHash != "":
 		session.setKnownHash(heartbeat.ConfigHash)
 	case session.isHTTP && msg.GetAgentDescription() == nil:
@@ -195,7 +217,7 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 		}
 		return resp
 	}
-	if latest.DeliveryHash() == session.getKnownHash() {
+	if session.hasConfig(latest.DeliveryHash()) {
 		return resp
 	}
 	rc, err := buildAgentRemoteConfig(latest)
@@ -204,11 +226,31 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 		return resp
 	}
 	resp.RemoteConfig = rc
-	session.setKnownHash(latest.DeliveryHash())
+	session.markOffered(latest.DeliveryHash())
 	if err := s.store.MarkConfigVersionSent(ctx, latest.ID, s.now()); err != nil {
 		s.logger.Errorf(ctx, "failed to update the config state of cluster %s: %v", session.cluster.ID.StringValue(), err)
 	}
 	return resp
+}
+
+// rejectedHash returns the newest version if the collector failed to run it. Only a newer
+// version, such as the one of a retry, is worth sending to it.
+func (s *service) rejectedHash(ctx context.Context, clusterID valuer.UUID, instanceUID string) string {
+	latest, err := s.store.GetLatestConfigVersion(ctx, clusterID)
+	if err != nil {
+		return ""
+	}
+	instances, err := s.store.ListInstancesByCluster(ctx, clusterID)
+	if err != nil {
+		return ""
+	}
+	hash := latest.DeliveryHash()
+	for _, inst := range instances {
+		if inst.InstanceUID == instanceUID && inst.ConfigHash == hash && inst.ConfigState == collectorfleettypes.VersionStateFailed {
+			return hash
+		}
+	}
+	return ""
 }
 
 func (s *service) storedConfigHash(ctx context.Context, clusterID valuer.UUID, instanceUID string) string {

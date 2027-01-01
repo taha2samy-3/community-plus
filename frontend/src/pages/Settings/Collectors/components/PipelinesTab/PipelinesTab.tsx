@@ -1,35 +1,24 @@
 import { useState } from 'react';
-import { Info } from '@signozhq/icons';
-import { Callout } from '@signozhq/ui/callout';
 import { ToggleGroup } from '@signozhq/ui/toggle-group';
 import { Typography } from '@signozhq/ui/typography';
+import type { PipelineSignal } from 'api/collectors';
 import ROUTES from 'constants/routes';
 import { AppLink } from 'lib/router/AppLink';
 
-import MetricsPreview from './MetricsPreview';
-import TracesPreview from './TracesPreview';
+import SignalPipelines from './SignalPipelines';
 
 import styles from '../../Collectors.module.scss';
 
-const SIGNALS = [
+const SIGNALS: { value: PipelineSignal; label: string }[] = [
 	{ value: 'metrics', label: 'Metrics' },
 	{ value: 'traces', label: 'Traces' },
 ];
 
-function ProcessingTab(): JSX.Element {
-	const [signal, setSignal] = useState('metrics');
+function PipelinesTab(): JSX.Element {
+	const [signal, setSignal] = useState<PipelineSignal>('metrics');
 
 	return (
-		<section className={styles.tab} data-testid="processing-tab">
-			<Callout
-				color="info"
-				size="sm"
-				icon={<Info />}
-				testId="processing-preview-only"
-			>
-				This page only shows what rules would do to your data. Collectors do not run
-				them yet: copy the YAML to use it in a collector that you manage yourself.
-			</Callout>
+		<section className={styles.tab} data-testid="pipelines-tab">
 			<div className={styles.toolbar}>
 				<ToggleGroup
 					type="single"
@@ -39,8 +28,10 @@ function ProcessingTab(): JSX.Element {
 					aria-label="Signal"
 					items={SIGNALS}
 					value={signal}
-					onChange={setSignal}
-					testId="processing-signal"
+					onChange={(next): void =>
+						setSignal(next === 'traces' ? 'traces' : 'metrics')
+					}
+					testId="pipelines-signal"
 				/>
 				<AppLink to={ROUTES.LOGS_PIPELINES} data-testid="open-log-pipelines">
 					<Typography
@@ -55,9 +46,9 @@ function ProcessingTab(): JSX.Element {
 					</Typography>
 				</AppLink>
 			</div>
-			{signal === 'metrics' ? <MetricsPreview /> : <TracesPreview />}
+			<SignalPipelines key={signal} signal={signal} />
 		</section>
 	);
 }
 
-export default ProcessingTab;
+export default PipelinesTab;

@@ -1,23 +1,21 @@
 import { useState } from 'react';
 import { useMutation } from 'react-query';
 import { InputField } from '@signozhq/ui/input';
-import { previewTracesRules } from 'api/collectors';
+import { TraceProcessingRule, previewTracesRules } from 'api/collectors';
 
-import { STATUS_WINDOWS, TRACE_RULES } from '../../constants';
-import { useRuleDrafts } from '../../hooks/useRuleDrafts';
-import { formatLabels, getErrorMessage, toTraceRule } from '../../utils';
+import { STATUS_WINDOWS } from '../../constants';
+import { formatLabels, getErrorMessage } from '../../utils';
 import PreviewForm from './PreviewForm';
 import PreviewResult from './PreviewResult';
-import RuleList from './RuleList';
 
-function TracesPreview(): JSX.Element {
+interface TracesPreviewProps {
+	rules: TraceProcessingRule[];
+}
+
+function TracesPreview({ rules }: TracesPreviewProps): JSX.Element {
 	const [window, setWindow] = useState(STATUS_WINDOWS[0]);
 	const [service, setService] = useState('');
 	const [filter, setFilter] = useState('');
-	const drafts = useRuleDrafts({
-		type: TRACE_RULES[0].type,
-		values: { nameMatch: '/health$' },
-	});
 	const { mutate, data, error, isLoading } = useMutation(previewTracesRules);
 
 	const run = (): void =>
@@ -25,7 +23,7 @@ function TracesPreview(): JSX.Element {
 			window,
 			service: service.trim() || undefined,
 			filter: filter.trim() || undefined,
-			rules: drafts.rules.map(toTraceRule),
+			rules,
 		});
 
 	return (
@@ -54,7 +52,6 @@ function TracesPreview(): JSX.Element {
 						/>
 					</>
 				}
-				rules={<RuleList definitions={TRACE_RULES} drafts={drafts} />}
 			/>
 			{data && !data.error && (
 				<PreviewResult

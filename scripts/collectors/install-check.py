@@ -4,7 +4,8 @@ Usage: install-check.py <server-binary>
 
 Passes when the collector connects, scrapes a target that needs a secret, and
 puts its cluster labels on that metric and on a metric, a log and a trace that
-were sent to it.
+were sent to it. Saved pipelines must drop a metric and redact an attribute, and
+settings that fail must be sent only once.
 """
 
 import http.server
@@ -83,14 +84,18 @@ def telemetry():
         "traceId": "5b8efff798038103d269b633813fc60c",
         "spanId": "eee19b7ec3c1b174",
         "name": "check-span",
+        "attributes": [{"key": "user.email", "value": {"stringValue": "must-not-leave"}}],
         "startTimeUnixNano": now,
         "endTimeUnixNano": now,
     }
-    metric = {"name": "check-metric", "gauge": {"dataPoints": [{"timeUnixNano": now, "asInt": "5"}]}}
+    metrics = [
+        {"name": name, "gauge": {"dataPoints": [{"timeUnixNano": now, "asInt": "5"}]}}
+        for name in ("dropped-metric", "check-metric")
+    ]
     return {
         "logs": {"resourceLogs": [{"scopeLogs": [{"logRecords": [log]}]}]},
         "traces": {"resourceSpans": [{"scopeSpans": [{"spans": [span]}]}]},
-        "metrics": {"resourceMetrics": [{"scopeMetrics": [{"metrics": [metric]}]}]},
+        "metrics": {"resourceMetrics": [{"scopeMetrics": [{"metrics": metrics}]}]},
     }
 
 
@@ -141,8 +146,17 @@ def main():
         call("POST", f"{api}/secrets", {"name": "check-token", "kind": "ui", "fileName": "check-token", "value": SECRET})
         spec = {"targets": [f"{HOST}:{TARGET_PORT}"], "metricsPath": "/metrics", "scheme": "http", "scrapeInterval": "15s", "authKind": "bearer", "secretName": "check-token"}
         call("POST", f"{api}/sources", {"kind": "prometheus", "name": "target", "enabled": True, "clusterIds": [cluster["id"]], "spec": spec})
+        for signal, rules in {
+            "metrics": {"metricRules": [{"type": "drop_metric", "match": "^dropped"}]},
+            "traces": {"traceRules": [{"type": "redact_attribute", "key": "user.email"}]},
+        }.items():
+            call("POST", f"{api}/pipelines", {"signal": signal, "name": "check", "enabled": True, "allClusters": True, **rules})
         call("POST", f"{cluster_url}/apply")
-        wait_for("settings with a new secret applied", lambda: applied(2))
+        wait_for("settings with a new secret and pipelines applied", lambda: applied(2))
+        for signal in ("metrics", "traces"):
+            state = call("GET", f"{api}/pipelines?signal={signal}")[0]["clusters"][0]["state"]
+            if state != "applied":
+                raise SystemExit(f"{signal} pipeline is {state}")
 
         for signal, body in telemetry().items():
             wait_for(f"{signal} accepted", lambda s=signal, b=body: call("POST", f"http://127.0.0.1:14318/v1/{s}", b) is None)
@@ -157,6 +171,23 @@ def main():
             return True
 
         wait_for("labels on the metrics, log and trace", labelled, 60)
+        out = subprocess.run(["docker", "logs", "sink"], capture_output=True, text=True).stderr
+        if "dropped-metric" in out or "must-not-leave" in out or "[REDACTED]" not in out:
+            raise SystemExit("the pipelines did not change the data")
+        print("ok: pipelines", flush=True)
+
+        broken = spec | {"authKind": "mtls", "scheme": "https", "caFile": "/etc/signoz-secrets/missing.pem"}
+        broken.pop("secretName")
+        call("POST", f"{api}/sources", {"kind": "prometheus", "name": "broken", "enabled": True, "clusterIds": [cluster["id"]], "spec": broken})
+        call("POST", f"{cluster_url}/apply")
+        wait_for("broken settings failed", lambda: call("GET", cluster_url)["configState"] == "failed")
+        wait_for("collector works again", lambda: call("GET", cluster_url)["state"] == "connected")
+        for _ in range(20):
+            view = call("GET", cluster_url)
+            if (view["configState"], view["state"]) != ("failed", "connected"):
+                raise SystemExit(f"settings are {view['configState']} and the collector is {view['state']} after a rollback")
+            time.sleep(0.5)
+        print("ok: broken settings are sent once", flush=True)
     except BaseException:
         subprocess.run(["docker", "compose", "logs", "--tail", "60"], cwd=project if project.exists() else work)
         subprocess.run(["docker", "logs", "--tail", "60", "sink"])

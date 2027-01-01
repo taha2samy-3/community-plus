@@ -47,6 +47,12 @@ type Service interface {
 	ListClusterVersions(ctx context.Context, orgID, clusterID valuer.UUID) ([]collectorfleettypes.GettableConfigVersion, error)
 	RestoreClusterVersion(ctx context.Context, orgID valuer.UUID, userID string, clusterID valuer.UUID, version int) (*collectorfleettypes.GettableConfigVersion, error)
 
+	ListPipelines(ctx context.Context, orgID valuer.UUID, signal string) ([]collectorfleettypes.GettablePipeline, error)
+	CreatePipeline(ctx context.Context, orgID valuer.UUID, user string, req *collectorfleettypes.PostablePipeline) (*collectorfleettypes.GettablePipeline, error)
+	UpdatePipeline(ctx context.Context, orgID, id valuer.UUID, user string, req *collectorfleettypes.UpdatablePipeline) (*collectorfleettypes.GettablePipeline, error)
+	DeletePipeline(ctx context.Context, orgID, id valuer.UUID) error
+	ReorderPipelines(ctx context.Context, orgID valuer.UUID, req *collectorfleettypes.PipelineOrder) error
+
 	ListSecrets(ctx context.Context, orgID valuer.UUID) ([]collectorfleettypes.GettableSecret, error)
 	CreateSecret(ctx context.Context, orgID valuer.UUID, req *collectorfleettypes.PostableSecret) (*collectorfleettypes.GettableSecret, error)
 	ReplaceSecret(ctx context.Context, orgID, id valuer.UUID, req *collectorfleettypes.UpdatableSecret) (*collectorfleettypes.GettableSecret, error)
@@ -376,7 +382,15 @@ func (s *service) renderClusterConfig(ctx context.Context, cluster collectorflee
 		}
 		configSources = append(configSources, collectorfleettypes.ClusterConfigSource{Name: src.Name, Spec: spec})
 	}
-	return collectorfleettypes.BuildClusterCollectorYAML(cluster, configSources, secretFiles)
+	pipelines, err := s.store.ListPipelines(ctx, cluster.OrgID, "")
+	if err != nil {
+		return "", "", err
+	}
+	rules, err := collectorfleettypes.RulesForCluster(pipelines, cluster.ID)
+	if err != nil {
+		return "", "", err
+	}
+	return collectorfleettypes.BuildClusterCollectorYAML(cluster, configSources, rules, secretFiles)
 }
 
 func (s *service) ApplyClusterConfig(ctx context.Context, orgID valuer.UUID, userID string, clusterID valuer.UUID) (*collectorfleettypes.GettableConfigVersion, error) {
@@ -493,7 +507,7 @@ func (s *service) pushConfigToCluster(ctx context.Context, clusterID valuer.UUID
 			s.logger.Errorf(ctx, "failed to send the config to collector %s: %v", entry.instanceUID, err)
 			continue
 		}
-		entry.session.setKnownHash(ver.DeliveryHash())
+		entry.session.markOffered(ver.DeliveryHash())
 		sent = true
 	}
 	return sent

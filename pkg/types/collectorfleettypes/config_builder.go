@@ -31,9 +31,17 @@ type RestoreVersionRequest struct {
 	Version int `json:"version,omitempty"`
 }
 
+const clusterProcessorName = "resource/cluster"
+
 type ClusterConfigSource struct {
 	Name string
 	Spec PrometheusSourceSpec
+}
+
+// ClusterRules are the rules of all enabled pipelines of a cluster, in order.
+type ClusterRules struct {
+	Metrics []MetricProcessingRule
+	Traces  []TraceProcessingRule
 }
 
 // EscapeCollectorDollar prevents OTel Collector env-var expansion of literal "$" values.
@@ -185,7 +193,7 @@ func buildScrapeJobMap(name string, spec PrometheusSourceSpec, secretFilePath st
 // BuildClusterCollectorYAML merges all enabled sources for a cluster into one complete,
 // valid OpenTelemetry Collector configuration. Applications in the cluster can also send
 // metrics, logs and traces to it over OTLP. All data gets the name and labels of the cluster.
-func BuildClusterCollectorYAML(cluster CollectorCluster, sources []ClusterConfigSource, secretFiles map[string]string) (string, string, error) {
+func BuildClusterCollectorYAML(cluster CollectorCluster, sources []ClusterConfigSource, rules ClusterRules, secretFiles map[string]string) (string, string, error) {
 	sorted := make([]ClusterConfigSource, len(sources))
 	copy(sorted, sources)
 	sort.Slice(sorted, func(i, j int) bool {
@@ -228,7 +236,7 @@ func BuildClusterCollectorYAML(cluster CollectorCluster, sources []ClusterConfig
 			"limit_percentage":       80,
 			"spike_limit_percentage": 20,
 		},
-		"resource/cluster": map[string]any{
+		clusterProcessorName: map[string]any{
 			"attributes": clusterAttributes(cluster),
 		},
 		"batch": map[string]any{},
@@ -245,17 +253,22 @@ func BuildClusterCollectorYAML(cluster CollectorCluster, sources []ClusterConfig
 		exporters["nop"] = map[string]any{}
 	}
 
-	pipeline := func(receivers []string) map[string]any {
+	pipeline := func(receivers []string, rules []NamedProcessor) map[string]any {
+		names := []string{"memory_limiter"}
+		for _, processor := range rules {
+			processors[processor.Name] = processor.Config
+			names = append(names, processor.Name)
+		}
 		return map[string]any{
 			"receivers":  receivers,
-			"processors": []string{"memory_limiter", "resource/cluster", "batch"},
+			"processors": append(names, clusterProcessorName, "batch"),
 			"exporters":  []string{exporterName},
 		}
 	}
 	pipelines := map[string]any{
-		"metrics": pipeline(metricReceivers),
-		"logs":    pipeline([]string{"otlp"}),
-		"traces":  pipeline([]string{"otlp"}),
+		"metrics": pipeline(metricReceivers, MetricRuleProcessors(rules.Metrics)),
+		"logs":    pipeline([]string{"otlp"}, nil),
+		"traces":  pipeline([]string{"otlp"}, TraceRuleProcessors(rules.Traces)),
 	}
 
 	doc := map[string]any{

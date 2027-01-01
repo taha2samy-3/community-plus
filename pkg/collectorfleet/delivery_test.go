@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -564,4 +565,62 @@ type fakeConnection struct{ opampConnection }
 func (fakeConnection) Send(_ context.Context, msg *protobufs.ServerToAgent) error {
 	_, err := proto.Marshal(msg)
 	return err
+}
+
+func TestOpAMP_RejectedConfigIsNotSentAgain(t *testing.T) {
+	ctx := t.Context()
+	svc, _, org, _ := newTestFleet(t)
+	fleet := svc.(*service)
+	created, err := svc.CreateCluster(ctx, org, &collectorfleettypes.PostableCluster{Name: "prod", DataEndpoint: "http://ingest:4318"})
+	require.NoError(t, err)
+	cluster, err := fleet.AuthenticateBearerToken(ctx, "Bearer "+created.Token)
+	require.NoError(t, err)
+
+	uid := valuer.GenerateUUID()
+	rawUID, err := uid.MarshalBinary()
+	require.NoError(t, err)
+	session := &opampSession{cluster: cluster}
+	report := func(on *opampSession, hash []byte, status protobufs.RemoteConfigStatuses, message string) *protobufs.ServerToAgent {
+		return fleet.onMessage(ctx, on, fakeConnection{}, &protobufs.AgentToServer{
+			InstanceUid:        rawUID,
+			RemoteConfigStatus: &protobufs.RemoteConfigStatus{LastRemoteConfigHash: hash, Status: status, ErrorMessage: message},
+		})
+	}
+	state := func() string {
+		view, err := svc.GetCluster(ctx, org, created.ID)
+		require.NoError(t, err)
+		return view.ConfigState
+	}
+
+	_, err = svc.ApplyClusterConfig(ctx, org, "admin", created.ID)
+	require.NoError(t, err)
+	old := report(session, []byte("none"), protobufs.RemoteConfigStatuses_RemoteConfigStatuses_APPLIED, "").GetRemoteConfig().GetConfigHash()
+	require.NotEmpty(t, old)
+	report(session, old, protobufs.RemoteConfigStatuses_RemoteConfigStatuses_APPLIED, "")
+
+	_, err = svc.UpdateCluster(ctx, org, created.ID, &collectorfleettypes.UpdatableCluster{Name: "prod", DataEndpoint: "http://other:4318"})
+	require.NoError(t, err)
+	second, err := svc.ApplyClusterConfig(ctx, org, "admin", created.ID)
+	require.NoError(t, err)
+	latest, err := fleet.store.GetLatestConfigVersion(ctx, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, second.Version, latest.Version)
+	hash, err := hex.DecodeString(latest.DeliveryHash())
+	require.NoError(t, err)
+
+	report(session, hash, protobufs.RemoteConfigStatuses_RemoteConfigStatuses_FAILED, "no such file")
+	for name, on := range map[string]*opampSession{
+		"same connection": session,
+		"new connection":  {cluster: cluster},
+		"polling":         {cluster: cluster, isHTTP: true},
+	} {
+		assert.Nil(t, report(on, old, protobufs.RemoteConfigStatuses_RemoteConfigStatuses_APPLIED, "").GetRemoteConfig(), name)
+		assert.Equal(t, collectorfleettypes.VersionStateFailed, state(), name)
+	}
+
+	_, err = svc.ApplyClusterConfig(ctx, org, "admin", created.ID)
+	require.NoError(t, err)
+	retry := report(&opampSession{cluster: cluster}, old, protobufs.RemoteConfigStatuses_RemoteConfigStatuses_APPLIED, "").GetRemoteConfig()
+	require.NotNil(t, retry, "a retry is a new version")
+	assert.NotEqual(t, hash, retry.GetConfigHash())
 }

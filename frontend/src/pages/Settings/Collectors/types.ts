@@ -1,8 +1,12 @@
 import type {
 	CollectorCluster,
+	CollectorPipeline,
 	CollectorSource,
+	MetricRuleType,
+	PipelineSignal,
 	PrometheusAuthKind,
 	PrometheusSourceSpec,
+	TraceRuleType,
 } from 'api/collectors';
 
 import type { COLLECTORS_TABS } from './constants';
@@ -83,4 +87,28 @@ export interface UseRuleDraftsReturn<TType extends string> {
 	add: (type: TType) => void;
 	change: (rule: RuleDraft<TType>) => void;
 	remove: (id: number) => void;
+}
+
+export interface PipelineFormValues {
+	name: string;
+	description: string;
+	allClusters: boolean;
+	clusterIds: string[];
+}
+
+export interface UsePipelineFormArgs {
+	signal: PipelineSignal;
+	pipeline: CollectorPipeline | null;
+	onSaved: () => void;
+}
+
+export interface UsePipelineFormReturn {
+	values: PipelineFormValues;
+	change: (patch: Partial<PipelineFormValues>) => void;
+	metricDrafts: UseRuleDraftsReturn<MetricRuleType>;
+	traceDrafts: UseRuleDraftsReturn<TraceRuleType>;
+	missing: string | null;
+	error: string | null;
+	isSaving: boolean;
+	save: () => Promise<void>;
 }

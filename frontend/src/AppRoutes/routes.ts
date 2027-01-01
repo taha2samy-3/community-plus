@@ -194,6 +194,12 @@ const routes: AppRoutes[] = [
 		key: 'TRACES_EXPLORER',
 	},
 	{
+		path: ROUTES.TRACES_PIPELINES,
+		component: TracesExplorer,
+		isPrivate: true,
+		key: 'TRACES_PIPELINES',
+	},
+	{
 		path: ROUTES.TRACES_FUNNELS,
 		component: TracesFunnels,
 		isPrivate: true,
@@ -365,6 +371,12 @@ const routes: AppRoutes[] = [
 		path: ROUTES.METRICS_EXPLORER_VOLUME_CONTROL,
 		component: MetricsExplorer,
 		key: 'METRICS_EXPLORER_VOLUME_CONTROL',
+		isPrivate: true,
+	},
+	{
+		path: ROUTES.METRICS_EXPLORER_PIPELINES,
+		component: MetricsExplorer,
+		key: 'METRICS_EXPLORER_PIPELINES',
 		isPrivate: true,
 	},
 

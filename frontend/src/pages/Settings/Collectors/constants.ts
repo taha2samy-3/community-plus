@@ -11,7 +11,7 @@ import type { RuleFieldDefinition, RuleTypeDefinition } from './types';
 export const COLLECTORS_TABS = [
 	'clusters',
 	'sources',
-	'processing',
+	'pipelines',
 	'secrets',
 ] as const;
 
@@ -41,6 +41,11 @@ const METRIC_REGEX: RuleFieldDefinition = {
 	label: 'Metric name (regex)',
 	placeholder: '^http_',
 };
+const METRIC_SCOPE: RuleFieldDefinition = {
+	name: 'match',
+	label: 'Only metrics (regex)',
+	placeholder: 'All metrics',
+};
 const LABEL: RuleFieldDefinition = {
 	name: 'label',
 	label: 'Label',
@@ -60,10 +65,19 @@ const SPAN_MATCH: RuleFieldDefinition[] = [
 	},
 ];
 
+const SPAN_SCOPE: RuleFieldDefinition[] = [
+	{ name: 'service', label: 'Only service', placeholder: 'All services' },
+	{
+		name: 'nameMatch',
+		label: 'Only spans (regex)',
+		placeholder: 'All spans',
+	},
+];
+
 export const METRIC_RULES: RuleTypeDefinition<MetricRuleType>[] = [
 	{ type: 'drop_metric', label: 'Drop metric', fields: [METRIC_REGEX] },
 	{ type: 'keep_metric', label: 'Keep only metric', fields: [METRIC_REGEX] },
-	{ type: 'drop_label', label: 'Drop label', fields: [LABEL] },
+	{ type: 'drop_label', label: 'Drop label', fields: [LABEL, METRIC_SCOPE] },
 	{
 		type: 'keep_label',
 		label: 'Keep only labels',
@@ -75,15 +89,16 @@ export const METRIC_RULES: RuleTypeDefinition<MetricRuleType>[] = [
 		fields: [
 			LABEL,
 			{ name: 'target', label: 'New name', placeholder: 'instance_group' },
+			METRIC_SCOPE,
 		],
 	},
 	{
 		type: 'set_label',
 		label: 'Set label',
 		fields: [
-			METRIC_REGEX,
 			LABEL,
 			{ name: 'value', label: 'Value', placeholder: 'prod' },
+			METRIC_SCOPE,
 		],
 	},
 ];
@@ -94,18 +109,31 @@ export const TRACE_RULES: RuleTypeDefinition<TraceRuleType>[] = [
 	{
 		type: 'set_attribute',
 		label: 'Set attribute',
-		fields: [ATTRIBUTE, { name: 'value', label: 'Value', placeholder: 'prod' }],
+		fields: [
+			ATTRIBUTE,
+			{ name: 'value', label: 'Value', placeholder: 'prod' },
+			...SPAN_SCOPE,
+		],
 	},
-	{ type: 'remove_attribute', label: 'Remove attribute', fields: [ATTRIBUTE] },
+	{
+		type: 'remove_attribute',
+		label: 'Remove attribute',
+		fields: [ATTRIBUTE, ...SPAN_SCOPE],
+	},
 	{
 		type: 'rename_attribute',
 		label: 'Rename attribute',
 		fields: [
 			ATTRIBUTE,
 			{ name: 'target', label: 'New name', placeholder: 'enduser.email' },
+			...SPAN_SCOPE,
 		],
 	},
-	{ type: 'redact_attribute', label: 'Redact attribute', fields: [ATTRIBUTE] },
+	{
+		type: 'redact_attribute',
+		label: 'Redact attribute',
+		fields: [ATTRIBUTE, ...SPAN_SCOPE],
+	},
 	{
 		type: 'tail_sample',
 		label: 'Keep a sample of traces',

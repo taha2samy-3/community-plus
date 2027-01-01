@@ -99,6 +99,7 @@ configs:
       agent:
         executable: /usr/local/bin/collector
         automatic_config_rollback: true
+        config_apply_timeout: 30s
         collector_crash_log_snippet_kib: 1
       storage:
         directory: /var/lib/otelcol/supervisor

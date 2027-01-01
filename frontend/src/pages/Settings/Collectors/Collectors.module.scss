@@ -21,6 +21,55 @@
 	padding-top: var(--spacing-8);
 }
 
+.stack {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-8);
+}
+
+.link {
+	color: var(--accent-primary);
+	text-decoration: underline;
+}
+
+.fit {
+	width: 1%;
+	white-space: nowrap;
+
+	button {
+		flex-shrink: 0;
+	}
+}
+
+.failure {
+	max-width: 420px;
+	color: var(--callout-error-title);
+	font-size: var(--code-small-400-font-size);
+	overflow-wrap: anywhere;
+}
+
+.ruleList {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-8);
+}
+
+.lines {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-2);
+}
+
+.ruleLines {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-2);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	overflow-wrap: anywhere;
+}
+
 .toolbar {
 	display: flex;
 	flex-wrap: wrap;
@@ -115,7 +164,7 @@
 }
 
 .danger {
-	color: var(--danger-foreground);
+	color: var(--callout-error-title);
 	overflow-wrap: anywhere;
 }
 

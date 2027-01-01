@@ -32,6 +32,14 @@ type Store interface {
 	DeleteSource(ctx context.Context, orgID, id valuer.UUID) error
 	ListEnabledSourcesForCluster(ctx context.Context, clusterID valuer.UUID) ([]collectorfleettypes.CollectorSource, error)
 
+	CreatePipeline(ctx context.Context, pipeline *collectorfleettypes.CollectorPipeline) error
+	GetPipeline(ctx context.Context, orgID, id valuer.UUID) (*collectorfleettypes.CollectorPipeline, error)
+	// ListPipelines returns them in the order in which they run. An empty signal means all.
+	ListPipelines(ctx context.Context, orgID valuer.UUID, signal string) ([]collectorfleettypes.CollectorPipeline, error)
+	UpdatePipeline(ctx context.Context, pipeline *collectorfleettypes.CollectorPipeline) error
+	DeletePipeline(ctx context.Context, orgID, id valuer.UUID) error
+	ReorderPipelines(ctx context.Context, orgID valuer.UUID, signal string, ids []valuer.UUID) error
+
 	CreateSecret(ctx context.Context, secret *collectorfleettypes.CollectorSecret) error
 	GetSecret(ctx context.Context, orgID, id valuer.UUID) (*collectorfleettypes.CollectorSecret, error)
 	GetSecretByName(ctx context.Context, orgID valuer.UUID, name string) (*collectorfleettypes.CollectorSecret, error)

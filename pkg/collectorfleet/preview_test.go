@@ -53,8 +53,8 @@ func TestPreviewMetricsRules_AllRulesAndCardinalityCollapse(t *testing.T) {
 	assert.False(t, resp.Diffs[0].Dropped)
 	assert.Equal(t, map[string]string{"env": "prod", "version": "v1", "tier": "web$1"}, resp.Diffs[0].After.Labels)
 	assert.True(t, resp.Diffs[2].Dropped)
-	assert.Contains(t, resp.GeneratedYAML, "web$$$$1")
-	assert.Contains(t, resp.GeneratedYAML, "metric_relabel_configs")
+	assert.Contains(t, resp.GeneratedYAML, "web$$1")
+	assert.Contains(t, resp.GeneratedYAML, "transform/metrics")
 
 	// keep_metric and keep_label rules.
 	keepResp, err := svc.PreviewMetricsRules(ctx, orgA, &collectorfleettypes.MetricPreviewRequest{
@@ -162,8 +162,8 @@ func TestPreviewTracesRules_AllRulesTailSampleAndLiveFetch(t *testing.T) {
 	assert.True(t, resp.Diffs[3].Dropped)
 	assert.Contains(t, resp.GeneratedYAML, "tail_sampling")
 	assert.Contains(t, resp.GeneratedYAML, "prod$$1")
-	require.GreaterOrEqual(t, len(resp.Notes), 2)
-	assert.Contains(t, resp.Notes[0], "single collector")
+	require.Len(t, resp.Notes, 1)
+	assert.Contains(t, resp.Notes[0], "same collector")
 
 	// Live raw span fetch via MockQuerier.
 	svc.SetQuerier(&queriertest.MockQuerier{

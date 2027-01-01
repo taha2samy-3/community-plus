@@ -3,10 +3,12 @@ import { useRef, useState } from 'react';
 import type { RuleDraft, UseRuleDraftsReturn } from '../types';
 
 export function useRuleDrafts<TType extends string>(
-	first: Omit<RuleDraft<TType>, 'id'>,
+	initial: Omit<RuleDraft<TType>, 'id'>[],
 ): UseRuleDraftsReturn<TType> {
-	const nextId = useRef(1);
-	const [rules, setRules] = useState<RuleDraft<TType>[]>([{ ...first, id: 0 }]);
+	const nextId = useRef(initial.length);
+	const [rules, setRules] = useState<RuleDraft<TType>[]>(() =>
+		initial.map((rule, id) => ({ ...rule, id })),
+	);
 
 	const add = (type: TType): void => {
 		const id = nextId.current;

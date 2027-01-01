@@ -1,0 +1,104 @@
+package collectorfleet
+
+import (
+	"testing"
+	"time"
+
+	"github.com/SigNoz/signoz/pkg/types/collectorfleettypes"
+	"github.com/SigNoz/signoz/pkg/valuer"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestPipelines_ShowWhatBecameOfThemInEachCluster(t *testing.T) {
+	svc, _, org, otherOrg := newTestFleet(t)
+	ctx := t.Context()
+	fleet := svc.(*service)
+	prod, err := svc.CreateCluster(ctx, org, &collectorfleettypes.PostableCluster{Name: "prod", DataEndpoint: "http://ingest:4318"})
+	require.NoError(t, err)
+	_, err = svc.CreateCluster(ctx, org, &collectorfleettypes.PostableCluster{Name: "staging", DataEndpoint: "http://ingest:4318"})
+	require.NoError(t, err)
+
+	rules := collectorfleettypes.UpdatablePipeline{
+		Name: "drop go", Enabled: true, ClusterIDs: []string{prod.ID.StringValue()},
+		MetricRules: []collectorfleettypes.MetricProcessingRule{{Type: collectorfleettypes.MetricRuleDropMetric, Match: "^go_"}},
+	}
+	created, err := svc.CreatePipeline(ctx, org, "admin@example.com", &collectorfleettypes.PostablePipeline{Signal: "metrics", UpdatablePipeline: rules})
+	require.NoError(t, err)
+	assert.Equal(t, "admin@example.com", created.CreatedBy)
+
+	status := func() collectorfleettypes.PipelineClusterStatus {
+		t.Helper()
+		list, err := svc.ListPipelines(ctx, org, "metrics")
+		require.NoError(t, err)
+		require.Len(t, list, 1)
+		require.Len(t, list[0].Clusters, 1, "only the chosen cluster")
+		return list[0].Clusters[0]
+	}
+	assert.Equal(t, collectorfleettypes.PipelineStateNotApplied, status().State)
+
+	_, err = svc.ApplyClusterConfig(ctx, org, "admin@example.com", prod.ID)
+	require.NoError(t, err)
+	assert.Equal(t, collectorfleettypes.VersionStatePending, status().State)
+
+	report := func(state, reason string) {
+		t.Helper()
+		latest, err := fleet.store.GetLatestConfigVersion(ctx, prod.ID)
+		require.NoError(t, err)
+		require.NoError(t, fleet.store.UpsertInstance(ctx, InstanceHeartbeat{
+			ClusterID: prod.ID, InstanceUID: "one", State: collectorfleettypes.StateConnected, HasHealth: true,
+			ConfigHash: latest.DeliveryHash(), ConfigState: state, ConfigError: reason, SeenAt: time.Now().UTC(),
+		}))
+	}
+	report(collectorfleettypes.VersionStateFailed, "bad rule")
+	assert.Equal(t, collectorfleettypes.VersionStateFailed, status().State)
+	assert.Equal(t, "bad rule", status().Error)
+	report(collectorfleettypes.VersionStateApplied, "")
+	assert.Equal(t, collectorfleettypes.VersionStateApplied, status().State)
+
+	rules.MetricRules[0].Match = "^process_"
+	_, err = svc.UpdatePipeline(ctx, org, created.ID, "editor@example.com", &rules)
+	require.NoError(t, err)
+	assert.Equal(t, collectorfleettypes.PipelineStateNotApplied, status().State)
+
+	_, err = svc.UpdatePipeline(ctx, otherOrg, created.ID, "x", &rules)
+	require.Error(t, err, "another organization")
+	require.Error(t, svc.DeletePipeline(ctx, otherOrg, created.ID))
+
+	require.NoError(t, svc.DeleteCluster(ctx, org, prod.ID))
+	list, err := svc.ListPipelines(ctx, org, "metrics")
+	require.NoError(t, err)
+	assert.Empty(t, list[0].ClusterIDs)
+	assert.Empty(t, list[0].Clusters, "a pipeline of a deleted cluster must not move to the others")
+}
+
+func TestPipelines_Order(t *testing.T) {
+	svc, _, org, _ := newTestFleet(t)
+	ctx := t.Context()
+	ids := map[string]valuer.UUID{}
+	for _, name := range []string{"a", "b", "c"} {
+		created, err := svc.CreatePipeline(ctx, org, "u", &collectorfleettypes.PostablePipeline{Signal: "traces", UpdatablePipeline: collectorfleettypes.UpdatablePipeline{
+			Name: name, AllClusters: true, TraceRules: []collectorfleettypes.TraceProcessingRule{{Type: collectorfleettypes.TraceRuleRedactAttribute, Key: name}},
+		}})
+		require.NoError(t, err)
+		ids[name] = created.ID
+	}
+	order := func(names ...string) *collectorfleettypes.PipelineOrder {
+		req := &collectorfleettypes.PipelineOrder{Signal: "traces"}
+		for _, name := range names {
+			req.IDs = append(req.IDs, ids[name].StringValue())
+		}
+		return req
+	}
+	require.NoError(t, svc.ReorderPipelines(ctx, org, order("c", "a", "b")))
+	require.Error(t, svc.ReorderPipelines(ctx, org, order("a", "b")))
+	require.Error(t, svc.ReorderPipelines(ctx, org, order("a", "a", "b")))
+
+	list, err := svc.ListPipelines(ctx, org, "traces")
+	require.NoError(t, err)
+	var names []string
+	for _, pipeline := range list {
+		names = append(names, pipeline.Name)
+	}
+	assert.Equal(t, []string{"c", "a", "b"}, names)
+}

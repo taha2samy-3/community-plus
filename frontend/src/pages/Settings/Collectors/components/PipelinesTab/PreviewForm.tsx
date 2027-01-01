@@ -13,7 +13,6 @@ const WINDOW_ITEMS = STATUS_WINDOWS.map((value) => ({ value, label: value }));
 
 interface PreviewFormProps {
 	filters: ReactNode;
-	rules: ReactNode;
 	window: SourceStatusWindow;
 	onWindowChange: (window: SourceStatusWindow) => void;
 	error: string | null | undefined;
@@ -23,7 +22,6 @@ interface PreviewFormProps {
 
 function PreviewForm({
 	filters,
-	rules,
 	window,
 	onWindowChange,
 	error,
@@ -51,7 +49,6 @@ function PreviewForm({
 				/>
 			</div>
 			<div className={styles.formRow}>{filters}</div>
-			{rules}
 			<ErrorCallout message={error} testId="preview-error" />
 			<div className={styles.actionsEnd}>
 				<Button
