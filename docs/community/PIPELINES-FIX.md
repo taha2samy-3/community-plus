@@ -74,6 +74,27 @@ The idea comes from the processor editor of [Bindplane](https://docs.bindplane.c
 - **Suggestions** come from your data, for example health checks that make up a large share, or a metric that no dashboard or alert uses. Each shows how much it saves.
 - **Metrics** count series instead of records. **Traces** count whole traces.
 
+## Suggestions while typing
+
+Every field that takes a name or a value suggests it. This is part of every step, not an extra for later.
+
+| Where | What is suggested | From |
+|---|---|---|
+| Name of a field | Names in the chosen place (attribute, resource, label), with their type | Stored data, through `/api/v1/fields/keys` |
+| Name of a field, after Parse, Map or Set | Also the fields that the steps above create, marked with the number of the step | The preview |
+| Value in a condition | Values of that field | Stored data, through `/api/v1/fields/values` |
+| Left side of a value map | Values that occur and are not in the map yet | The preview, then stored data |
+| Right side of a value map, and severity | The fixed list for severity. Free text for other fields | The step |
+| Name of a metric | Metrics | Stored data |
+| Labels to remove | Labels of the chosen metrics, and how many values each has | Stored data |
+| Operator | Only those that fit the type of the field | The type of the field |
+
+- The list opens when the field gets the focus, and gets shorter with each letter.
+- It works with the keyboard: arrows, Enter and Escape.
+- It only shows data of the clusters in which the pipeline runs, where that can be told.
+- A name or value that is not in the data is allowed, with the note "Not in your recent data", because it can arrive later.
+- If suggestions cannot be loaded, typing still works.
+
 ## Order of work
 
 Each step is pushed to `community-plus` directly. The same commit first passes `community-ci` on a branch.
@@ -82,7 +103,7 @@ Each step is pushed to `community-plus` directly. The same commit first passes `
 2. **Steps for logs.** Map, Set with a type, Parse with a prefix, fields with a place, Mask with a condition. Fixes 4 to 8 and 10.
 3. **Traces.** Sampling per condition, one sampling step, and counting before it. Fixes 14, 15, 17 and 18.
 4. **Metrics.** Combine series, rename, and use in dashboards and alerts. Fixes 19, 21 and 22.
-5. **Form.** The three columns with suggestions, for all signals. Fixes 11, 12 and 13.
+5. **Form.** The three columns, and suggestions in every field, for all signals. Fixes 11, 12 and 13.
 6. **MCP tools, templates, export file and guides** use the new model.
 7. **Benchmark and release** `v0.158.0-plus.4`.
 
@@ -98,5 +119,6 @@ Steps 1 to 5 are released together, so nobody gets half of the new model.
 
 - Every step has a test that compares the preview with a real collector.
 - Every fault above has a test that fails today.
+- Every field in the table of suggestions has a test, also for fields that an earlier step creates.
 - Two pipelines with "Keep only" for different services keep both.
 - The migration is tested with every type of rule.
