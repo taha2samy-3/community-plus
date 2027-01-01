@@ -46,7 +46,7 @@ func (s *service) PreviewLogsRules(ctx context.Context, orgID valuer.UUID, req *
 	}
 
 	now := s.now()
-	filter, notes, err := s.inClusters(ctx, orgID, req.ClusterIDs, req.FilterExpression(), now.Add(-duration))
+	filter, notes, err := s.inClusters(ctx, orgID, req.ClusterIDs, req.FilterExpression())
 	if err != nil {
 		return nil, err
 	}

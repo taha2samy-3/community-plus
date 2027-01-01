@@ -114,7 +114,7 @@ New tables, with migrations from `9002`:
 | `collector_source` | `id`, `org_id`, `kind`, `name`, `spec` (JSON), `enabled` |
 | `collector_source_cluster` | `source_id`, `cluster_id` |
 | `collector_secret` | `id`, `org_id`, `name`, `kind`, `file_name`, `ciphertext` (empty for a Kubernetes Secret) |
-| `collector_config_version` | `id`, `cluster_id`, `version`, `yaml`, `hash`, `state`, `created_by`, `created_at` |
+| `collector_config_version` | `id`, `cluster_id`, `version`, `yaml`, `hash`, `state`, `cluster_name`, `cluster_labels`, `created_by`, `created_at` |
 
 ## Server
 
