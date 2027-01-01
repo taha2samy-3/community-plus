@@ -2,7 +2,7 @@
 
 Manage every OpenTelemetry collector, in every cluster, from the SigNoz UI: what it scrapes, where it sends, and which secrets it uses.
 
-Status: PR #16 (tables, cluster token, OpAMP endpoint), PR #17 (Prometheus sources, live value checks, encrypted UI secrets, Settings → Collectors UI), and PR #18 (full cluster config delivery, version history, restore, mTLS secret tracking, `k<id>:` key rotation, cluster-scoped status, and `$` escaping) are built. Remaining steps are tracked in [COLLECTORS-UI.md](COLLECTORS-UI.md) and [COLLECTORS-ENTERPRISE.md](COLLECTORS-ENTERPRISE.md). It replaces the "ingestion keys" item of Phase 3.
+Status: PR #16 (tables, cluster token, OpAMP endpoint), PR #17 (Prometheus sources, live value checks, encrypted UI secrets, Settings → Collectors UI), and PR #18 (full cluster config delivery, version history, restore, mTLS secret tracking, `k<id>:` key rotation, cluster-scoped status, and `$` escaping) are built. Remaining steps are tracked in [COLLECTORS-UI.md](COLLECTORS-UI.md) and [COLLECTORS-ENTERPRISE.md](COLLECTORS-ENTERPRISE.md). It replaces the "ingestion keys" item of Phase 3. How it works today is in [add-collectors.md](add-collectors.md).
 
 ## Result
 

@@ -24,7 +24,7 @@ Choose the file, or paste it. SigNoz shows what is new and what changes before y
 - A source or pipeline without `enabled` is turned on.
 - Collectors get the settings when you **Apply** their cluster.
 
-A new cluster has no collectors yet. Use **Replace token** on it to get the install command.
+A new cluster has no collectors yet. Use **Add collectors** on it to get the install command.
 
 ## API
 

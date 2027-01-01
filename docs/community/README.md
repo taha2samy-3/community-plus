@@ -7,9 +7,11 @@ This is an unofficial fork of [SigNoz](https://github.com/SigNoz/signoz). It is 
 - [Login with OpenID Connect](oidc.md): setup for Keycloak, Authentik and Microsoft Entra ID
 - [Login with SAML 2.0](saml.md): setup for Keycloak, Microsoft Entra ID, Okta and Authentik
 - [Two-factor codes](totp.md): a second step for password login
+- [Collectors](add-collectors.md): install, sources, and safe changes
+- [Pipelines](pipelines.md): change or drop data before it is stored
 - [Export and import collector settings](collector-settings.md): as YAML, for Git, backups or another SigNoz
 - [MCP server](mcp.md): query SigNoz and manage collectors from an AI assistant
-- [Pipelines: faults and plan](PIPELINES-FIX.md): what is wrong with the collector pipelines, and the order of the fixes
+- [Pipelines: faults and plan](PIPELINES-FIX.md): what was wrong with the collector pipelines, and how it was fixed
 - Collector design: [plan](COLLECTORS.md), [interface](COLLECTORS-UI.md) and [enterprise level](COLLECTORS-ENTERPRISE.md)
 - [Roadmap](ROADMAP.md): what is planned, in which order, and why
 - [Phases 2](Phases%202/README.md): Phase 2 working notes and [decision log](Phases%202/DECISIONS.md)

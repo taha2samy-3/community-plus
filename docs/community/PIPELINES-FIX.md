@@ -1,6 +1,8 @@
-# Pipelines and collectors: what is wrong, and the plan to fix it
+# Pipelines and collectors: what was wrong, and the plan to fix it
 
-The collector pipelines of `v0.158.0-plus.3` run, but their model is wrong: every rule carries its own conditions, and the actions are too weak for real work. This is the list of faults and the order in which they are fixed.
+The collector pipelines of `v0.158.0-plus.3` ran, but their model was wrong: every rule carried its own conditions, and the actions were too weak for real work. This is the list of faults and the order in which they were fixed.
+
+Status: built. The guides are [pipelines.md](pipelines.md) and [add-collectors.md](add-collectors.md). Not built yet: which **dashboards** use a field (fault 21, alerts are shown), and how many values each label has.
 
 ## Faults
 
@@ -28,7 +30,7 @@ The collector pipelines of `v0.158.0-plus.3` run, but their model is wrong: ever
 | 15 | Sampling in two pipelines adds up | 10% in one and 100% in another keeps everything | One sampling step for each cluster, and a clear message about a second one |
 | 16 | Spans cannot be chosen by error, duration or kind | "Drop fast spans without errors" is impossible | These fields in the condition |
 | 17 | Dropping single spans breaks traces | "Keep only" service `a` **also drops the error span of `b` in the same trace**, without a warning | A warning, and whole traces as the normal choice |
-| 18 | Requests are counted after sampling | The Services page shows too few requests | Count before sampling |
+| 18 | Requests are counted after sampling | The Services page shows too few requests | Count before sampling. The counts are kept as the `traces.span.metrics` metrics, and the Services page still shows the stored spans |
 
 ### Metrics
 
@@ -75,7 +77,7 @@ A pipeline is a **filter** and an ordered list of **steps**. Data that the filte
 
 ## New look
 
-The ideas come from [Bindplane](https://docs.bindplane.com/feature-guides/data-management/live-preview): data, steps and result together, and a guided way to add collectors. The fonts, icons and colors are those of SigNoz, in dark and light. The pictures are drafts with sample data.
+The ideas come from [Bindplane](https://docs.bindplane.com/feature-guides/data-management/live-preview): data, steps and result together, and a guided way to add collectors. The fonts, icons and colors are those of SigNoz, in dark and light. The pictures show sample data.
 
 ### Overview
 
@@ -114,12 +116,14 @@ Every save is a draft. Before it is applied, the page shows the changed steps, w
 | Role | Runs | Work |
 |---|---|---|
 | Node | Once on every node or server | Logs, log files, node metrics |
-| Gateway | 2 copies or more | App data, Prometheus, databases, and the pipelines |
-| Cluster | Exactly once | Cluster events |
+| Gateway | 2 copies or more | App data |
+| Cluster | Exactly once | Cluster events, Prometheus, databases |
+
+Every role runs the pipelines on what it reads.
 
 To add collectors, choose the platform, choose what to collect, and run one command. The same page then shows which collectors connected and which data arrived.
 
-To check before building: how whole traces reach the same gateway copy, how gateway copies share Prometheus endpoints, and whether the unmodified collector image has every part that the sources need. What the image does not have is left out of the list.
+Checked while building: gateway copies send all spans of a trace to the same copy, and the one cluster collector reads every address, so nothing is read twice. Every source uses a part of the unmodified collector.
 
 ## Suggestions while typing
 
