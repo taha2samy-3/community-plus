@@ -1,6 +1,6 @@
 # What this fork adds
 
-Everything that Community Plus has on top of the MIT-licensed Community Edition of SigNoz `v0.158.0`. Nothing here needs a license. All of it is in `v0.158.0-plus.4`, except the [MCP server](mcp.md), which has its own repository.
+Everything that Community Plus has on top of the MIT-licensed Community Edition of SigNoz `v0.158.0`. Nothing here needs a license. All of it is in `v0.158.0-plus.5`, except the [MCP server](mcp.md), which has its own repository.
 
 - [Login](#login)
 - [Collectors](#collectors)
