@@ -49,40 +49,8 @@ function OverviewTab({ clusters, isAdmin }: OverviewTabProps): JSX.Element {
 		() => [...(logs ?? []), ...(traces ?? []), ...(metrics ?? [])],
 		[logs, traces, metrics],
 	);
-
-	if (!clusters) {
-		return (
-			<div className={shared.tab}>
-				<Skeleton active paragraph={{ rows: 6 }} />
-			</div>
-		);
-	}
-	if (clusters.length === 0) {
-		return (
-			<div className={shared.tab}>
-				<EmptyState
-					title="No collectors yet"
-					description="Collectors read your logs, metrics and traces where they are, change or drop what you choose, and send the rest to SigNoz. One command adds them."
-					action={
-						isAdmin ? (
-							<Button
-								variant="solid"
-								color="primary"
-								size="sm"
-								onClick={(): void => safeNavigate(addCollectorsLink())}
-								testId="overview-add"
-							>
-								Add collectors
-							</Button>
-						) : undefined
-					}
-				/>
-			</div>
-		);
-	}
-
 	const fleetHealth = useMemo(() => {
-		if (!clusters) {
+		if (!clusters || clusters.length === 0) {
 			return null;
 		}
 		const totalCollectors = clusters.reduce(
@@ -134,6 +102,37 @@ function OverviewTab({ clusters, isAdmin }: OverviewTabProps): JSX.Element {
 			failedExports,
 		};
 	}, [clusters, telemetry]);
+
+	if (!clusters) {
+		return (
+			<div className={shared.tab}>
+				<Skeleton active paragraph={{ rows: 6 }} />
+			</div>
+		);
+	}
+	if (clusters.length === 0) {
+		return (
+			<div className={shared.tab}>
+				<EmptyState
+					title="No collectors yet"
+					description="Collectors read your logs, metrics and traces where they are, change or drop what you choose, and send the rest to SigNoz. One command adds them."
+					action={
+						isAdmin ? (
+							<Button
+								variant="solid"
+								color="primary"
+								size="sm"
+								onClick={(): void => safeNavigate(addCollectorsLink())}
+								testId="overview-add"
+							>
+								Add collectors
+							</Button>
+						) : undefined
+					}
+				/>
+			</div>
+		);
+	}
 
 	return (
 		<section className={shared.tab} data-testid="overview-tab">
