@@ -66,7 +66,7 @@ func (s *service) PreviewMetricsRules(ctx context.Context, orgID valuer.UUID, re
 	if c := strings.TrimSpace(req.ClusterName); c != "" {
 		matchers = append(matchers, `"k8s.cluster.name"=`+strconv.Quote(c))
 	}
-	names, err := chosenClusters(clusters, req.ClusterIDs)
+	names, clusterNote, err := s.chosenClusters(ctx, clusters, req.ClusterIDs, s.now().Add(-duration))
 	if err != nil {
 		return nil, err
 	}
@@ -123,43 +123,101 @@ func (s *service) PreviewMetricsRules(ctx context.Context, orgID valuer.UUID, re
 			break
 		}
 	}
-	return collectorfleettypes.SimulateMetricsPreview(samples, req.Rules, collectorfleettypes.SampleSourceLive, clusters...)
+	resp, err := collectorfleettypes.SimulateMetricsPreview(samples, req.Rules, collectorfleettypes.SampleSourceLive, clusters...)
+	if err != nil {
+		return nil, err
+	}
+	resp.Notes = append(resp.Notes, clusterNotes(clusterNote)...)
+	return resp, nil
 }
 
-// chosenClusters returns the names of the clusters with these IDs.
-func chosenClusters(clusters []collectorfleettypes.CollectorCluster, ids []string) ([]string, error) {
-	names := make([]string, 0, len(ids))
+// chosenClusters returns the names that the clusters with these IDs had since start. The note
+// tells when another cluster had one of them too, because stored data only has the name.
+func (s *service) chosenClusters(ctx context.Context, clusters []collectorfleettypes.CollectorCluster, ids []string, start time.Time) ([]string, string, error) {
+	if len(ids) == 0 {
+		return nil, "", nil
+	}
+	owners := map[string]string{}
+	for _, cluster := range clusters {
+		owners[cluster.Name] = cluster.ID.StringValue()
+	}
 	for _, id := range ids {
-		index := slices.IndexFunc(clusters, func(c collectorfleettypes.CollectorCluster) bool { return c.ID.StringValue() == id })
-		if index < 0 {
-			return nil, errors.NewNotFoundf(errors.CodeNotFound, "collector cluster %q not found", id)
+		if !slices.ContainsFunc(clusters, func(c collectorfleettypes.CollectorCluster) bool { return c.ID.StringValue() == id }) {
+			return nil, "", errors.NewNotFoundf(errors.CodeNotFound, "collector cluster %q not found", id)
 		}
-		names = append(names, clusters[index].Name)
+	}
+	var chosen []string
+	others := map[string]bool{}
+	for _, cluster := range clusters {
+		names, err := s.clusterNamesSince(ctx, cluster, start)
+		if err != nil {
+			return nil, "", err
+		}
+		for _, name := range names {
+			owner, used := owners[name]
+			switch id := cluster.ID.StringValue(); {
+			case !slices.Contains(ids, id):
+				others[name] = true
+			case !used || slices.Contains(ids, owner):
+				chosen = append(chosen, name)
+			}
+		}
+	}
+	slices.Sort(chosen)
+	chosen = slices.Compact(chosen)
+	shared := slices.DeleteFunc(slices.Clone(chosen), func(name string) bool { return !others[name] })
+	if len(shared) == 0 {
+		return chosen, "", nil
+	}
+	return chosen, fmt.Sprintf("Another cluster had the name %s in this time range, so some of this data can be from there.", strings.Join(shared, ", ")), nil
+}
+
+// clusterNamesSince has the current name and those in the settings that ran since start.
+func (s *service) clusterNamesSince(ctx context.Context, cluster collectorfleettypes.CollectorCluster, start time.Time) ([]string, error) {
+	versions, err := s.store.ListConfigVersions(ctx, cluster.ID)
+	if err != nil {
+		return nil, err
+	}
+	names := []string{cluster.Name}
+	for _, version := range versions {
+		if name := version.ClusterName(); name != "" && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+		if version.State == collectorfleettypes.VersionStateApplied && version.CreatedAt.Before(start) {
+			break
+		}
 	}
 	return names, nil
 }
 
 // inClusters limits a filter for logs or traces to these clusters. No IDs mean all of them.
-func (s *service) inClusters(ctx context.Context, orgID valuer.UUID, ids []string, filter string) (string, error) {
+func (s *service) inClusters(ctx context.Context, orgID valuer.UUID, ids []string, filter string, start time.Time) (string, []string, error) {
 	if len(ids) == 0 {
-		return filter, nil
+		return filter, nil, nil
 	}
 	clusters, err := s.store.ListClusters(ctx, orgID)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	names, err := chosenClusters(clusters, ids)
+	names, note, err := s.chosenClusters(ctx, clusters, ids, start)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	for i, name := range names {
 		names[i] = collectorfleettypes.QuoteFilterValue(name)
 	}
 	chosen := "resource.k8s.cluster.name IN (" + strings.Join(names, ", ") + ")"
-	if filter == "" {
-		return chosen, nil
+	if filter != "" {
+		chosen = filter + " AND " + chosen
 	}
-	return filter + " AND " + chosen, nil
+	return chosen, clusterNotes(note), nil
+}
+
+func clusterNotes(note string) []string {
+	if note == "" {
+		return nil
+	}
+	return []string{note}
 }
 
 func (s *service) PreviewTracesRules(ctx context.Context, orgID valuer.UUID, req *collectorfleettypes.TracePreviewRequest) (*collectorfleettypes.TracePreviewResponse, error) {
@@ -198,12 +256,12 @@ func (s *service) PreviewTracesRules(ctx context.Context, orgID valuer.UUID, req
 		return resp, nil
 	}
 
-	filter, err := s.inClusters(ctx, orgID, req.ClusterIDs, req.FilterExpression())
+	now := s.now()
+	filter, notes, err := s.inClusters(ctx, orgID, req.ClusterIDs, req.FilterExpression(), now.Add(-duration))
 	if err != nil {
 		return nil, err
 	}
 
-	now := s.now()
 	res, err := q.QueryRange(ctx, orgID, &qbtypes.QueryRangeRequest{
 		SchemaVersion: "v1",
 		Start:         uint64(now.Add(-duration).UnixMilli()),
@@ -233,7 +291,12 @@ func (s *service) PreviewTracesRules(ctx context.Context, orgID valuer.UUID, req
 	}
 
 	spans := extractRawSpans(res, limit)
-	return collectorfleettypes.SimulateTracesPreview(spans, req.Rules, collectorfleettypes.SampleSourceLive)
+	resp, err := collectorfleettypes.SimulateTracesPreview(spans, req.Rules, collectorfleettypes.SampleSourceLive)
+	if err != nil {
+		return nil, err
+	}
+	resp.Notes = append(resp.Notes, notes...)
+	return resp, nil
 }
 
 func extractRawSpans(res *qbtypes.QueryRangeResponse, limit int) []collectorfleettypes.TraceSampleSpan {

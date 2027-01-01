@@ -45,11 +45,12 @@ func (s *service) PreviewLogsRules(ctx context.Context, orgID valuer.UUID, req *
 		return nil, err
 	}
 
-	filter, err := s.inClusters(ctx, orgID, req.ClusterIDs, req.FilterExpression())
+	now := s.now()
+	filter, notes, err := s.inClusters(ctx, orgID, req.ClusterIDs, req.FilterExpression(), now.Add(-duration))
 	if err != nil {
 		return nil, err
 	}
-	query := logQuery{querier: q, orgID: orgID, end: s.now(), base: filter}
+	query := logQuery{querier: q, orgID: orgID, end: now, base: filter}
 	query.start = query.end.Add(-duration)
 
 	logs, err := query.newest(ctx, limit)
@@ -60,6 +61,7 @@ func (s *service) PreviewLogsRules(ctx context.Context, orgID valuer.UUID, req *
 	if err != nil {
 		return nil, err
 	}
+	resp.Notes = append(resp.Notes, notes...)
 	if resp.Effect, err = query.effect(ctx, req.Rules); err != nil {
 		resp.Notes = append(resp.Notes, "The effect on all logs could not be counted: "+err.Error())
 	}

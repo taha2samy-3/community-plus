@@ -300,6 +300,28 @@ func BuildClusterCollectorYAML(cluster CollectorCluster, sources []ClusterConfig
 	return string(encoded), hex.EncodeToString(sum[:]), nil
 }
 
+// ClusterName is the name that the collectors put on their data with this version. Empty when
+// it cannot be read.
+func (v CollectorConfigVersion) ClusterName() string {
+	var config struct {
+		Processors map[string]struct {
+			Attributes []struct {
+				Key   string `json:"key"`
+				Value string `json:"value"`
+			} `json:"attributes"`
+		} `json:"processors"`
+	}
+	if err := yaml.Unmarshal([]byte(v.YAML), &config); err != nil {
+		return ""
+	}
+	for _, attribute := range config.Processors[clusterProcessorName].Attributes {
+		if attribute.Key == clusterNameAttribute {
+			return strings.ReplaceAll(attribute.Value, "$$", "$")
+		}
+	}
+	return ""
+}
+
 func clusterAttributes(cluster CollectorCluster) []any {
 	attribute := func(key, value string) any {
 		return map[string]any{"key": key, "value": EscapeCollectorDollar(value), "action": "upsert"}
