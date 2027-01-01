@@ -14,8 +14,8 @@ import PreviewResult from './PreviewResult';
 
 interface MetricsPreviewProps {
 	rules: MetricProcessingRule[];
-	/** All when it is empty. */
-	clusters: CollectorCluster[];
+	/** Undefined for all clusters. */
+	clusters?: CollectorCluster[];
 }
 
 function MetricsPreview({ rules, clusters }: MetricsPreviewProps): JSX.Element {
@@ -26,7 +26,7 @@ function MetricsPreview({ rules, clusters }: MetricsPreviewProps): JSX.Element {
 		window,
 		metricName: metricName.trim() || undefined,
 		jobName: jobName.trim() || undefined,
-		clusterIds: clusters.length > 0 ? clusters.map(({ id }) => id) : undefined,
+		clusterIds: clusters?.map(({ id }) => id),
 		rules,
 	});
 

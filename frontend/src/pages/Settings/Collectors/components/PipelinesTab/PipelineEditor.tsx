@@ -60,7 +60,7 @@ function PipelineEditor({
 		});
 
 	const targets = values.allClusters
-		? []
+		? undefined
 		: clusters.filter(({ id }) => values.clusterIds.includes(id));
 
 	let title = pipeline ? `Edit ${pipeline.name}` : `New ${signal} pipeline`;
