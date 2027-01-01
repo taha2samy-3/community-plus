@@ -9,7 +9,7 @@ import (
 )
 
 func TestSettingsFile_KeepsEveryValue(t *testing.T) {
-	low, high := 0.0, 1e21
+	low, high := 0.0, 12.5
 	on := true
 	file := SettingsFile{
 		Version:  1,
@@ -17,10 +17,11 @@ func TestSettingsFile_KeepsEveryValue(t *testing.T) {
 		Secrets:  []SettingsSecret{{Name: "null", Kind: "ui", FileName: "1e3"}},
 		Pipelines: []SettingsPipeline{{
 			Signal: "logs", Name: "yes", Description: "two\nlines\n", Enabled: &on, Clusters: []string{"123"},
-			LogRules: []LogProcessingRule{
-				{Type: LogRuleDrop, BodyMatch: `^\d+ "<&>" \\x ` + "\t é 😀 $"},
-				{Type: LogRuleDrop, AttributeCondition: AttributeCondition{Attribute: "status", AttributeMin: &low, AttributeMax: &high}},
-			},
+			PipelineSpec: PipelineSpec{Filter: "service.name = 'pay'", Steps: []PipelineStep{
+				{Type: StepDrop, Where: `body REGEXP '^\d+ "<&>" \\x '` + "\t é 😀 $"},
+				{Type: StepSample, Percent: &low, Rules: []SampleRule{{Where: "a = 1", Percent: high}}},
+				{Type: StepSet, Fields: []StepField{{To: "a", Value: "007"}, {To: "b"}}},
+			}},
 		}},
 	}
 	encoded, err := file.ToYAML()

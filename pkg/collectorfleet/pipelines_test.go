@@ -17,6 +17,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func dropData(where string) collectorfleettypes.PipelineSpec {
+	return collectorfleettypes.PipelineSpec{Steps: []collectorfleettypes.PipelineStep{{Type: collectorfleettypes.StepDrop, Where: where}}}
+}
+
 func TestPipelines_ShowWhatBecameOfThemInEachCluster(t *testing.T) {
 	svc, _, org, otherOrg := newTestFleet(t)
 	ctx := t.Context()
@@ -28,7 +32,7 @@ func TestPipelines_ShowWhatBecameOfThemInEachCluster(t *testing.T) {
 
 	rules := collectorfleettypes.UpdatablePipeline{
 		Name: "drop go", Enabled: true, ClusterIDs: []string{prod.ID.StringValue()},
-		MetricRules: []collectorfleettypes.MetricProcessingRule{{Type: collectorfleettypes.MetricRuleDropMetric, Match: "^go_"}},
+		PipelineSpec: dropData("metric_name REGEXP '^go_'"),
 	}
 	created, err := svc.CreatePipeline(ctx, org, "admin@example.com", &collectorfleettypes.PostablePipeline{Signal: "metrics", UpdatablePipeline: rules})
 	require.NoError(t, err)
@@ -63,7 +67,7 @@ func TestPipelines_ShowWhatBecameOfThemInEachCluster(t *testing.T) {
 	report(collectorfleettypes.VersionStateApplied, "")
 	assert.Equal(t, collectorfleettypes.VersionStateApplied, status().State)
 
-	rules.MetricRules[0].Match = "^process_"
+	rules.PipelineSpec = dropData("metric_name REGEXP '^process_'")
 	_, err = svc.UpdatePipeline(ctx, org, created.ID, "editor@example.com", &rules)
 	require.NoError(t, err)
 	assert.Equal(t, collectorfleettypes.PipelineStateNotApplied, status().State)
@@ -88,7 +92,7 @@ func TestPipelines_StateIsTheOneOfThePipeline(t *testing.T) {
 	create := func(name string) valuer.UUID {
 		created, err := svc.CreatePipeline(ctx, org, "u", &collectorfleettypes.PostablePipeline{Signal: "metrics", UpdatablePipeline: collectorfleettypes.UpdatablePipeline{
 			Name: name, Enabled: true, ClusterIDs: []string{prod.ID.StringValue()},
-			MetricRules: []collectorfleettypes.MetricProcessingRule{{Type: collectorfleettypes.MetricRuleDropMetric, Match: name}},
+			PipelineSpec: dropData("metric_name = '" + name + "'"),
 		}})
 		require.NoError(t, err)
 		return created.ID
@@ -171,7 +175,7 @@ func TestPipelines_Order(t *testing.T) {
 	ids := map[string]valuer.UUID{}
 	for _, name := range []string{"a", "b", "c"} {
 		created, err := svc.CreatePipeline(ctx, org, "u", &collectorfleettypes.PostablePipeline{Signal: "traces", UpdatablePipeline: collectorfleettypes.UpdatablePipeline{
-			Name: name, AllClusters: true, TraceRules: []collectorfleettypes.TraceProcessingRule{{Type: collectorfleettypes.TraceRuleRedactAttribute, Key: name}},
+			Name: name, AllClusters: true, PipelineSpec: dropData("k = '" + name + "'"),
 		}})
 		require.NoError(t, err)
 		ids[name] = created.ID
@@ -204,7 +208,7 @@ func TestPipelines_CreatedAtTheSameTimeHaveDistinctPositions(t *testing.T) {
 	for i := range errs {
 		wg.Go(func() {
 			_, errs[i] = svc.CreatePipeline(ctx, org, "u", &collectorfleettypes.PostablePipeline{Signal: "traces", UpdatablePipeline: collectorfleettypes.UpdatablePipeline{
-				Name: fmt.Sprintf("p%d", i), AllClusters: true, TraceRules: []collectorfleettypes.TraceProcessingRule{{Type: collectorfleettypes.TraceRuleRedactAttribute, Key: "k"}},
+				Name: fmt.Sprintf("p%d", i), AllClusters: true, PipelineSpec: dropData("k = 'v'"),
 			}})
 		})
 	}
@@ -225,7 +229,7 @@ func TestHandler_SwitchPipelineNeedsAValue(t *testing.T) {
 	svc, h, org, _ := newTestFleet(t)
 	ctx := t.Context()
 	created, err := svc.CreatePipeline(ctx, org, "u", &collectorfleettypes.PostablePipeline{Signal: "traces", UpdatablePipeline: collectorfleettypes.UpdatablePipeline{
-		Name: "p", Enabled: true, AllClusters: true, TraceRules: []collectorfleettypes.TraceProcessingRule{{Type: collectorfleettypes.TraceRuleRedactAttribute, Key: "k"}},
+		Name: "p", Enabled: true, AllClusters: true, PipelineSpec: dropData("k = 'v'"),
 	}})
 	require.NoError(t, err)
 	router := mux.NewRouter()

@@ -31,10 +31,10 @@ const (
 	PipelineStateRemovalFailed = "removal_failed"
 
 	maxPipelineNameLength = 128
-	maxPipelineRules      = 100
+	maxPipelineSteps      = 100
 )
 
-// CollectorPipeline is a named, ordered list of rules for one signal.
+// CollectorPipeline is a named, ordered list of steps for one signal.
 type CollectorPipeline struct {
 	bun.BaseModel `bun:"table:collector_pipeline"`
 
@@ -58,14 +58,12 @@ type PipelineParams struct {
 }
 
 type UpdatablePipeline struct {
-	Name        string                 `json:"name"`
-	Description string                 `json:"description,omitempty"`
-	Enabled     bool                   `json:"enabled"`
-	LogRules    []LogProcessingRule    `json:"logRules,omitempty"`
-	MetricRules []MetricProcessingRule `json:"metricRules,omitempty"`
-	TraceRules  []TraceProcessingRule  `json:"traceRules,omitempty"`
-	AllClusters bool                   `json:"allClusters"`
-	ClusterIDs  []string               `json:"clusterIds,omitempty"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Enabled     bool   `json:"enabled"`
+	PipelineSpec
+	AllClusters bool     `json:"allClusters"`
+	ClusterIDs  []string `json:"clusterIds,omitempty"`
 }
 
 type PipelineSwitch struct {
@@ -108,38 +106,21 @@ func ValidatePipelineSignal(signal string) error {
 	return nil
 }
 
-// Set replaces everything that a user can change. It rejects rules that a collector would not run.
+// Set replaces everything that a user can change. It rejects steps that a collector would not run.
 func (p *CollectorPipeline) Set(req UpdatablePipeline) error {
 	name := strings.TrimSpace(req.Name)
 	if name == "" || len(name) > maxPipelineNameLength {
 		return errors.NewInvalidInputf(errors.CodeInvalidInput, "name must have 1 to %d characters", maxPipelineNameLength)
 	}
-	var rules any
-	var count int
-	var err error
-	switch p.Signal {
-	case PipelineSignalLogs:
-		rules, count = req.LogRules, len(req.LogRules)
-		_, err = compileLogRules(req.LogRules)
-	case PipelineSignalTraces:
-		rules, count = req.TraceRules, len(req.TraceRules)
-		_, err = compileTraceRules(req.TraceRules)
-	default:
-		rules, count = req.MetricRules, len(req.MetricRules)
-		_, err = compileMetricRules(req.MetricRules)
+	if len(req.Steps) == 0 {
+		return errors.NewInvalidInputf(errors.CodeInvalidInput, "a pipeline must have a step")
 	}
-	if err != nil {
+	if _, err := compilePipeline(p.Signal, p.ID.StringValue(), req.PipelineSpec); err != nil {
 		return err
 	}
-	if len(req.LogRules)+len(req.MetricRules)+len(req.TraceRules) > count {
-		return errors.NewInvalidInputf(errors.CodeInvalidInput, "a %s pipeline can only have rules for %s", p.Signal, p.Signal)
-	}
-	if count == 0 {
-		return errors.NewInvalidInputf(errors.CodeInvalidInput, "a pipeline must have a rule")
-	}
-	encoded, err := json.Marshal(rules)
+	encoded, err := json.Marshal(req.PipelineSpec)
 	if err != nil {
-		return errors.WrapInternalf(err, errors.CodeInternal, "failed to encode the rules")
+		return errors.WrapInternalf(err, errors.CodeInternal, "failed to encode the steps")
 	}
 	p.Name = name
 	p.Description = strings.TrimSpace(req.Description)
@@ -149,13 +130,6 @@ func (p *CollectorPipeline) Set(req UpdatablePipeline) error {
 	p.ClusterIDs = []string{}
 	if !req.AllClusters {
 		p.ClusterIDs = append(p.ClusterIDs, req.ClusterIDs...)
-	}
-	return nil
-}
-
-func checkRuleCount(count int) error {
-	if count > maxPipelineRules {
-		return errors.NewInvalidInputf(errors.CodeInvalidInput, "a pipeline can have at most %d rules", maxPipelineRules)
 	}
 	return nil
 }
@@ -170,22 +144,9 @@ func (p CollectorPipeline) RunsIn(clusterID valuer.UUID) bool {
 	return slices.Contains(p.ClusterIDs, clusterID.StringValue())
 }
 
-func (p CollectorPipeline) addRules(rules *ClusterRules) error {
-	var own ClusterRules
-	target := any(&own.Metrics)
-	switch p.Signal {
-	case PipelineSignalLogs:
-		target = &own.Logs
-	case PipelineSignalTraces:
-		target = &own.Traces
-	}
-	if err := json.Unmarshal([]byte(p.Rules), target); err != nil {
-		return errors.WrapInternalf(err, errors.CodeInternal, "failed to decode the rules of pipeline %q", p.Name)
-	}
-	rules.Logs = append(rules.Logs, own.Logs...)
-	rules.Metrics = append(rules.Metrics, own.Metrics...)
-	rules.Traces = append(rules.Traces, own.Traces...)
-	return nil
+// Spec has the rules of older pipelines as steps.
+func (p CollectorPipeline) Spec() (PipelineSpec, error) {
+	return VersionPipeline{Signal: p.Signal, Name: p.Name, Rules: p.Rules}.Spec()
 }
 
 // Revision changes with the rules, and not with the name or the position.
@@ -226,10 +187,12 @@ func NewVersionPipelines(pipelines []CollectorPipeline, clusterID valuer.UUID) [
 	return out
 }
 
-func (p VersionPipeline) ClusterRules() (ClusterRules, error) {
-	var rules ClusterRules
-	err := CollectorPipeline{Signal: p.Signal, Name: p.Name, Rules: p.Rules}.addRules(&rules)
-	return rules, err
+func (p VersionPipeline) Spec() (PipelineSpec, error) {
+	spec, err := decodeSpec(p.Signal, p.Rules)
+	if err != nil {
+		return PipelineSpec{}, errors.WrapInternalf(err, errors.CodeInternal, "failed to decode the steps of pipeline %q", p.Name)
+	}
+	return spec, nil
 }
 
 // RunningPipelines are the pipelines of the version that the collectors run. Versions from
@@ -323,18 +286,27 @@ func (p CollectorPipeline) StatusIn(rollout PipelineRollout) (PipelineClusterSta
 	return status, true
 }
 
-// RulesForCluster joins the rules of the pipelines that run in a cluster.
-func RulesForCluster(pipelines []CollectorPipeline, clusterID valuer.UUID) (ClusterRules, error) {
-	var rules ClusterRules
+// ClusterProcessors are the processors of all pipelines of a cluster, in order, by signal.
+type ClusterProcessors map[string][]NamedProcessor
+
+// ProcessorsForCluster joins the steps of the pipelines that run in a cluster.
+func ProcessorsForCluster(pipelines []CollectorPipeline, clusterID valuer.UUID) (ClusterProcessors, error) {
+	out := ClusterProcessors{}
 	for _, pipeline := range pipelines {
 		if !pipeline.RunsIn(clusterID) {
 			continue
 		}
-		if err := pipeline.addRules(&rules); err != nil {
-			return ClusterRules{}, err
+		spec, err := pipeline.Spec()
+		if err != nil {
+			return nil, err
 		}
+		compiled, err := compilePipeline(pipeline.Signal, pipeline.ID.StringValue(), spec)
+		if err != nil {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "pipeline %q: %v", pipeline.Name, err)
+		}
+		out[pipeline.Signal] = append(out[pipeline.Signal], compiled.processors()...)
 	}
-	return rules, nil
+	return out, nil
 }
 
 // ToGettable leaves out chosen clusters that do not exist anymore.
@@ -343,22 +315,20 @@ func (p CollectorPipeline) ToGettable(clusters []PipelineClusterStatus, known ma
 		_, ok := known[id]
 		return !ok
 	})
-	var rules ClusterRules
-	if err := p.addRules(&rules); err != nil {
+	spec, err := p.Spec()
+	if err != nil {
 		return GettablePipeline{}, err
 	}
 	return GettablePipeline{
 		ID:     p.ID,
 		Signal: p.Signal,
 		UpdatablePipeline: UpdatablePipeline{
-			Name:        p.Name,
-			Description: p.Description,
-			Enabled:     p.Enabled,
-			LogRules:    rules.Logs,
-			MetricRules: rules.Metrics,
-			TraceRules:  rules.Traces,
-			AllClusters: p.AllClusters,
-			ClusterIDs:  clusterIDs,
+			Name:         p.Name,
+			Description:  p.Description,
+			Enabled:      p.Enabled,
+			PipelineSpec: spec,
+			AllClusters:  p.AllClusters,
+			ClusterIDs:   clusterIDs,
 		},
 		Clusters:  clusters,
 		CreatedBy: p.CreatedBy,

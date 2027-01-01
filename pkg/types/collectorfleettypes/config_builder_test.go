@@ -44,12 +44,12 @@ func TestBuildClusterCollectorYAML_MergeAndDollarEscaping(t *testing.T) {
 		"zeta-tok": "/etc/signoz-secrets/zeta-tok",
 	}
 
-	raw, hash, err := BuildClusterCollectorYAML(cluster, sources, ClusterRules{}, secretFiles)
+	raw, hash, err := BuildClusterCollectorYAML(cluster, sources, nil, secretFiles)
 	require.NoError(t, err)
 	assert.Len(t, hash, 64)
 
 	// Deterministic across input order.
-	rawReversed, hashReversed, err := BuildClusterCollectorYAML(cluster, []ClusterConfigSource{sources[1], sources[0]}, ClusterRules{}, secretFiles)
+	rawReversed, hashReversed, err := BuildClusterCollectorYAML(cluster, []ClusterConfigSource{sources[1], sources[0]}, nil, secretFiles)
 	require.NoError(t, err)
 	assert.Equal(t, raw, rawReversed)
 	assert.Equal(t, hash, hashReversed)
@@ -83,7 +83,7 @@ func TestBuildClusterCollectorYAML_LabelsEverySignal(t *testing.T) {
 		Name:         "prod",
 		DataEndpoint: "https://ingest:4318",
 		Labels:       map[string]string{"region": "eu", "deployment.environment": "a$b"},
-	}, nil, ClusterRules{}, nil)
+	}, nil, nil, nil)
 	require.NoError(t, err)
 
 	var doc map[string]any
@@ -136,7 +136,7 @@ func TestConfigSecretFiles_IgnoresLabels(t *testing.T) {
 	raw, _, err := BuildClusterCollectorYAML(CollectorCluster{Name: "prod"}, []ClusterConfigSource{
 		{Name: "a", Spec: PrometheusSourceSpec{AuthKind: AuthKindBearer, SecretName: "tok", Labels: map[string]string{"ca_file": "/etc/signoz-secrets/other"}}},
 		{Name: "b", Spec: PrometheusSourceSpec{AuthKind: AuthKindMTLS, CAFile: "/etc/signoz-secrets/ca.pem"}},
-	}, ClusterRules{}, map[string]string{"tok": "/etc/signoz-secrets/tok.txt"})
+	}, nil, map[string]string{"tok": "/etc/signoz-secrets/tok.txt"})
 	require.NoError(t, err)
 	credentials, certificates, err := ConfigSecretFiles(raw)
 	require.NoError(t, err)

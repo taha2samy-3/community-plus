@@ -433,64 +433,36 @@ func (provider *provider) addCollectorFleetRoutes(router *mux.Router) error {
 		return err
 	}
 
-	if err := router.Handle("/api/v1/collectors/preview/metrics", handler.New(
-		provider.authzMiddleware.CheckResources(provider.withCollectorYAMLVisibility(provider.collectorFleetHandler.PreviewMetricsRules), authtypes.SigNozAdminRoleName, authtypes.SigNozEditorRoleName, authtypes.SigNozViewerRoleName),
-		handler.OpenAPIDef{
-			ID:                  "PreviewCollectorMetricRules",
-			Tags:                []string{"collectors"},
-			Summary:             "Preview metric processing rules against sample series",
-			Description:         "Read-only simulation of drop/keep/label rules against live or provided metric samples. YAML is omitted for viewers.",
-			Request:             new(collectorfleettypes.MetricPreviewRequest),
-			RequestContentType:  "application/json",
-			Response:            new(collectorfleettypes.MetricPreviewResponse),
-			ResponseContentType: "application/json",
-			SuccessStatusCode:   http.StatusOK,
-			ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusForbidden},
-			SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
-		},
-		previewAuthorization(querybuilder.PromQLResources),
-	)).Methods(http.MethodPost).GetError(); err != nil {
-		return err
-	}
-
-	if err := router.Handle("/api/v1/collectors/preview/logs", handler.New(
-		provider.authzMiddleware.CheckResources(provider.withCollectorYAMLVisibility(provider.collectorFleetHandler.PreviewLogsRules), authtypes.SigNozAdminRoleName, authtypes.SigNozEditorRoleName, authtypes.SigNozViewerRoleName),
-		handler.OpenAPIDef{
-			ID:                  "PreviewCollectorLogRules",
-			Tags:                []string{"collectors"},
-			Summary:             "Preview log processing rules against sample logs",
-			Description:         "Read-only simulation of drop, sampling and redaction rules against live or provided logs, with their effect on all logs of the time range. YAML is omitted for viewers.",
-			Request:             new(collectorfleettypes.LogPreviewRequest),
-			RequestContentType:  "application/json",
-			Response:            new(collectorfleettypes.LogPreviewResponse),
-			ResponseContentType: "application/json",
-			SuccessStatusCode:   http.StatusOK,
-			ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusForbidden},
-			SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
-		},
-		previewAuthorization(logPreviewResources),
-	)).Methods(http.MethodPost).GetError(); err != nil {
-		return err
-	}
-
-	if err := router.Handle("/api/v1/collectors/preview/traces", handler.New(
-		provider.authzMiddleware.CheckResources(provider.withCollectorYAMLVisibility(provider.collectorFleetHandler.PreviewTracesRules), authtypes.SigNozAdminRoleName, authtypes.SigNozEditorRoleName, authtypes.SigNozViewerRoleName),
-		handler.OpenAPIDef{
-			ID:                  "PreviewCollectorTraceRules",
-			Tags:                []string{"collectors"},
-			Summary:             "Preview trace processing rules against sample spans",
-			Description:         "Read-only simulation of span filter, attribute, redaction, and tail sampling rules against live or provided spans. YAML is omitted for viewers.",
-			Request:             new(collectorfleettypes.TracePreviewRequest),
-			RequestContentType:  "application/json",
-			Response:            new(collectorfleettypes.TracePreviewResponse),
-			ResponseContentType: "application/json",
-			SuccessStatusCode:   http.StatusOK,
-			ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusForbidden},
-			SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
-		},
-		previewAuthorization(tracePreviewResources),
-	)).Methods(http.MethodPost).GetError(); err != nil {
-		return err
+	for _, preview := range []struct {
+		signal, id, summary string
+		resources           coretypes.ResourceExtractor
+	}{
+		{collectorfleettypes.PipelineSignalMetrics, "PreviewCollectorMetricPipeline", "Preview a metric pipeline", querybuilder.PromQLResources},
+		{collectorfleettypes.PipelineSignalLogs, "PreviewCollectorLogPipeline", "Preview a log pipeline", previewResources(collectorfleettypes.PipelineSignalLogs, coretypes.ResourceTelemetryResourceLogs)},
+		{collectorfleettypes.PipelineSignalTraces, "PreviewCollectorTracePipeline", "Preview a trace pipeline", previewResources(collectorfleettypes.PipelineSignalTraces, coretypes.ResourceTelemetryResourceTraces)},
+	} {
+		run := func(rw http.ResponseWriter, r *http.Request) {
+			provider.collectorFleetHandler.PreviewPipeline(preview.signal, rw, r)
+		}
+		if err := router.Handle("/api/v1/collectors/preview/"+preview.signal, handler.New(
+			provider.authzMiddleware.CheckResources(provider.withCollectorYAMLVisibility(run), authtypes.SigNozAdminRoleName, authtypes.SigNozEditorRoleName, authtypes.SigNozViewerRoleName),
+			handler.OpenAPIDef{
+				ID:                  preview.id,
+				Tags:                []string{"collectors"},
+				Summary:             preview.summary,
+				Description:         "Runs the steps on stored or given data without changing it. Returns what each step does to the amount of data, and samples before and after. YAML is omitted for viewers.",
+				Request:             new(collectorfleettypes.PreviewRequest),
+				RequestContentType:  "application/json",
+				Response:            new(collectorfleettypes.PreviewResponse),
+				ResponseContentType: "application/json",
+				SuccessStatusCode:   http.StatusOK,
+				ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusNotFound, http.StatusForbidden},
+				SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+			},
+			previewAuthorization(preview.resources),
+		)).Methods(http.MethodPost).GetError(); err != nil {
+			return err
+		}
 	}
 
 	if err := router.Handle("/api/v1/collectors/settings", handler.New(
@@ -613,18 +585,20 @@ func previewAuthorization(resources coretypes.ResourceExtractor) handler.Option 
 	})
 }
 
-func logPreviewResources(ec coretypes.ExtractorContext) ([]coretypes.ResourceWithID, error) {
-	var req collectorfleettypes.LogPreviewRequest
-	if err := json.Unmarshal(ec.RequestBody, &req); err != nil {
-		return nil, errors.WrapInvalidInputf(err, errors.CodeInvalidInput, "invalid request body")
+func previewResources(signal string, resource coretypes.Resource) coretypes.ResourceExtractor {
+	return func(ec coretypes.ExtractorContext) ([]coretypes.ResourceWithID, error) {
+		var req collectorfleettypes.PreviewRequest
+		if err := json.Unmarshal(ec.RequestBody, &req); err != nil {
+			return nil, errors.WrapInvalidInputf(err, errors.CodeInvalidInput, "invalid request body")
+		}
+		// The other spans of a trace are only limited by the search.
+		if signal == collectorfleettypes.PipelineSignalTraces {
+			req.Filter = ""
+		}
+		expression, err := req.FilterExpression(signal)
+		if err != nil {
+			return nil, err
+		}
+		return querybuilder.BuilderQueryResources(resource, expression)
 	}
-	return querybuilder.BuilderQueryResources(coretypes.ResourceTelemetryResourceLogs, req.FilterExpression())
-}
-
-func tracePreviewResources(ec coretypes.ExtractorContext) ([]coretypes.ResourceWithID, error) {
-	var req collectorfleettypes.TracePreviewRequest
-	if err := json.Unmarshal(ec.RequestBody, &req); err != nil {
-		return nil, errors.WrapInvalidInputf(err, errors.CodeInvalidInput, "invalid request body")
-	}
-	return querybuilder.BuilderQueryResources(coretypes.ResourceTelemetryResourceTraces, req.FilterExpression())
 }

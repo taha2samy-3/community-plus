@@ -48,9 +48,7 @@ type Handler interface {
 	DeleteSource(http.ResponseWriter, *http.Request)
 	PreviewSource(http.ResponseWriter, *http.Request)
 	GetSourceStatus(http.ResponseWriter, *http.Request)
-	PreviewLogsRules(http.ResponseWriter, *http.Request)
-	PreviewMetricsRules(http.ResponseWriter, *http.Request)
-	PreviewTracesRules(http.ResponseWriter, *http.Request)
+	PreviewPipeline(signal string, rw http.ResponseWriter, r *http.Request)
 
 	ListPipelines(http.ResponseWriter, *http.Request)
 	CreatePipeline(http.ResponseWriter, *http.Request)
@@ -398,68 +396,20 @@ func (h *handler) GetSourceStatus(rw http.ResponseWriter, r *http.Request) {
 	render.Success(rw, http.StatusOK, status)
 }
 
-func (h *handler) PreviewLogsRules(rw http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+func (h *handler) PreviewPipeline(signal string, rw http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	orgID, err := orgIDFromContext(ctx)
 	if err != nil {
 		render.Error(rw, err)
 		return
 	}
-	req := new(collectorfleettypes.LogPreviewRequest)
+	req := new(collectorfleettypes.PreviewRequest)
 	if err := binding.JSON.BindBody(r.Body, req); err != nil {
 		render.Error(rw, err)
 		return
 	}
-	resp, err := h.service.PreviewLogsRules(ctx, orgID, req)
-	if err != nil {
-		render.Error(rw, err)
-		return
-	}
-	if !canViewYAML(ctx) {
-		resp.GeneratedYAML = ""
-	}
-	render.Success(rw, http.StatusOK, resp)
-}
-
-func (h *handler) PreviewMetricsRules(rw http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-	defer cancel()
-	orgID, err := orgIDFromContext(ctx)
-	if err != nil {
-		render.Error(rw, err)
-		return
-	}
-	req := new(collectorfleettypes.MetricPreviewRequest)
-	if err := binding.JSON.BindBody(r.Body, req); err != nil {
-		render.Error(rw, err)
-		return
-	}
-	resp, err := h.service.PreviewMetricsRules(ctx, orgID, req)
-	if err != nil {
-		render.Error(rw, err)
-		return
-	}
-	if !canViewYAML(ctx) {
-		resp.GeneratedYAML = ""
-	}
-	render.Success(rw, http.StatusOK, resp)
-}
-
-func (h *handler) PreviewTracesRules(rw http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-	defer cancel()
-	orgID, err := orgIDFromContext(ctx)
-	if err != nil {
-		render.Error(rw, err)
-		return
-	}
-	req := new(collectorfleettypes.TracePreviewRequest)
-	if err := binding.JSON.BindBody(r.Body, req); err != nil {
-		render.Error(rw, err)
-		return
-	}
-	resp, err := h.service.PreviewTracesRules(ctx, orgID, req)
+	resp, err := h.service.PreviewPipeline(ctx, orgID, signal, req)
 	if err != nil {
 		render.Error(rw, err)
 		return

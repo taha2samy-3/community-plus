@@ -41,9 +41,7 @@ type Service interface {
 	DeleteSource(ctx context.Context, orgID, id valuer.UUID) error
 	PreviewSource(ctx context.Context, orgID valuer.UUID, req *collectorfleettypes.PreviewSourceRequest) *collectorfleettypes.PreviewSourceResponse
 	GetSourceStatus(ctx context.Context, orgID, id valuer.UUID, window, cluster string) (*collectorfleettypes.SourceStatusResponse, error)
-	PreviewLogsRules(ctx context.Context, orgID valuer.UUID, req *collectorfleettypes.LogPreviewRequest) (*collectorfleettypes.LogPreviewResponse, error)
-	PreviewMetricsRules(ctx context.Context, orgID valuer.UUID, req *collectorfleettypes.MetricPreviewRequest) (*collectorfleettypes.MetricPreviewResponse, error)
-	PreviewTracesRules(ctx context.Context, orgID valuer.UUID, req *collectorfleettypes.TracePreviewRequest) (*collectorfleettypes.TracePreviewResponse, error)
+	PreviewPipeline(ctx context.Context, orgID valuer.UUID, signal string, req *collectorfleettypes.PreviewRequest) (*collectorfleettypes.PreviewResponse, error)
 
 	ApplyClusterConfig(ctx context.Context, orgID valuer.UUID, userID string, clusterID valuer.UUID) (*collectorfleettypes.GettableConfigVersion, error)
 	ListClusterVersions(ctx context.Context, orgID, clusterID valuer.UUID) ([]collectorfleettypes.GettableConfigVersion, error)
@@ -395,11 +393,11 @@ func (s *service) renderClusterConfig(ctx context.Context, cluster collectorflee
 	if err != nil {
 		return nil, err
 	}
-	rules, err := collectorfleettypes.RulesForCluster(pipelines, cluster.ID)
+	steps, err := collectorfleettypes.ProcessorsForCluster(pipelines, cluster.ID)
 	if err != nil {
 		return nil, err
 	}
-	yamlStr, hash, err := collectorfleettypes.BuildClusterCollectorYAML(cluster, configSources, rules, secretFiles)
+	yamlStr, hash, err := collectorfleettypes.BuildClusterCollectorYAML(cluster, configSources, steps, secretFiles)
 	if err != nil {
 		return nil, err
 	}

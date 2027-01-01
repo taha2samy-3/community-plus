@@ -69,15 +69,13 @@ func (s *service) currentSettings(ctx context.Context, orgID valuer.UUID, signal
 		// A pipeline whose clusters were all deleted runs nowhere.
 		enabled := view.Enabled && (view.AllClusters || len(view.ClusterIDs) > 0)
 		file.Pipelines = append(file.Pipelines, collectorfleettypes.SettingsPipeline{
-			Signal:      view.Signal,
-			Name:        view.Name,
-			Description: view.Description,
-			Enabled:     &enabled,
-			AllClusters: view.AllClusters,
-			Clusters:    clusterNames(view.ClusterIDs, names),
-			LogRules:    view.LogRules,
-			MetricRules: view.MetricRules,
-			TraceRules:  view.TraceRules,
+			Signal:       view.Signal,
+			Name:         view.Name,
+			Description:  view.Description,
+			Enabled:      &enabled,
+			AllClusters:  view.AllClusters,
+			Clusters:     clusterNames(view.ClusterIDs, names),
+			PipelineSpec: view.PipelineSpec,
 		})
 	}
 	if signal == "" {
@@ -565,13 +563,11 @@ func (i *settingsImport) pipelines(ctx context.Context) error {
 		}
 		clusterIDs := i.clusterIDsOf(want.Clusters)
 		update := collectorfleettypes.UpdatablePipeline{
-			Name:        want.Name,
-			Description: want.Description,
-			Enabled:     enabled,
-			LogRules:    want.LogRules,
-			MetricRules: want.MetricRules,
-			TraceRules:  want.TraceRules,
-			AllClusters: want.AllClusters,
+			Name:         want.Name,
+			Description:  want.Description,
+			Enabled:      enabled,
+			PipelineSpec: want.PipelineSpec,
+			AllClusters:  want.AllClusters,
 		}
 		for _, id := range clusterIDs {
 			update.ClusterIDs = append(update.ClusterIDs, id.StringValue())

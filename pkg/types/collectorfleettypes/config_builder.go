@@ -33,19 +33,9 @@ type RestoreVersionRequest struct {
 
 const clusterProcessorName = "resource/cluster"
 
-// clusterNameProcessorName sets the name again after rules that can hide it.
-const clusterNameProcessorName = "resource/cluster_name"
-
 type ClusterConfigSource struct {
 	Name string
 	Spec PrometheusSourceSpec
-}
-
-// ClusterRules are the rules of all enabled pipelines of a cluster, in order.
-type ClusterRules struct {
-	Logs    []LogProcessingRule
-	Metrics []MetricProcessingRule
-	Traces  []TraceProcessingRule
 }
 
 // EscapeCollectorDollar prevents OTel Collector env-var expansion of literal "$" values.
@@ -197,7 +187,7 @@ func buildScrapeJobMap(name string, spec PrometheusSourceSpec, secretFilePath st
 // BuildClusterCollectorYAML merges all enabled sources for a cluster into one complete,
 // valid OpenTelemetry Collector configuration. Applications in the cluster can also send
 // metrics, logs and traces to it over OTLP. All data gets the name and labels of the cluster.
-func BuildClusterCollectorYAML(cluster CollectorCluster, sources []ClusterConfigSource, rules ClusterRules, secretFiles map[string]string) (string, string, error) {
+func BuildClusterCollectorYAML(cluster CollectorCluster, sources []ClusterConfigSource, steps ClusterProcessors, secretFiles map[string]string) (string, string, error) {
 	sorted := make([]ClusterConfigSource, len(sources))
 	copy(sorted, sources)
 	sort.Slice(sorted, func(i, j int) bool {
@@ -257,30 +247,23 @@ func BuildClusterCollectorYAML(cluster CollectorCluster, sources []ClusterConfig
 		exporters["nop"] = map[string]any{}
 	}
 
-	pipeline := func(receivers []string, before []string, rules []NamedProcessor, after ...string) map[string]any {
-		names := append([]string{"memory_limiter"}, before...)
-		for _, processor := range rules {
+	// Steps can choose by the cluster and its labels, so these come first.
+	pipeline := func(receivers []string, steps []NamedProcessor) map[string]any {
+		names := []string{"memory_limiter", clusterProcessorName}
+		for _, processor := range steps {
 			processors[processor.Name] = processor.Config
 			names = append(names, processor.Name)
 		}
 		return map[string]any{
 			"receivers":  receivers,
-			"processors": append(append(names, after...), "batch"),
+			"processors": append(names, "batch"),
 			"exporters":  []string{exporterName},
 		}
 	}
-	// Rules for logs and traces can choose by the cluster and its labels. Rules for metrics can
-	// remove labels, but never those of the cluster.
-	otlp, label := []string{"otlp"}, []string{clusterProcessorName}
-	var nameAgain []string
-	if slices.ContainsFunc(rules.Logs, func(r LogProcessingRule) bool { return r.Type == LogRuleHideData }) {
-		processors[clusterNameProcessorName] = map[string]any{"attributes": clusterAttributes(CollectorCluster{Name: cluster.Name})}
-		nameAgain = []string{clusterNameProcessorName}
-	}
 	pipelines := map[string]any{
-		"metrics": pipeline(metricReceivers, nil, MetricRuleProcessors(rules.Metrics), clusterProcessorName),
-		"logs":    pipeline(otlp, label, LogRuleProcessors(rules.Logs), nameAgain...),
-		"traces":  pipeline(otlp, label, TraceRuleProcessors(rules.Traces)),
+		"metrics": pipeline(metricReceivers, steps[PipelineSignalMetrics]),
+		"logs":    pipeline([]string{"otlp"}, steps[PipelineSignalLogs]),
+		"traces":  pipeline([]string{"otlp"}, steps[PipelineSignalTraces]),
 	}
 
 	doc := map[string]any{

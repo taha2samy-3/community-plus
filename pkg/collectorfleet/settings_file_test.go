@@ -37,7 +37,7 @@ func fillFleet(t *testing.T, svc Service, org valuer.UUID) {
 		_, err = svc.CreatePipeline(ctx, org, "admin@example.com", &collectorfleettypes.PostablePipeline{
 			Signal: "metrics", UpdatablePipeline: collectorfleettypes.UpdatablePipeline{
 				Name: name, Enabled: true, ClusterIDs: []string{prod.ID.StringValue()},
-				MetricRules: []collectorfleettypes.MetricProcessingRule{{Type: collectorfleettypes.MetricRuleDropMetric, Match: "^go_"}},
+				PipelineSpec: dropData("metric_name REGEXP '^go_'"),
 			},
 		})
 		require.NoError(t, err)
@@ -45,7 +45,7 @@ func fillFleet(t *testing.T, svc Service, org valuer.UUID) {
 	_, err = svc.CreatePipeline(ctx, org, "admin@example.com", &collectorfleettypes.PostablePipeline{
 		Signal: "logs", UpdatablePipeline: collectorfleettypes.UpdatablePipeline{
 			Name: "noise", AllClusters: true,
-			LogRules: []collectorfleettypes.LogProcessingRule{{Type: collectorfleettypes.LogRuleDrop, BodyMatch: "health"}},
+			PipelineSpec: dropData("body CONTAINS 'health'"),
 		},
 	})
 	require.NoError(t, err)
@@ -152,7 +152,7 @@ clusters:
 pipelines:
   - {signal: metrics, name: a, enabled: true, allClusters: true, metricRules: [{type: drop_metric, match: ^go_}]}
   - {signal: metrics, name: new, enabled: false, allClusters: false, metricRules: [{type: drop_metric, match: ^x_}]}
-  - {signal: metrics, name: b, enabled: true, allClusters: false, clusters: [prod], metricRules: [{type: drop_metric, match: ^go_}]}
+  - {signal: metrics, name: b, enabled: true, allClusters: false, clusters: [prod], steps: [{type: drop, where: "metric_name REGEXP '^go_'"}]}
 `})
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{
@@ -183,7 +183,7 @@ func TestSettings_RefusesAFileThatWouldNotWork(t *testing.T) {
 		"on without clusters":  {`{version: 1, pipelines: [{signal: logs, name: p, enabled: true, logRules: [{type: drop_log, bodyMatch: x}]}]}`, "must have clusters"},
 		"file name twice":      {`{version: 1, secrets: [{name: a, kind: k8s, fileName: x}, {name: b, kind: k8s, fileName: x}]}`, "same file name"},
 		"password in a target": {`{version: 1, sources: [{name: s, spec: {targets: ["u:hunter2@a:1"]}}]}`, "cannot have a username or password"},
-		"rules of another one": {`{version: 1, pipelines: [{signal: logs, name: p, enabled: false, metricRules: [{type: drop_metric, match: x}]}]}`, "can only have rules for logs"},
+		"rules of another one": {`{version: 1, pipelines: [{signal: logs, name: p, enabled: false, metricRules: [{type: drop_metric, match: x}]}]}`, "can only have steps for logs"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := svc.ImportSettings(t.Context(), org, "importer", &collectorfleettypes.SettingsImportRequest{YAML: test.yaml, DryRun: true})

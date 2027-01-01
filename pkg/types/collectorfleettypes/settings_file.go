@@ -66,12 +66,34 @@ type SettingsPipeline struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	// Enabled is true when it is left out.
-	Enabled     *bool                  `json:"enabled,omitempty"`
-	AllClusters bool                   `json:"allClusters"`
-	Clusters    []string               `json:"clusters,omitempty"`
-	LogRules    []LogProcessingRule    `json:"logRules,omitempty"`
-	MetricRules []MetricProcessingRule `json:"metricRules,omitempty"`
-	TraceRules  []TraceProcessingRule  `json:"traceRules,omitempty"`
+	Enabled     *bool    `json:"enabled,omitempty"`
+	AllClusters bool     `json:"allClusters"`
+	Clusters    []string `json:"clusters,omitempty"`
+	PipelineSpec
+
+	// The rules of files from before pipelines had steps.
+	LogRules    json.RawMessage `json:"logRules,omitempty"`
+	MetricRules json.RawMessage `json:"metricRules,omitempty"`
+	TraceRules  json.RawMessage `json:"traceRules,omitempty"`
+}
+
+// upgrade turns rules into steps.
+func (p *SettingsPipeline) upgrade() error {
+	for signal, rules := range map[string]json.RawMessage{PipelineSignalLogs: p.LogRules, PipelineSignalMetrics: p.MetricRules, PipelineSignalTraces: p.TraceRules} {
+		if len(rules) == 0 {
+			continue
+		}
+		if signal != p.Signal || len(p.Steps) > 0 {
+			return errors.NewInvalidInputf(errors.CodeInvalidInput, "pipeline %q can only have steps for %s", p.Name, p.Signal)
+		}
+		spec, err := upgradeRules(signal, rules)
+		if err != nil {
+			return errors.NewInvalidInputf(errors.CodeInvalidInput, "pipeline %q: %v", p.Name, err)
+		}
+		p.Steps = spec.Steps
+	}
+	p.LogRules, p.MetricRules, p.TraceRules = nil, nil, nil
+	return nil
 }
 
 type SettingsExportParams struct {
@@ -132,10 +154,15 @@ func ParseSettingsFile(raw string) (*SettingsFile, error) {
 	if len(file.Clusters)+len(file.Secrets)+len(file.Sources)+len(file.Pipelines) == 0 {
 		return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "the file has no settings")
 	}
+	for i := range file.Pipelines {
+		if err := file.Pipelines[i].upgrade(); err != nil {
+			return nil, err
+		}
+	}
 	return file, nil
 }
 
-// decodeStrict goes through JSON, because the rules only have JSON names.
+// decodeStrict goes through JSON, because the steps only have JSON names.
 func decodeStrict(raw string, out any) error {
 	documents := yaml.NewDecoder(strings.NewReader(raw))
 	var content, extra any
