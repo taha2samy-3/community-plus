@@ -200,8 +200,7 @@ export function QueryResults({
 						align="center"
 						textOverflow="wrap"
 					>
-						No audit logs found for this query. Try widening the time range or
-						clearing filters.
+						No audit logs found for this query.
 					</Typography>
 				</div>
 			)}

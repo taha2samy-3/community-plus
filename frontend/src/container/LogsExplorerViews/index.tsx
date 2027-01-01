@@ -90,8 +90,7 @@ function LogsExplorerViewsContainer({
 		(state) => state.globalTime,
 	);
 
-	const timeRange = `${minTime}-${maxTime}`;
-	const currentTimeRangeRef = useRef(timeRange);
+	const currentMinTimeRef = useRef<number>(minTime);
 
 	// Context
 	const { stagedQuery, currentQuery, redirectWithQueryBuilderData, panelType } =
@@ -200,7 +199,6 @@ function LogsExplorerViewsContainer({
 			params: {
 				page: number;
 				pageSize: number;
-				cursor?: string;
 				filters: TagFilter;
 				filter: Filter;
 			},
@@ -240,11 +238,6 @@ function LogsExplorerViewsContainer({
 			return;
 		}
 
-		const [lastPage] = data?.payload?.data?.newResult?.data?.result ?? [];
-		if ((lastPage?.list?.length ?? 0) < pageSize) {
-			return;
-		}
-
 		const { limit, filters, filter } = listQuery;
 
 		const nextLogsLength = logs.length + pageSize;
@@ -261,7 +254,6 @@ function LogsExplorerViewsContainer({
 			filter: filter || { expression: '' },
 			page: page + 1,
 			pageSize: nextPageSize,
-			cursor: lastPage?.nextCursor,
 		});
 
 		isNextPageRequestedRef.current = true;
@@ -269,16 +261,7 @@ function LogsExplorerViewsContainer({
 		setPage((prevPage) => prevPage + 1);
 
 		setRequestData(newRequestData);
-	}, [
-		isLimit,
-		logs,
-		data,
-		listQuery,
-		pageSize,
-		stagedQuery,
-		getRequestData,
-		page,
-	]);
+	}, [isLimit, logs, listQuery, pageSize, stagedQuery, getRequestData, page]);
 
 	const logEventCalledRef = useRef(false);
 	useEffect(() => {
@@ -311,7 +294,7 @@ function LogsExplorerViewsContainer({
 	useEffect(() => {
 		if (
 			requestData?.id !== stagedQuery?.id ||
-			currentTimeRangeRef.current !== timeRange
+			currentMinTimeRef.current !== minTime
 		) {
 			const newRequestData = getRequestData(stagedQuery, {
 				filters: listQuery?.filters || initialFilters,
@@ -323,7 +306,7 @@ function LogsExplorerViewsContainer({
 			setLogs([]);
 			setPage(1);
 			setRequestData(newRequestData);
-			currentTimeRangeRef.current = timeRange;
+			currentMinTimeRef.current = minTime;
 		}
 	}, [
 		stagedQuery,
@@ -331,9 +314,10 @@ function LogsExplorerViewsContainer({
 		getRequestData,
 		listQuery,
 		pageSize,
-		timeRange,
+		minTime,
 		activeLogId,
 		selectedPanelType,
+		maxTime,
 	]);
 
 	const chartData = useMemo(() => {

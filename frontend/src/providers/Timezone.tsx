@@ -40,48 +40,17 @@ const TimezoneContext = createContext<TimezoneContextType | undefined>(
 	undefined,
 );
 
-declare global {
-	interface Window {
-		__SIGNOZ_DEFAULT_TIMEZONE__?: string;
-	}
-}
-
-export function resolveInitialTimezone({
-	storedValue,
-	search,
-	defaultTimezone,
-	browserTimezone,
-}: {
-	storedValue: string | null;
-	search: string;
-	defaultTimezone?: string;
-	browserTimezone: Timezone;
-}): Timezone {
-	const queryTimezone = new URLSearchParams(search).get('tz');
-	for (const candidate of [queryTimezone, storedValue, defaultTimezone]) {
-		if (!candidate) {
-			continue;
-		}
-		if (candidate.toUpperCase() === 'UTC') {
-			return UTC_TIMEZONE;
-		}
-		try {
-			return getTimezoneObjectByTimezoneString(candidate);
-		} catch {
-			// Ignore invalid timezone values and try the next fallback.
-		}
-	}
-	return browserTimezone;
-}
-
 function TimezoneProvider({
 	children,
 }: {
 	children: React.ReactNode;
 }): JSX.Element {
-	const getStoredTimezoneValue = (): string | null => {
+	const getStoredTimezoneValue = (): Timezone | null => {
 		try {
-			return getLocalStorageKey(LOCALSTORAGE.PREFERRED_TIMEZONE);
+			const timezoneValue = getLocalStorageKey(LOCALSTORAGE.PREFERRED_TIMEZONE);
+			if (timezoneValue) {
+				return getTimezoneObjectByTimezoneString(timezoneValue);
+			}
 		} catch (error) {
 			console.error('Error reading timezone from localStorage:', error);
 		}
@@ -98,16 +67,8 @@ function TimezoneProvider({
 
 	const browserTimezone = useMemo(() => getBrowserTimezone(), []);
 
-	const [timezone, setTimezone] = useState<Timezone>(() =>
-		resolveInitialTimezone({
-			storedValue: getStoredTimezoneValue(),
-			search: typeof window !== 'undefined' ? window.location.search : '',
-			defaultTimezone:
-				typeof window !== 'undefined'
-					? window.__SIGNOZ_DEFAULT_TIMEZONE__
-					: undefined,
-			browserTimezone,
-		}),
+	const [timezone, setTimezone] = useState<Timezone>(
+		getStoredTimezoneValue() ?? browserTimezone,
 	);
 
 	const [isAdaptationEnabled, setIsAdaptationEnabled] = useState(true);

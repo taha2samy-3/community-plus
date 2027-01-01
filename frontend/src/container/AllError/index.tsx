@@ -224,14 +224,11 @@ function AllErrors(): JSX.Element {
 
 				const queryParams: QueryParams = {
 					order: updatedOrder,
-					offset: 0,
+					offset: getUpdatedOffset,
 					orderParam: getUpdatedParams,
 					pageSize: getUpdatedPageSize,
+					compositeQuery: getUpdatedCompositeQuery,
 				};
-
-				if (getUpdatedCompositeQuery) {
-					queryParams.compositeQuery = getUpdatedCompositeQuery;
-				}
 
 				if (exceptionFilterValue && exceptionFilterValue !== 'undefined') {
 					queryParams.exceptionType = exceptionFilterValue;
@@ -248,6 +245,7 @@ function AllErrors(): JSX.Element {
 			},
 		[
 			getUpdatedExceptionType,
+			getUpdatedOffset,
 			getUpdatedPageSize,
 			getUpdatedParams,
 			getUpdatedServiceName,
@@ -281,19 +279,11 @@ function AllErrors(): JSX.Element {
 							getUpdatedServiceName,
 							getUpdatedExceptionType,
 						)}
-						onPressEnter={handleSearch(
-							confirm,
-							selectedKeys[0] ? String(selectedKeys[0]) : '',
-							filterKey,
-						)}
+						onPressEnter={handleSearch(confirm, String(selectedKeys[0]), filterKey)}
 					/>
 					<Button
 						type="primary"
-						onClick={handleSearch(
-							confirm,
-							selectedKeys[0] ? String(selectedKeys[0]) : '',
-							filterKey,
-						)}
+						onClick={handleSearch(confirm, String(selectedKeys[0]), filterKey)}
 						size="small"
 					>
 						<Flex align="center" justify="center" gap={4}>
@@ -470,7 +460,7 @@ function AllErrors(): JSX.Element {
 					serviceName: getFilterString(params.get(urlKey.serviceName)),
 					exceptionType: getFilterString(params.get(urlKey.exceptionType)),
 				});
-				const compositeQuery = params.get(urlKey.compositeQuery) || undefined;
+				const compositeQuery = params.get(urlKey.compositeQuery) || '';
 				navigate(
 					`${pathname}?${createQueryParams({
 						order: updatedOrder,
@@ -479,7 +469,7 @@ function AllErrors(): JSX.Element {
 						pageSize,
 						exceptionType,
 						serviceName,
-						...(compositeQuery ? { compositeQuery } : {}),
+						compositeQuery,
 					})}`,
 					{ replace: true },
 				);

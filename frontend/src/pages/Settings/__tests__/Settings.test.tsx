@@ -141,21 +141,6 @@ describe('SettingsPage nav sections', () => {
 		});
 	});
 
-	describe('Collectors', () => {
-		it.each([USER_ROLES.ADMIN, USER_ROLES.EDITOR, USER_ROLES.VIEWER])(
-			'shows "collectors" to %s',
-			(role) => {
-				render(<SettingsPage />, undefined, {
-					role,
-					appContextOverrides: { activeLicense: null },
-					initialRoute: '/settings',
-				});
-
-				expect(screen.getByTestId('collectors')).toBeInTheDocument();
-			},
-		);
-	});
-
 	describe('Self-hosted Admin', () => {
 		beforeEach(() => {
 			render(<SettingsPage />, undefined, {

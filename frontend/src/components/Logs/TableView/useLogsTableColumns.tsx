@@ -2,7 +2,7 @@ import type { ReactElement } from 'react';
 import { useMemo } from 'react';
 import TanStackTable from 'components/TanStackTableView';
 import { DATE_TIME_FORMATS } from 'constants/dateTimeFormats';
-import { getLogBodyPreview } from 'container/LogDetailedView/utils';
+import { getSanitizedLogBody } from 'container/LogDetailedView/utils';
 import { FontSize } from 'container/OptionsMenu/types';
 import { buildCompositeKey } from 'container/OptionsMenu/utils';
 import { useIsBodyJsonEnabled } from 'hooks/logs/useIsBodyJsonEnabled';
@@ -77,7 +77,9 @@ export function useLogsTableColumns({
 			cell: ({ value, isActive }): ReactElement => (
 				<TanStackTable.Text
 					dangerouslySetInnerHTML={{
-						__html: getLogBodyPreview(value as string),
+						__html: getSanitizedLogBody(value as string, {
+							shouldEscapeHtml: true,
+						}),
 					}}
 					data-active={isActive}
 				/>

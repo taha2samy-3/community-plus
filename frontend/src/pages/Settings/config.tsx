@@ -9,7 +9,6 @@ import {
 	Building,
 	Cpu,
 	CreditCard,
-	HardDrive,
 	Keyboard,
 	Plug2,
 	Shield,
@@ -35,7 +34,6 @@ const MCPServerSettings = Loadable(
 	() => import('container/MCPServerSettings/MCPServerSettings'),
 );
 const AIConnectors = Loadable(() => import('pages/Settings/AIConnectors'));
-const CollectorsPage = Loadable(() => import('pages/Settings/Collectors'));
 const MySettings = Loadable(() => import('container/MySettings'));
 const OrganizationSettings = Loadable(
 	() => import('container/OrganizationSettings'),
@@ -250,18 +248,5 @@ export const aiConnectorsSettings = (t: TFunction): RouteTabProps['routes'] => [
 		),
 		route: ROUTES.AI_CONNECTORS,
 		key: ROUTES.AI_CONNECTORS,
-	},
-];
-
-export const collectorsSettings = (t: TFunction): RouteTabProps['routes'] => [
-	{
-		Component: CollectorsPage,
-		name: (
-			<div className="periscope-tab">
-				<HardDrive size={16} /> {t('routes:collectors', 'Collectors').toString()}
-			</div>
-		),
-		route: ROUTES.COLLECTORS,
-		key: ROUTES.COLLECTORS,
 	},
 ];

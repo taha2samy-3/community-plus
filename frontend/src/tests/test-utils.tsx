@@ -1,5 +1,4 @@
 import React, { ReactElement } from 'react';
-import { HelmetProvider } from 'react-helmet-async';
 import { QueryClient, QueryClientProvider } from 'react-query';
 // eslint-disable-next-line no-restricted-imports
 import { Provider } from 'react-redux';
@@ -145,27 +144,25 @@ export function AllTheProviders({
 	const appContextValue = getAppContextMock(roleValue, appContextOverridesValue);
 
 	return (
-		<HelmetProvider>
-			<TestRouter initialRoute={initialRoute} routePath={routePath}>
-				<NuqsAdapter>
-					<QueryClientProvider client={queryClient}>
-						<Provider store={mockStored(roleValue, reduxState)}>
-							<AppContext.Provider value={appContextValue}>
-								<ResourceProvider>
-									<ErrorModalProvider>
-										<TimezoneProvider>
-											<PreferenceContextProvider>
-												{queryBuilderContent}
-											</PreferenceContextProvider>
-										</TimezoneProvider>
-									</ErrorModalProvider>
-								</ResourceProvider>
-							</AppContext.Provider>
-						</Provider>
-					</QueryClientProvider>
-				</NuqsAdapter>
-			</TestRouter>
-		</HelmetProvider>
+		<TestRouter initialRoute={initialRoute} routePath={routePath}>
+			<NuqsAdapter>
+				<QueryClientProvider client={queryClient}>
+					<Provider store={mockStored(roleValue, reduxState)}>
+						<AppContext.Provider value={appContextValue}>
+							<ResourceProvider>
+								<ErrorModalProvider>
+									<TimezoneProvider>
+										<PreferenceContextProvider>
+											{queryBuilderContent}
+										</PreferenceContextProvider>
+									</TimezoneProvider>
+								</ErrorModalProvider>
+							</ResourceProvider>
+						</AppContext.Provider>
+					</Provider>
+				</QueryClientProvider>
+			</NuqsAdapter>
+		</TestRouter>
 	);
 }
 

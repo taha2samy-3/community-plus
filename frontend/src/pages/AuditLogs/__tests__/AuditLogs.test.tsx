@@ -23,13 +23,9 @@ jest.mock(
 		),
 	}),
 );
-const mockDateTimeSelectionProps = jest.fn();
 jest.mock('container/TopNav/DateTimeSelectionV2', () => ({
 	__esModule: true,
-	default: (props: Record<string, unknown>): null => {
-		mockDateTimeSelectionProps(props);
-		return null;
-	},
+	default: (): null => null,
 }));
 jest.mock('components/DownloadOptionsMenu/DownloadOptionsMenu', () => ({
 	__esModule: true,
@@ -141,17 +137,5 @@ describe('AuditLogs query warning', () => {
 		render(<AuditLogs />);
 
 		expect(screen.queryByTestId('query-warning')).not.toBeInTheDocument();
-	});
-
-	it('enables auto-refresh and keeps the share modal available', () => {
-		mockQuery(false);
-		render(<AuditLogs />);
-
-		expect(mockDateTimeSelectionProps).toHaveBeenCalledWith(
-			expect.objectContaining({ showAutoRefresh: true }),
-		);
-		expect(mockDateTimeSelectionProps.mock.calls[0][0].hideShareModal).not.toBe(
-			true,
-		);
 	});
 });

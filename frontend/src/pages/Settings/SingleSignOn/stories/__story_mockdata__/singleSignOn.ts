@@ -67,8 +67,12 @@ const configFor = (provider: AuthnProvider): AuthtypesAuthDomainConfigDTO => {
 	}
 };
 
-const SIGNING_CERTIFICATE =
-	'-----BEGIN CERTIFICATE-----\nMIIDCzCCAfOgAwIBAgIUStorybookOnly\n-----END CERTIFICATE-----';
+/**
+ * Only SAML and OIDC carry an IdP-initiated entry point, so the Google row is
+ * the one that reports N/A in that column.
+ */
+const relayStatePath = (provider: AuthnProvider): string | null =>
+	provider === 'google' ? null : 'api/v1/complete/saml';
 
 const authDomain = (
 	index: number,
@@ -80,10 +84,7 @@ const authDomain = (
 	orgId: 'story-org',
 	enabled: enforced,
 	config: configFor(provider),
-	authNProviderInfo: {
-		relayStatePath: null,
-		signingCertificate: provider === 'saml' ? SIGNING_CERTIFICATE : null,
-	},
+	authNProviderInfo: { relayStatePath: relayStatePath(provider) },
 	roleMapping: { defaultRole: 'viewer', useRoleAttribute: false },
 	createdAt: new Date(CREATED_AT).toISOString(),
 	updatedAt: new Date(CREATED_AT).toISOString(),

@@ -86,8 +86,6 @@ export type IBuilderQuery = {
 	legend: string;
 	pageSize?: number;
 	offset?: number;
-	/** The `nextCursor` of the previous page. */
-	cursor?: string;
 	selectColumns?: BaseAutocompleteData[] | TelemetryFieldKey[];
 	source?: BuilderQuerySource;
 	builderQueryType?: BuilderQueryType;

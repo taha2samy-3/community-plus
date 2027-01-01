@@ -2,7 +2,6 @@ import { ComponentProps, ReactNode, useState } from 'react';
 import cx from 'classnames';
 import { TooltipProvider } from '@signozhq/ui/tooltip';
 import OverlayScrollbar from 'components/OverlayScrollbar/OverlayScrollbar';
-import SavedViewPageTitle from 'container/SavedViews/SavedViewPageTitle';
 import SavedViewsHeader from 'container/SavedViews/SavedViewsHeader';
 import SavedViewsPanel from 'container/SavedViews/SavedViewsPanel';
 import SavedViewsRestore from 'container/SavedViews/SavedViewsRestore';
@@ -81,12 +80,7 @@ function QuickFiltersLayout({
 
 	return (
 		<div className={cx(styles.layout, className)} data-testid={testId}>
-			{hasSavedViews && (
-				<>
-					<SavedViewsRestore source={savedViewProps.source} />
-					<SavedViewPageTitle source={savedViewProps.source} />
-				</>
-			)}
+			{hasSavedViews && <SavedViewsRestore source={savedViewProps.source} />}
 			{showSidebar && (
 				<aside
 					className={cx(styles.sidebar, { [styles.isStatic]: !hasQuickFilters })}

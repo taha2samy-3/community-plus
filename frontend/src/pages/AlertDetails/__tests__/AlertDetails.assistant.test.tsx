@@ -53,9 +53,6 @@ describe('AlertDetails assistant context', () => {
 	it('names the root by the saved rule while a rename is unsaved', async () => {
 		const user = userEvent.setup(NO_DELAY_USER_EVENT);
 		renderDetails(ROUTES.ALERT_OVERVIEW);
-		await waitFor(() =>
-			expect(document.title).toBe('Saved name - Alert | SigNoz'),
-		);
 
 		const nameInput = await screen.findByTestId('alert-name-input-field');
 		await waitFor(() => expect(nameInput).toBeEnabled());

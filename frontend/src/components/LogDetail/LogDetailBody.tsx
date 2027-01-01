@@ -8,14 +8,12 @@ import OverlayScrollbar from 'components/OverlayScrollbar/OverlayScrollbar';
 import QuerySearch from 'components/QueryBuilderV2/QueryV2/QuerySearch/QuerySearch';
 import { convertExpressionToFilters } from 'components/QueryBuilderV2/utils';
 import { LOCALSTORAGE } from 'constants/localStorage';
-import { MAX_TOOLTIP_CHARS } from 'container/LogDetailedView/config';
 import ContextView from 'container/LogDetailedView/ContextView/ContextView';
 import InfraMetrics from 'container/LogDetailedView/InfraMetrics/InfraMetrics';
 import Overview from 'container/LogDetailedView/Overview';
 import {
-	getLogBodyPreview,
+	getSanitizedLogBody,
 	removeEscapeCharacters,
-	truncateText,
 } from 'container/LogDetailedView/utils';
 import useInitialQuery from 'container/LogsExplorerContext/useInitialQuery';
 import { useOptionsMenu } from 'container/OptionsMenu';
@@ -96,7 +94,7 @@ function LogDetailBody({
 
 	const htmlBody = useMemo(
 		() => ({
-			__html: getLogBodyPreview(logBody || ''),
+			__html: getSanitizedLogBody(logBody || '', { shouldEscapeHtml: true }),
 		}),
 		[logBody],
 	);
@@ -179,7 +177,7 @@ function LogDetailBody({
 						fontSize={options?.fontSize ?? FontSize.MEDIUM}
 					/>
 					<Tooltip
-						title={removeEscapeCharacters(truncateText(logBody, MAX_TOOLTIP_CHARS))}
+						title={removeEscapeCharacters(logBody)}
 						placement="left"
 						mouseLeaveDelay={0}
 					>

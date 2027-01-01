@@ -1,8 +1,7 @@
-import { HelmetProvider } from 'react-helmet-async';
 import { QueryClient, QueryClientProvider } from 'react-query';
 // eslint-disable-next-line no-restricted-imports
 import { Provider } from 'react-redux';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import {
 	type DataViewDTO,
 	KnownAssistantSurfaceDTO,
@@ -154,7 +153,6 @@ function renderExplorer(initialRoute = '/'): void {
 				</NuqsAdapter>
 			</TestRouter>
 		</QueryClientProvider>,
-		{ wrapper: HelmetProvider },
 	);
 }
 
@@ -251,7 +249,7 @@ describe('Explorer', () => {
 		expect(yAxisUnitSelector).not.toBeInTheDocument();
 	});
 
-	it('one chart per query toggle should be forced on and disabled when multiple metrics have different units', async () => {
+	it('one chart per query toggle should be forced on and disabled when multiple metrics have different units', () => {
 		const mockQueryData = {
 			...initialQueriesMap[DataSource.METRICS].builder.queryData[0],
 			aggregateAttribute: {
@@ -287,9 +285,6 @@ describe('Explorer', () => {
 		const oneChartPerQueryToggle = screen.getByRole('switch');
 		expect(oneChartPerQueryToggle).toBeChecked();
 		expect(oneChartPerQueryToggle).toHaveAttribute('aria-disabled', 'true');
-		await waitFor(() =>
-			expect(document.title).toBe('metric1 - Metrics | SigNoz'),
-		);
 	});
 
 	it('should render empty y axis unit selector for a single metric with no unit', () => {

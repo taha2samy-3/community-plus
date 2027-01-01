@@ -5,11 +5,7 @@ import RouteTab from 'components/RouteTab';
 import { FeatureKeys } from 'constants/features';
 import ROUTES from 'constants/routes';
 import { routeConfig } from 'container/SideNav/config';
-import {
-	buildNavUrl,
-	getNavItemHref,
-	getQueryString,
-} from 'container/SideNav/helper';
+import { buildNavUrl, getQueryString } from 'container/SideNav/helper';
 import { settingsNavSections } from 'container/SideNav/menuItems';
 import NavItem from 'container/SideNav/NavItem/NavItem';
 import { SidebarItem } from 'container/SideNav/sideNav.types';
@@ -196,11 +192,7 @@ function SettingsPage(): JSX.Element {
 			updatedItems = updatedItems.map((item) => ({
 				...item,
 				isEnabled:
-					item.key === ROUTES.AI_CONNECTORS
-						? isAIAssistantEnabled
-						: item.key === ROUTES.COLLECTORS
-							? isAdmin || isEditor || isViewer
-							: item.isEnabled,
+					item.key === ROUTES.AI_CONNECTORS ? isAIAssistantEnabled : item.isEnabled,
 			}));
 
 			return updatedItems;
@@ -313,7 +305,6 @@ function SettingsPage(): JSX.Element {
 									<NavItem
 										key={item.key}
 										item={item}
-										href={getNavItemHref(item.key, { search })}
 										isActive={isActiveNavItem(item.key as string)}
 										isDisabled={false}
 										showIcon={false}

@@ -18,18 +18,17 @@ export interface EntityLogsQueryParams {
 	start: number;
 	end: number;
 	expression: string;
-	/** The `nextCursor` of the previous page. */
-	cursor?: string;
+	offset?: number;
 	pageSize?: number;
 }
 
 function buildEntityLogsQueryData(
 	expression: string,
 	{
-		cursor,
+		offset,
 		pageSize,
 	}: {
-		cursor?: string;
+		offset: number;
 		pageSize: number;
 	},
 ): IBuilderQuery {
@@ -69,8 +68,7 @@ function buildEntityLogsQueryData(
 		groupBy: [],
 		legend: '',
 		reduceTo: ReduceOperators.AVG,
-		offset: 0,
-		cursor,
+		offset,
 		pageSize,
 	};
 }
@@ -79,13 +77,13 @@ export function getEntityLogsQueryPayload({
 	start,
 	end,
 	expression,
-	cursor,
+	offset = 0,
 	pageSize = DEFAULT_PER_PAGE_VALUE,
 }: EntityLogsQueryParams): {
 	query: GetQueryResultsProps;
 	queryData: IBuilderQuery;
 } {
-	const queryData = buildEntityLogsQueryData(expression, { cursor, pageSize });
+	const queryData = buildEntityLogsQueryData(expression, { offset, pageSize });
 
 	return {
 		query: {

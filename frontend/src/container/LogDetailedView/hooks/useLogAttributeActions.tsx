@@ -22,7 +22,6 @@ import {
 	getGroupByQueryData,
 	getReplaceFilterQueryData,
 } from '../logAttributeActions.utils';
-import { useLogColumnActions } from './useLogColumnActions';
 
 interface UseLogAttributeActionsParams {
 	handleChangeSelectedView?: ChangeViewFunctionType;
@@ -35,22 +34,18 @@ interface UseLogAttributeActionsResult {
 	visibleActions: VisibleActionsConfig;
 }
 
-const NESTED_ACTIONS = [LogDetailsAction.COPY];
-const LIST_PANEL_LEAF_ACTIONS = [LogDetailsAction.COPY, LogDetailsAction.PIN];
+const COPY_ONLY_ACTIONS = [LogDetailsAction.COPY];
 const ALL_LEAF_ACTIONS = [
 	LogDetailsAction.COPY,
-	LogDetailsAction.PIN,
 	LogDetailsAction.FILTER_IN,
 	LogDetailsAction.FILTER_OUT,
 	LogDetailsAction.GROUP_BY,
 	LogDetailsAction.REPLACE_FILTER,
-	LogDetailsAction.ADD_COLUMN,
-	LogDetailsAction.REMOVE_COLUMN,
 ];
 
 /**
  * PrettyView filter/group-by/replace actions for the log-details drawer (keys mapped via
- * buildLogFilterTarget). Also owns `visibleActions` (leaf/nested + list-panel copy and pin only).
+ * buildLogFilterTarget). Also owns `visibleActions` (leaf/nested + list-panel copy-only).
  */
 export function useLogAttributeActions({
 	handleChangeSelectedView,
@@ -59,7 +54,6 @@ export function useLogAttributeActions({
 }: UseLogAttributeActionsParams): UseLogAttributeActionsResult {
 	const { stagedQuery, updateQueriesData } = useQueryBuilder();
 	const isBodyJsonQueryEnabled = useIsBodyJsonEnabled();
-	const columnActions = useLogColumnActions();
 
 	const filterFor = useCallback(
 		(context: FieldContext, isFilterIn: boolean): void => {
@@ -227,8 +221,6 @@ export function useLogAttributeActions({
 				shouldHide: (_key, fieldKeyPath): boolean =>
 					!handleChangeSelectedView || isRestricted(fieldKeyPath),
 			},
-			// Only the explorers show their own columns behind the drawer.
-			...(handleChangeSelectedView ? columnActions : []),
 		];
 	}, [
 		filterFor,
@@ -237,13 +229,12 @@ export function useLogAttributeActions({
 		isBodyJsonQueryEnabled,
 		handleChangeSelectedView,
 		onApplyLogFilter,
-		columnActions,
 	]);
 
 	const visibleActions = useMemo<VisibleActionsConfig>(
 		() => ({
-			leaf: isListViewPanel ? LIST_PANEL_LEAF_ACTIONS : ALL_LEAF_ACTIONS,
-			nested: NESTED_ACTIONS,
+			leaf: isListViewPanel ? COPY_ONLY_ACTIONS : ALL_LEAF_ACTIONS,
+			nested: COPY_ONLY_ACTIONS,
 		}),
 		[isListViewPanel],
 	);

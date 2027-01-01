@@ -10,20 +10,18 @@ import { K8S_ENTITY_LOGS_EXPRESSION_KEY } from '../hooks';
 
 function verifyEntityLogsV5Request({
 	payload,
-	expectedCursor,
+	expectedOffset,
 	initialTimeRange,
 }: {
 	payload: QueryRangePayloadV5;
-	expectedCursor: string | undefined;
+	expectedOffset: number;
 	initialTimeRange?: { start: number; end: number };
 }): void {
 	const spec = payload.compositeQuery.queries[0]?.spec as {
 		offset?: number;
-		cursor?: string;
 		order?: Array<{ key: { name: string }; direction: string }>;
 	};
-	expect(spec.offset).toBe(0);
-	expect(spec.cursor).toBe(expectedCursor);
+	expect(spec.offset).toBe(expectedOffset);
 	if (initialTimeRange) {
 		expect(payload.start).toBe(initialTimeRange.start);
 		expect(payload.end).toBe(initialTimeRange.end);
@@ -123,7 +121,7 @@ describe('EntityLogs', () => {
 		const firstPayload = capturedQueryRangePayloads[0];
 		verifyEntityLogsV5Request({
 			payload: firstPayload,
-			expectedCursor: undefined,
+			expectedOffset: 0,
 		});
 
 		const initialTimeRange = {
@@ -134,7 +132,7 @@ describe('EntityLogs', () => {
 		const secondPayload = capturedQueryRangePayloads[1];
 		verifyEntityLogsV5Request({
 			payload: secondPayload,
-			expectedCursor: 'next-cursor-token',
+			expectedOffset: 100,
 			initialTimeRange,
 		});
 
@@ -156,7 +154,7 @@ describe('EntityLogs', () => {
 		const thirdPayload = capturedQueryRangePayloads[2];
 		verifyEntityLogsV5Request({
 			payload: thirdPayload,
-			expectedCursor: 'next-cursor-token',
+			expectedOffset: 200,
 			initialTimeRange,
 		});
 	});
