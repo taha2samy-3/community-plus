@@ -131,8 +131,9 @@ func RecommendedStepIntervalForMetric(start, end uint64) uint64 {
 }
 
 // MinAllowedStepIntervalForMetric goes below a minute only on short ranges, where
-// raw samples are read, and never below reportingInterval: a bucket without a
-// sample of every series gives wrong sums. A zero reportingInterval is unknown.
+// raw samples are read, and only as far as reportingInterval: a bucket without a
+// sample of every series gives wrong sums. A zero reportingInterval is unknown. A
+// minute is allowed for slower metrics too, because it is also the usual step.
 func MinAllowedStepIntervalForMetric(start, end uint64, reportingInterval time.Duration) uint64 {
 	start = ToNanoSecs(start)
 	end = ToNanoSecs(end)

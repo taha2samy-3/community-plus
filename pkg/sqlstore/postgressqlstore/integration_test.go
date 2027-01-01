@@ -1,9 +1,11 @@
 package postgressqlstore_test
 
 import (
+	"context"
 	"database/sql"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/SigNoz/signoz/pkg/authz"
 	"github.com/SigNoz/signoz/pkg/authz/openfgaserver"
@@ -14,6 +16,7 @@ import (
 	"github.com/SigNoz/signoz/pkg/sqlschema/postgressqlschema"
 	"github.com/SigNoz/signoz/pkg/sqlstore"
 	"github.com/SigNoz/signoz/pkg/sqlstore/postgressqlstore"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -42,6 +45,7 @@ func TestPostgresIntegration(t *testing.T) {
 		DROP TABLE IF EXISTS factor_totp_recovery_code, factor_totp, pg_test_items, users CASCADE;
 		CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT NOT NULL, status TEXT NOT NULL);
 		CREATE UNIQUE INDEX puq_users_email_active ON users (email) WHERE status <> 'deleted';
+		CREATE UNIQUE INDEX uq_users_status_email ON users (status, lower(email)) INCLUDE (id);
 		INSERT INTO users (id, email, status) VALUES ('u1', 'a@example.com', 'active');
 	`)
 	require.NoError(t, err)
@@ -69,8 +73,11 @@ func TestPostgresIntegration(t *testing.T) {
 
 	indices, err := schema.GetIndices(ctx, sqlschema.TableName("users"))
 	require.NoError(t, err)
-	require.Len(t, indices, 1)
+	require.Len(t, indices, 2)
 	assert.Equal(t, "puq_users_email_active", indices[0].Name())
+	withExpression, ok := indices[1].(*sqlschema.UniqueIndexWithExpressions)
+	require.True(t, ok)
+	assert.Equal(t, []string{"status", "lower(email)"}, withExpression.Expressions)
 
 	// Verify fork migration 9001 (factor_totp) runs idempotently on Postgres.
 	migration, err := sqlmigration.NewAddFactorTOTPFactory(store, schema).New(ctx, settings, sqlmigration.Config{})
@@ -116,4 +123,30 @@ func TestPostgresIntegration(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotNil(t, openfgaStore)
 	openfgaStore.Close()
+}
+
+func TestPostgresIntegration_OneConnection(t *testing.T) {
+	dsn := os.Getenv("TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("TEST_POSTGRES_DSN is not set")
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	store, err := postgressqlstore.New(ctx, factorytest.NewSettings(), sqlstore.Config{
+		Provider:   "postgres",
+		Connection: sqlstore.ConnectionConfig{MaxOpenConns: 1},
+		Postgres:   sqlstore.PostgresConfig{DSN: dsn},
+	})
+	require.NoError(t, err)
+
+	tx, err := store.BunDB().BeginTx(ctx, nil)
+	require.NoError(t, err)
+	_, err = store.BunDB().ExecContext(ctx, "SELECT 1")
+	require.NoError(t, err, "a migration reads outside of its transaction")
+	require.NoError(t, tx.Rollback())
+
+	require.NoError(t, store.SQLDB().Close())
+	pool := store.(interface{ Pool() *pgxpool.Pool }).Pool()
+	require.ErrorContains(t, pool.Ping(ctx), "closed pool")
 }
