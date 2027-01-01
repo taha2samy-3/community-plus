@@ -105,6 +105,7 @@ def main():
     work = pathlib.Path(tempfile.mkdtemp())
     (work / "sink.yaml").write_text(SINK)
     env = os.environ | {
+        "SIGNOZ_SQLSTORE_PROVIDER": "sqlite",
         "SIGNOZ_SQLSTORE_SQLITE_PATH": str(work / "signoz.db"),
         "SIGNOZ_WEB_ENABLED": "false",
         "SIGNOZ_ALERTMANAGER_PROVIDER": "signoz",
