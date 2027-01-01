@@ -270,7 +270,8 @@ export function extractFilterValues(text: string): Map<string, Set<string>> {
 		return result;
 	}
 
-	const eqRe = /(?:^|[\s(,{}])(?:(?:resource|attribute)\.)?(?:"([A-Za-z_][\w.-]*)"|([A-Za-z_][\w.-]*))\s*={1,2}\s*(?:'([^']*)'|"([^"]*)")/g;
+	const eqRe =
+		/(?:^|[\s(,{}])(?:(?:resource|attribute)\.)?(?:"([A-Za-z_][\w.-]*)"|([A-Za-z_][\w.-]*))\s*={1,2}\s*(?:'([^']*)'|"([^"]*)")/g;
 	let match = eqRe.exec(trimmed);
 	while (match !== null) {
 		const field = match[1] ?? match[2] ?? '';
@@ -279,7 +280,8 @@ export function extractFilterValues(text: string): Map<string, Set<string>> {
 		match = eqRe.exec(trimmed);
 	}
 
-	const inRe = /(?:^|[\s(,])(?:(?:resource|attribute)\.)?([A-Za-z_][\w.-]*)\s+IN\s*\(([^)]+)\)/gi;
+	const inRe =
+		/(?:^|[\s(,])(?:(?:resource|attribute)\.)?([A-Za-z_][\w.-]*)\s+IN\s*\(([^)]+)\)/gi;
 	match = inRe.exec(trimmed);
 	while (match !== null) {
 		const fieldName = match[1] ?? '';
@@ -313,8 +315,7 @@ function collectStructuredFilters(
 					return;
 				}
 				const entry = item as Record<string, unknown>;
-				const itemOp =
-					typeof entry.op === 'string' ? entry.op.toLowerCase() : '';
+				const itemOp = typeof entry.op === 'string' ? entry.op.toLowerCase() : '';
 				if (itemOp !== '=' && itemOp !== '==' && itemOp !== 'in') {
 					return;
 				}
