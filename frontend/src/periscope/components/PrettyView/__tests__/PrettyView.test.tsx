@@ -1,4 +1,4 @@
-import { render, screen, userEvent } from 'tests/test-utils';
+import { render, screen, userEvent, within } from 'tests/test-utils';
 
 import PrettyView from '../PrettyView';
 
@@ -60,5 +60,44 @@ describe('PrettyView', () => {
 				context.fieldKeyPath.length === 1 ? 'literal' : 'nested',
 			),
 		);
+	});
+
+	it('keeps every pinned field, whatever its name, and its own path on objects', async () => {
+		const user = userEvent.setup({ pointerEventsCheck: 0 });
+		const onClick = jest.fn();
+		render(
+			<PrettyView
+				data={{
+					'a.b': 'literal',
+					'a.b (2)': 'numbered',
+					'["a","b"]': 'serialized',
+					a: { b: { c: 'nested' } },
+				}}
+				searchable={false}
+				showPinned
+				pinnedFieldsValue={[
+					'["a.b"]',
+					'["a","b"]',
+					'["a.b (2)"]',
+					'["[\\"a\\",\\"b\\"]"]',
+				]}
+				onPinnedFieldsChange={jest.fn()}
+				actions={[{ key: 'custom', label: 'Custom', onClick }]}
+			/>,
+		);
+
+		const pinned = screen.getByTestId('pretty-view-pinned');
+		['literal', 'numbered', 'serialized', 'nested'].forEach((text) =>
+			expect(pinned).toHaveTextContent(text),
+		);
+
+		const actions = within(pinned).getAllByTestId('pretty-view-actions-a.b');
+		for (const button of actions) {
+			await user.click(button);
+			await user.click(await screen.findByRole('menuitem', { name: 'Custom' }));
+		}
+		expect(
+			onClick.mock.calls.map(([context]) => context.fieldKeyPath),
+		).toStrictEqual([['a.b'], ['a', 'b']]);
 	});
 });

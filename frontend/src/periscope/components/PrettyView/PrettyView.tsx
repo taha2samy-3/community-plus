@@ -260,21 +260,19 @@ function PrettyView({
 			nodeData: unknown,
 			itemType: React.ReactNode,
 			itemString: string,
-			keyPath: KeyPath,
-		): React.ReactNode => {
-			const forwardPath = keyPathToForward(keyPath);
-			return renderWithActions({
+			keyPath: readonly (string | number)[],
+		): React.ReactNode =>
+			renderWithActions({
 				content: (
 					<>
 						{itemType} {itemString}
 					</>
 				),
 				fieldKey: keyPathToDisplayString(keyPath),
-				fieldKeyPath: forwardPath,
+				fieldKeyPath: keyPathToForward(keyPath),
 				value: nodeData,
 				isNested: true,
-			});
-		},
+			}),
 		[renderWithActions],
 	);
 
@@ -304,22 +302,42 @@ function PrettyView({
 	);
 
 	// The last key of a pinned row stands for the path of the field.
+	const toFieldPath = useCallback(
+		(keyPath: KeyPath): readonly (string | number)[] => {
+			const entry = pinnedByDataKey.get(String(keyPath[keyPath.length - 1]));
+			return entry
+				? [...keyPath.slice(0, -1), ...[...entry.forwardPath].reverse()]
+				: keyPath;
+		},
+		[pinnedByDataKey],
+	);
+
 	const pinnedValueRenderer = useCallback(
 		(
 			valueAsString: unknown,
 			value: unknown,
 			...keyPath: KeyPath
-		): React.ReactNode => {
-			const entry = pinnedByDataKey.get(String(keyPath[keyPath.length - 1]));
-			return renderLeaf(
-				valueAsString,
-				value,
-				entry
-					? [...keyPath.slice(0, -1), ...[...entry.forwardPath].reverse()]
-					: keyPath,
-			);
-		},
-		[renderLeaf, pinnedByDataKey],
+		): React.ReactNode => renderLeaf(valueAsString, value, toFieldPath(keyPath)),
+		[renderLeaf, toFieldPath],
+	);
+
+	// eslint-disable-next-line max-params
+	const getPinnedItemString = useCallback(
+		(
+			nodeType: string,
+			nodeData: unknown,
+			itemType: React.ReactNode,
+			itemString: string,
+			keyPath: KeyPath,
+		): React.ReactNode =>
+			getItemString(
+				nodeType,
+				nodeData,
+				itemType,
+				itemString,
+				toFieldPath(keyPath),
+			),
+		[getItemString, toFieldPath],
 	);
 
 	const pinnedLabelRenderer = useCallback(
@@ -375,7 +393,7 @@ function PrettyView({
 						hideRoot
 						shouldExpandNodeInitially={shouldExpandNodeInitially}
 						valueRenderer={pinnedValueRenderer}
-						getItemString={getItemString}
+						getItemString={getPinnedItemString}
 						labelRenderer={pinnedLabelRenderer}
 					/>
 				</div>

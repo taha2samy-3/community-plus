@@ -148,9 +148,10 @@ function usePinnedFields(
 				)
 				// The key `a.b` and the key `b` in `a` have the same display key.
 				.map((entry) => {
-					const dataKey = usedKeys.has(entry.displayKey)
-						? entry.serializedKey
-						: entry.displayKey;
+					let dataKey = entry.displayKey;
+					for (let copy = 2; usedKeys.has(dataKey); copy += 1) {
+						dataKey = `${entry.displayKey} (${copy})`;
+					}
 					usedKeys.add(dataKey);
 					return { ...entry, dataKey };
 				})
