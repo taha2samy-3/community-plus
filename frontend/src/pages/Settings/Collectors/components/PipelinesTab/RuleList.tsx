@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Plus, Trash2 } from '@signozhq/icons';
+import { ArrowDown, ArrowUp, Plus, Trash2 } from '@signozhq/icons';
 import { Button } from '@signozhq/ui/button';
 import { SelectField } from '@signozhq/ui/select';
 
@@ -30,12 +30,12 @@ function RuleList<TType extends string>({
 
 	return (
 		<div className={styles.ruleList}>
-			{drafts.rules.map((rule) => {
+			{drafts.rules.map((rule, index) => {
 				const definition = definitions.find(({ type }) => type === rule.type);
 				return (
 					<div key={rule.id} className={styles.rule} data-testid="rule">
 						<SelectField
-							label="Rule"
+							label={`Rule ${index + 1}`}
 							placeholder="Choose a rule"
 							items={items}
 							value={rule.type}
@@ -69,17 +69,45 @@ function RuleList<TType extends string>({
 									/>
 								))}
 						</div>
-						<Button
-							variant="ghost"
-							color="secondary"
-							size="sm"
-							icon
-							aria-label="Remove rule"
-							onClick={(): void => drafts.remove(rule.id)}
-							testId={`rule-remove-${rule.id}`}
-						>
-							<Trash2 size={14} />
-						</Button>
+						<div className={styles.actionsEnd}>
+							<Button
+								variant="ghost"
+								color="secondary"
+								size="sm"
+								icon
+								aria-label={`Move rule ${index + 1} up`}
+								disabled={index === 0}
+								disabledTooltip="Already the first"
+								onClick={(): void => drafts.move(index, -1)}
+								testId={`rule-up-${rule.id}`}
+							>
+								<ArrowUp size={14} />
+							</Button>
+							<Button
+								variant="ghost"
+								color="secondary"
+								size="sm"
+								icon
+								aria-label={`Move rule ${index + 1} down`}
+								disabled={index === drafts.rules.length - 1}
+								disabledTooltip="Already the last"
+								onClick={(): void => drafts.move(index, 1)}
+								testId={`rule-down-${rule.id}`}
+							>
+								<ArrowDown size={14} />
+							</Button>
+							<Button
+								variant="ghost"
+								color="secondary"
+								size="sm"
+								icon
+								aria-label={`Remove rule ${index + 1}`}
+								onClick={(): void => drafts.remove(rule.id)}
+								testId={`rule-remove-${rule.id}`}
+							>
+								<Trash2 size={14} />
+							</Button>
+						</div>
 					</div>
 				);
 			})}

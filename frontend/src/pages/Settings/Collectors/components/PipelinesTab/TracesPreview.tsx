@@ -4,6 +4,7 @@ import {
 	CollectorCluster,
 	TraceProcessingRule,
 	previewTracesRules,
+	PreviewTarget,
 } from 'api/collectors';
 
 import { STATUS_WINDOWS } from '../../constants';
@@ -16,9 +17,10 @@ interface TracesPreviewProps {
 	rules: TraceProcessingRule[];
 	/** Undefined for all clusters. */
 	clusters?: CollectorCluster[];
+	pipeline: PreviewTarget;
 }
 
-function TracesPreview({ rules, clusters }: TracesPreviewProps): JSX.Element {
+function TracesPreview({ rules, clusters, pipeline }: TracesPreviewProps): JSX.Element {
 	const [window, setWindow] = useState(STATUS_WINDOWS[0]);
 	const [service, setService] = useState('');
 	const [filter, setFilter] = useState('');
@@ -26,6 +28,7 @@ function TracesPreview({ rules, clusters }: TracesPreviewProps): JSX.Element {
 		window,
 		service: service.trim() || undefined,
 		filter: filter.trim() || undefined,
+		pipeline,
 		clusterIds: clusters?.map(({ id }) => id),
 		rules,
 	});
@@ -63,13 +66,15 @@ function TracesPreview({ rules, clusters }: TracesPreviewProps): JSX.Element {
 					summary={`${result.beforeCount} spans become ${result.afterCount} (${result.reductionPercent}% fewer)`}
 					reductionPercent={result.reductionPercent}
 					notes={result.notes}
-					rows={result.diffs.map(({ before, after, dropped, reason, changes }) => ({
+					rows={result.diffs.map(({ before, after, dropped, steps, older }) => ({
 						before: `${before.serviceName} ${before.name} (${Math.round(before.durationMs)} ms, ${before.statusCode}) ${formatLabels(before.attributes)}`,
 						after: after ? formatLabels(after.attributes) : '-',
 						dropped,
-						note: [reason, ...(changes ?? [])].filter(Boolean).join(', '),
+						steps: steps ?? [],
+						older,
 					}))}
 					yaml={result.generatedYaml}
+					target={pipeline.name ?? ''}
 				/>
 			)}
 		</>

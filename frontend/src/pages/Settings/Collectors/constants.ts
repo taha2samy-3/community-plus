@@ -34,14 +34,13 @@ export const OTLP_ACCESS_OPTIONS: { value: OtlpAccess; label: string }[] = [
 	{ value: 'containers', label: 'Only containers, no open ports' },
 ];
 
-/** Collectors run each kind of rule in one step, so the list decides only within a kind. */
 export const RULE_ORDER: Record<PipelineSignal, string> = {
 	metrics:
-		'Collectors first drop metrics, then change labels from top to bottom. The labels that you gave to a cluster always stay.',
+		'Rules run from top to bottom. The labels that you gave to a cluster always stay.',
 	traces:
-		'Collectors first drop spans, then change attributes. Whole traces are sampled where the first sample rule stands, and the rules below it run on what is left.',
+		'Rules run from top to bottom. Traces are sampled once, where the first sample rule stands.',
 	logs:
-		'Collectors first drop logs, then sample them, and hide data last. The first sample rule that matches a log decides.',
+		'Rules run from top to bottom, and each one sees what the rules above it left.',
 };
 
 export const AUTH_OPTIONS: { value: PrometheusAuthKind; label: string }[] = [
@@ -222,7 +221,32 @@ const LOG_SEVERITY: RuleFieldDefinition = {
 	],
 };
 
+const PARSE_FROM: RuleFieldDefinition = {
+	name: 'key',
+	label: 'Read from attribute',
+	placeholder: 'Text of the log',
+};
+const LOG_SCOPE: RuleFieldDefinition[] = [...LOG_MATCH, LOG_SEVERITY];
+
 export const LOG_RULES: RuleTypeDefinition<LogRuleType>[] = [
+	{
+		type: 'parse_json',
+		label: 'Read fields from JSON',
+		fields: [PARSE_FROM, ...LOG_SCOPE],
+	},
+	{
+		type: 'parse_regex',
+		label: 'Read fields with a regex',
+		fields: [
+			{
+				name: 'pattern',
+				label: 'Regex with named parts',
+				placeholder: 'status=(?P<status>[0-9]+)',
+			},
+			PARSE_FROM,
+			...LOG_SCOPE,
+		],
+	},
 	{ type: 'drop_log', label: 'Drop logs', fields: [...LOG_MATCH, LOG_SEVERITY] },
 	{ type: 'keep_log', label: 'Keep only logs', fields: LOG_MATCH },
 	{
@@ -267,7 +291,30 @@ export const LOG_RULES: RuleTypeDefinition<LogRuleType>[] = [
 	{
 		type: 'redact_attribute',
 		label: 'Redact attribute',
-		fields: [ATTRIBUTE, ...LOG_MATCH],
+		fields: [ATTRIBUTE, ...LOG_SCOPE],
+	},
+	{
+		type: 'set_attribute',
+		label: 'Set attribute',
+		fields: [
+			ATTRIBUTE,
+			{ name: 'value', label: 'Value', placeholder: 'prod' },
+			...LOG_SCOPE,
+		],
+	},
+	{
+		type: 'rename_attribute',
+		label: 'Rename attribute',
+		fields: [
+			ATTRIBUTE,
+			{ name: 'target', label: 'New name', placeholder: 'enduser.email' },
+			...LOG_SCOPE,
+		],
+	},
+	{
+		type: 'remove_attribute',
+		label: 'Remove attribute',
+		fields: [ATTRIBUTE, ...LOG_SCOPE],
 	},
 ];
 
@@ -319,6 +366,25 @@ export const TRACE_TEMPLATES: PipelineTemplate<TraceRuleType>[] = [
 ];
 
 export const LOG_TEMPLATES: PipelineTemplate<LogRuleType>[] = [
+	{
+		name: 'Read the status, then drop successes',
+		description: 'Logs with status=200 in their text',
+		rules: [
+			{
+				type: 'parse_regex',
+				values: { pattern: 'status=(?P<status>[0-9]{3})' },
+			},
+			{
+				type: 'drop_log',
+				values: { attribute: 'status', attributeMatch: '^2' },
+			},
+		],
+	},
+	{
+		name: 'Read JSON logs',
+		description: 'Every field of the JSON becomes an attribute',
+		rules: [{ type: 'parse_json', values: {} }],
+	},
 	{
 		name: 'Drop health checks',
 		description: 'Logs of /health, /ready, /live and /ping',

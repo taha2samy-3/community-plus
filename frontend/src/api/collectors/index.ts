@@ -241,7 +241,24 @@ export interface MetricProcessingRule {
 	value?: string;
 }
 
+/** The pipeline that is edited. Without an ID it is a new one, which runs last. */
+export interface PreviewTarget {
+	id?: string;
+	name?: string;
+}
+
+/** What a rule did to a sample. `rule` is 0 for what collectors do after all rules. */
+export interface PreviewStep {
+	pipelineId?: string;
+	pipeline?: string;
+	rule: number;
+	text: string;
+	dropped?: boolean;
+}
+
 export interface MetricPreviewRequest {
+	/** Adds the other saved pipelines to the preview. */
+	pipeline?: PreviewTarget;
 	window?: SourceStatusWindow;
 	limit?: number;
 	metricName?: string;
@@ -256,7 +273,7 @@ export interface MetricSampleDiff {
 	before: MetricSample;
 	after?: MetricSample;
 	dropped: boolean;
-	changes?: string[];
+	steps?: PreviewStep[];
 }
 
 export interface MetricPreviewResponse {
@@ -318,6 +335,8 @@ export interface TraceProcessingRule extends AttributeCondition {
 }
 
 export interface TracePreviewRequest {
+	/** Adds the other saved pipelines to the preview. */
+	pipeline?: PreviewTarget;
 	window?: SourceStatusWindow;
 	limit?: number;
 	service?: string;
@@ -331,8 +350,9 @@ export interface TraceSpanDiff {
 	before: TraceSampleSpan;
 	after?: TraceSampleSpan;
 	dropped: boolean;
-	reason?: string;
-	changes?: string[];
+	steps?: PreviewStep[];
+	/** From before the time range, because rules that already run drop new ones. */
+	older?: boolean;
 }
 
 export interface TracePreviewResponse {
@@ -352,7 +372,12 @@ export type LogRuleType =
 	| 'keep_log'
 	| 'sample_log'
 	| 'hide_data'
-	| 'redact_attribute';
+	| 'redact_attribute'
+	| 'parse_json'
+	| 'parse_regex'
+	| 'set_attribute'
+	| 'rename_attribute'
+	| 'remove_attribute';
 
 export interface LogSample {
 	timestamp: string;
@@ -373,9 +398,13 @@ export interface LogProcessingRule extends AttributeCondition {
 	data?: string;
 	pattern?: string;
 	key?: string;
+	target?: string;
+	value?: string;
 }
 
 export interface LogPreviewRequest {
+	/** Adds the other saved pipelines to the preview. */
+	pipeline?: PreviewTarget;
 	window?: SourceStatusWindow;
 	limit?: number;
 	service?: string;
@@ -389,8 +418,9 @@ export interface LogSampleDiff {
 	before: LogSample;
 	after?: LogSample;
 	dropped: boolean;
-	reason?: string;
-	changes?: string[];
+	steps?: PreviewStep[];
+	/** From before the time range, because rules that already run drop new ones. */
+	older?: boolean;
 }
 
 /** Counts all logs of the time range, not only the samples. */
@@ -398,6 +428,8 @@ export interface LogEffect {
 	total: number;
 	dropped: number;
 	reductionPercent: number;
+	/** How many of the newest logs it was estimated from, when they could not all be counted. */
+	estimatedFrom?: number;
 }
 
 export interface LogPreviewResponse {

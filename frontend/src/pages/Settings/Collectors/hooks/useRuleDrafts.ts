@@ -20,11 +20,18 @@ export function useRuleDrafts<TType extends string>(
 	const remove = (id: number): void =>
 		setRules((prev) => prev.filter((item) => item.id !== id));
 
+	const move = (index: number, by: number): void =>
+		setRules((prev) => {
+			const next = [...prev];
+			[next[index], next[index + by]] = [next[index + by], next[index]];
+			return next;
+		});
+
 	const replace = (next: Omit<RuleDraft<TType>, 'id'>[]): void => {
 		const first = nextId.current;
 		nextId.current += next.length;
 		setRules(next.map((rule, index) => ({ ...rule, id: first + index })));
 	};
 
-	return { rules, add, change, remove, replace };
+	return { rules, add, change, remove, move, replace };
 }

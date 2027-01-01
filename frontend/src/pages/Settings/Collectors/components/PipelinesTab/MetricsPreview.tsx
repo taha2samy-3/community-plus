@@ -4,6 +4,7 @@ import {
 	CollectorCluster,
 	MetricProcessingRule,
 	previewMetricsRules,
+	PreviewTarget,
 } from 'api/collectors';
 
 import { STATUS_WINDOWS } from '../../constants';
@@ -16,9 +17,10 @@ interface MetricsPreviewProps {
 	rules: MetricProcessingRule[];
 	/** Undefined for all clusters. */
 	clusters?: CollectorCluster[];
+	pipeline: PreviewTarget;
 }
 
-function MetricsPreview({ rules, clusters }: MetricsPreviewProps): JSX.Element {
+function MetricsPreview({ rules, clusters, pipeline }: MetricsPreviewProps): JSX.Element {
 	const [window, setWindow] = useState(STATUS_WINDOWS[0]);
 	const [metricName, setMetricName] = useState('');
 	const [jobName, setJobName] = useState('');
@@ -26,6 +28,7 @@ function MetricsPreview({ rules, clusters }: MetricsPreviewProps): JSX.Element {
 		window,
 		metricName: metricName.trim() || undefined,
 		jobName: jobName.trim() || undefined,
+		pipeline,
 		clusterIds: clusters?.map(({ id }) => id),
 		rules,
 	});
@@ -63,13 +66,14 @@ function MetricsPreview({ rules, clusters }: MetricsPreviewProps): JSX.Element {
 					summary={`${result.uniqueSeriesBefore} series become ${result.uniqueSeriesAfter} (${result.reductionPercent}% fewer), ${result.droppedCount} of ${result.beforeCount} samples dropped`}
 					reductionPercent={result.reductionPercent}
 					notes={result.notes}
-					rows={result.diffs.map(({ before, after, dropped, changes }) => ({
+					rows={result.diffs.map(({ before, after, dropped, steps }) => ({
 						before: `${before.name} ${formatLabels(before.labels)}`,
 						after: after ? `${after.name} ${formatLabels(after.labels)}` : '-',
 						dropped,
-						note: changes?.join(', ') ?? '',
+						steps: steps ?? [],
 					}))}
 					yaml={result.generatedYaml}
+					target={pipeline.name ?? ''}
 				/>
 			)}
 		</>

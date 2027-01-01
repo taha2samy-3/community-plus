@@ -70,6 +70,10 @@
 	overflow-wrap: anywhere;
 }
 
+.droppedStep {
+	color: var(--callout-error-title);
+}
+
 .toolbar {
 	display: flex;
 	flex-wrap: wrap;
