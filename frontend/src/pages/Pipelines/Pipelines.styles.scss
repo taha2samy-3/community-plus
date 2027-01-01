@@ -10,4 +10,10 @@
 	&-list {
 		padding: 16px 0;
 	}
+
+	&-signoz {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+	}
 }

@@ -124,7 +124,7 @@ function SignalPipelines({
 				</Text>
 			)}
 			{signal === 'logs' && (
-				<div>
+				<div className={styles.section}>
 					<Text strong color="main">
 						In your clusters
 					</Text>

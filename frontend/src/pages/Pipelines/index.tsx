@@ -56,7 +56,7 @@ function Pipelines(): JSX.Element {
 				children: (
 					<div className="pipeline-tabs-list">
 						<SignalPipelines signal="logs">
-							<section data-testid="signoz-pipelines">
+							<section className="pipeline-tabs-signoz" data-testid="signoz-pipelines">
 								<Text strong color="main">
 									In SigNoz
 								</Text>
