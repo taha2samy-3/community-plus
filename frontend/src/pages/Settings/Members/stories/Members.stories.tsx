@@ -15,6 +15,7 @@ import {
 } from './Members.stories.mocks';
 import {
 	confirmDeleteMember,
+	confirmRemoveTwoFactor,
 	confirmRevokeInvite,
 	copyInviteLink,
 	copyResetLink,
@@ -30,6 +31,7 @@ import {
 	openPendingMember,
 	openRoleDropdown,
 	openStatusChip,
+	removeTwoFactor,
 	revokeInviteToast,
 	saveMemberName,
 	selectInviteRoles,
@@ -287,4 +289,17 @@ export const InviteLinkCopiedToast: Story = {
 export const ResetLinkFailedToast: Story = {
 	args: { resetLink: 'no-token' },
 	play: failResetLink,
+};
+
+/** Removing two-factor codes asks first: the password alone is enough after it. */
+export const RemoveTwoFactorConfirm: Story = {
+	play: confirmRemoveTwoFactor,
+};
+
+/**
+ * Two-factor codes removed: the toast confirming it. Set Two-factor removal to
+ * `error` to see the modal instead.
+ */
+export const TwoFactorRemovedToast: Story = {
+	play: removeTwoFactor,
 };

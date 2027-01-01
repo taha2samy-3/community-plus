@@ -87,6 +87,12 @@ export const ProviderSelectorOpen: Story = {
 	play: openProviderSelector,
 };
 
+/** Interaction: the community build offers every provider without a licence. */
+export const ProviderSelectorCommunity: Story = {
+	args: { license: 'community' },
+	play: openProviderSelector,
+};
+
 /** Interaction: advanced role mappings expand from a configured identity provider. */
 export const RoleMappingsExpanded: Story = {
 	play: expandRoleMappings,

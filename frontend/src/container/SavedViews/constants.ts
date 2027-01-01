@@ -43,6 +43,15 @@ export const SOURCEPAGE_VS_ROUTES: {
 	meter: ROUTES.METER_EXPLORER,
 } as const;
 
+export const SOURCE_PAGE_TITLE: Record<SavedviewtypesSourceDTO, string> = {
+	logs: 'Logs',
+	traces: 'Traces',
+	metrics: 'Metrics',
+	meter: 'Meter',
+	ai_observability: 'AI Observability',
+	audit: 'Audit Logs',
+};
+
 export const MY_VIEW_NAME = 'My view';
 
 export const SAVED_VIEW_LOAD_FAILED_NAME = 'View failed to load';

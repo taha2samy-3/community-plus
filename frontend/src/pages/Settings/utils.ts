@@ -4,6 +4,7 @@ import { ROLES, USER_ROLES } from 'types/roles';
 
 import {
 	billingSettings,
+	collectorsSettings,
 	generalSettings,
 	ingestionSettings,
 	keyboardShortcuts,
@@ -80,6 +81,7 @@ export const getRoutes = (
 		...mySettings(t),
 		...keyboardShortcuts(t),
 		...mcpServerSettings(t),
+		...collectorsSettings(t),
 	);
 
 	if (isAIAssistantEnabled) {
