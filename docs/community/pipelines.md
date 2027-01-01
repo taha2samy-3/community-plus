@@ -58,4 +58,4 @@ Series can become equal when a label is removed. Choose how to join them: add up
 
 ## From an older version
 
-Rules of `v0.158.0-plus.3` and earlier become steps with the same result when the server starts. Old files can still be imported. Two old "Keep only" rules in different pipelines still drop what does not match both: give each pipeline a filter to fix that.
+Rules of `v0.158.0-plus.3` and earlier show up as steps with the same result, and are saved as steps the next time that you save the pipeline. Old files can still be imported. Two old "Keep only" rules in different pipelines still drop what does not match both: give each pipeline a filter to fix that.
