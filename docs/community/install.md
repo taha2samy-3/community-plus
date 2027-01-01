@@ -23,6 +23,12 @@ Settings go into a file named `.env` next to `compose.yaml`:
 | `PORT` | `8080` | Port of the web interface |
 | `VERSION` | the release of the file | Image tag |
 
+Secrets that you type under Settings → Collectors are encrypted with a key that the first start creates. Keep a copy of it apart from the database backup, because nobody can read the secrets without it:
+
+```bash
+docker compose exec signoz cat /keys/collector-secrets
+```
+
 Before you open the server to a network, put a reverse proxy with HTTPS in front of port 8080, and limit who can reach ports 4317 and 4318: the collector has no login.
 
 ## Switch from SigNoz
@@ -31,7 +37,8 @@ An existing installation of SigNoz `v0.158.0` or older only needs another image 
 
 1. Back up the database of the server: `/var/lib/signoz/signoz.db`, or the PostgreSQL database.
 2. In your Compose file or Helm values, replace `signoz/signoz:<version>` or `signoz/signoz-community:<version>` with `ghcr.io/taha2samy-3/community-plus:<version>`.
-3. Start the server again.
+3. To save secrets under Settings → Collectors, set `SIGNOZ_COLLECTOR_SECRETS_KEY` on the server to the output of `openssl rand -base64 32`. Keep a copy of this key.
+4. Start the server again.
 
 Features that need a SigNoz licence stop working. To go back, restore the backup: an older or original server may not start with a database that a newer one has changed.
 

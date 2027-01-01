@@ -1,0 +1,310 @@
+package collectorfleettypes
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/SigNoz/signoz/pkg/errors"
+	"github.com/SigNoz/signoz/pkg/types"
+	"github.com/SigNoz/signoz/pkg/valuer"
+	"github.com/uptrace/bun"
+)
+
+const (
+	TokenPrefix = "sgz_col_"
+
+	StateConnected    = "connected"
+	StateDisconnected = "disconnected"
+	StateError        = "error"
+
+	VersionStatePending = "pending"
+	VersionStateSent    = "sent"
+	VersionStateApplied = "applied"
+	VersionStateFailed  = "failed"
+
+	DefaultStaleAfter = 90 * time.Second
+
+	clusterNameAttribute = "k8s.cluster.name"
+	maxClusterLabels     = 32
+)
+
+var clusterLabelKeyPattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_./-]{0,127}$`)
+
+type CollectorCluster struct {
+	bun.BaseModel `bun:"table:collector_cluster"`
+
+	types.Identifiable
+	types.TimeAuditable
+	OrgID        valuer.UUID `bun:"org_id,type:text,notnull"`
+	Name         string      `bun:"name,type:text,notnull"`
+	TokenHash    string      `bun:"token_hash,type:text,notnull"`
+	DataEndpoint string      `bun:"data_endpoint,type:text,notnull"`
+	// Added as resource attributes to the metrics, logs and traces of the cluster.
+	Labels map[string]string `bun:"labels,type:text,notnull"`
+}
+
+type CollectorInstance struct {
+	bun.BaseModel `bun:"table:collector_instance"`
+
+	types.Identifiable
+	types.TimeAuditable
+	ClusterID   valuer.UUID `bun:"cluster_id,type:text,notnull"`
+	InstanceUID string      `bun:"instance_uid,type:text,notnull"`
+	Version     string      `bun:"version,type:text,notnull"`
+	State       string      `bun:"state,type:text,notnull"`
+	LastSeenAt  time.Time   `bun:"last_seen_at,notnull"`
+	LastError   string      `bun:"last_error,type:text,notnull"`
+	// The last remote config that this collector reported, and what became of it.
+	ConfigHash  string `bun:"config_hash,type:text,notnull"`
+	ConfigState string `bun:"config_state,type:text,notnull"`
+	ConfigError string `bun:"config_error,type:text,notnull"`
+}
+
+type CollectorSource struct {
+	bun.BaseModel `bun:"table:collector_source"`
+
+	types.Identifiable
+	types.TimeAuditable
+	OrgID   valuer.UUID `bun:"org_id,type:text,notnull"`
+	Kind    string      `bun:"kind,type:text,notnull"`
+	Name    string      `bun:"name,type:text,notnull"`
+	Spec    string      `bun:"spec,type:text,notnull"`
+	Enabled bool        `bun:"enabled,notnull"`
+}
+
+type CollectorSourceCluster struct {
+	bun.BaseModel `bun:"table:collector_source_cluster"`
+
+	SourceID  valuer.UUID `bun:"source_id,type:text,notnull,pk"`
+	ClusterID valuer.UUID `bun:"cluster_id,type:text,notnull,pk"`
+}
+
+type CollectorSecret struct {
+	bun.BaseModel `bun:"table:collector_secret"`
+
+	types.Identifiable
+	types.TimeAuditable
+	OrgID      valuer.UUID `bun:"org_id,type:text,notnull"`
+	Name       string      `bun:"name,type:text,notnull"`
+	Kind       string      `bun:"kind,type:text,notnull"`
+	FileName   string      `bun:"file_name,type:text,notnull"`
+	Ciphertext string      `bun:"ciphertext,type:text,notnull"`
+}
+
+type CollectorConfigVersion struct {
+	bun.BaseModel `bun:"table:collector_config_version"`
+
+	types.Identifiable
+	types.TimeAuditable
+	ClusterID valuer.UUID `bun:"cluster_id,type:text,notnull"`
+	Version   int         `bun:"version,notnull"`
+	YAML      string      `bun:"yaml,type:text,notnull"`
+	Hash      string      `bun:"hash,type:text,notnull"`
+	State     string      `bun:"state,type:text,notnull"`
+	CreatedBy string      `bun:"created_by,type:text,notnull"`
+}
+
+// DeliveryHash identifies this version to the collectors. A retry or a restore has the
+// content of an earlier version, and must not be mistaken for it.
+func (v CollectorConfigVersion) DeliveryHash() string {
+	sum := sha256.Sum256([]byte(v.ID.StringValue() + v.Hash))
+	return hex.EncodeToString(sum[:])
+}
+
+// SettingsState is what the collector reported, except that it cannot run settings while it
+// crashes. A supervisor reports "applied" when it gets the settings of a crashing collector again.
+func (i CollectorInstance) SettingsState() string {
+	if i.ConfigState != VersionStateApplied || i.State != StateError {
+		return i.ConfigState
+	}
+	if i.LastError == "" {
+		return VersionStateSent
+	}
+	return VersionStateFailed
+}
+
+// RolloutState derives what became of a version from the connected collectors: failed if
+// one refused it, applied once all of them run it.
+func (v CollectorConfigVersion) RolloutState(instances []CollectorInstance, now time.Time, staleAfter time.Duration) string {
+	hash := v.DeliveryHash()
+	connected, answered, applied, failed := 0, 0, 0, 0
+	for _, inst := range instances {
+		if EffectiveInstanceState(inst.State, inst.LastSeenAt, now, staleAfter) == StateDisconnected {
+			continue
+		}
+		connected++
+		if inst.ConfigHash != hash {
+			continue
+		}
+		answered++
+		switch inst.SettingsState() {
+		case VersionStateApplied:
+			applied++
+		case VersionStateFailed:
+			failed++
+		}
+	}
+	switch {
+	case connected == 0:
+		return v.State
+	case failed > 0:
+		return VersionStateFailed
+	case applied == connected:
+		return VersionStateApplied
+	case answered == 0 && v.State == VersionStatePending:
+		return VersionStatePending
+	default:
+		return VersionStateSent
+	}
+}
+
+type PostableCluster struct {
+	Name         string            `json:"name"`
+	DataEndpoint string            `json:"dataEndpoint"`
+	Labels       map[string]string `json:"labels,omitempty"`
+}
+
+type UpdatableCluster struct {
+	Name         string            `json:"name"`
+	DataEndpoint string            `json:"dataEndpoint"`
+	Labels       map[string]string `json:"labels,omitempty"`
+}
+
+type GettableCollectorInstance struct {
+	ID          valuer.UUID `json:"id"`
+	ClusterID   valuer.UUID `json:"clusterId"`
+	InstanceUID string      `json:"instanceUid"`
+	Version     string      `json:"version"`
+	State       string      `json:"state"`
+	LastSeenAt  time.Time   `json:"lastSeenAt"`
+	LastError   string      `json:"lastError"`
+	ConfigHash  string      `json:"configHash"`
+	// ConfigVersion is 0 when the collector did not report a version of this cluster.
+	ConfigVersion int    `json:"configVersion"`
+	ConfigState   string `json:"configState"`
+	ConfigError   string `json:"configError"`
+}
+
+type GettableCluster struct {
+	ID             valuer.UUID                 `json:"id"`
+	OrgID          valuer.UUID                 `json:"orgId"`
+	Name           string                      `json:"name"`
+	DataEndpoint   string                      `json:"dataEndpoint"`
+	Labels         map[string]string           `json:"labels"`
+	CollectorCount int                         `json:"collectorCount"`
+	ConnectedCount int                         `json:"connectedCount"`
+	State          string                      `json:"state"`
+	LastSeenAt     *time.Time                  `json:"lastSeenAt,omitempty"`
+	Collectors     []GettableCollectorInstance `json:"collectors,omitempty"`
+	// ConfigVersion is 0 until a config is applied for the first time.
+	ConfigVersion int    `json:"configVersion"`
+	ConfigState   string `json:"configState"`
+	// UnappliedChanges tells that the sources or the cluster changed after ConfigVersion.
+	UnappliedChanges bool      `json:"unappliedChanges"`
+	CreatedAt        time.Time `json:"createdAt"`
+	UpdatedAt        time.Time `json:"updatedAt"`
+}
+
+type GettableClusterWithToken struct {
+	GettableCluster
+	Token string `json:"token"`
+}
+
+func GenerateClusterToken() (string, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", errors.WrapInternalf(err, errors.CodeInternal, "failed to generate cluster token")
+	}
+	return TokenPrefix + base64.RawURLEncoding.EncodeToString(raw), nil
+}
+
+func HashClusterToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+func VerifyClusterTokenHash(token, expectedHash string) bool {
+	if token == "" || expectedHash == "" {
+		return false
+	}
+	actualHash := HashClusterToken(token)
+	return subtle.ConstantTimeCompare([]byte(actualHash), []byte(expectedHash)) == 1
+}
+
+func ParseBearerToken(header string) (string, bool) {
+	scheme, token, ok := strings.Cut(strings.TrimSpace(header), " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") {
+		return "", false
+	}
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return "", false
+	}
+	return token, true
+}
+
+func ValidateClusterInput(name, dataEndpoint string) (string, string, error) {
+	name = strings.TrimSpace(name)
+	dataEndpoint = strings.TrimSpace(dataEndpoint)
+	if name == "" {
+		return "", "", errors.NewInvalidInputf(errors.CodeInvalidInput, "cluster name is required")
+	}
+	if len(name) > 128 {
+		return "", "", errors.NewInvalidInputf(errors.CodeInvalidInput, "cluster name must be 128 characters or fewer")
+	}
+	if strings.Contains(name, "${") || strings.Contains(dataEndpoint, "${") {
+		return "", "", errors.NewInvalidInputf(errors.CodeInvalidInput, "variable expansion syntax (${...}) is not allowed")
+	}
+	if dataEndpoint != "" {
+		parsed, err := url.Parse(dataEndpoint)
+		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+			return "", "", errors.NewInvalidInputf(errors.CodeInvalidInput, "dataEndpoint must be a valid http:// or https:// URL")
+		}
+	}
+	return name, dataEndpoint, nil
+}
+
+// ValidateClusterLabels returns the labels without surrounding spaces, and never nil.
+func ValidateClusterLabels(labels map[string]string) (map[string]string, error) {
+	if len(labels) > maxClusterLabels {
+		return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "a cluster can have at most %d labels", maxClusterLabels)
+	}
+	out := make(map[string]string, len(labels))
+	for key, value := range labels {
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		if !clusterLabelKeyPattern.MatchString(key) {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "label name %q must match %s", key, clusterLabelKeyPattern.String())
+		}
+		if key == clusterNameAttribute {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "label %q is set from the cluster name", key)
+		}
+		if value == "" || len(value) > 256 {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "the value of label %q must have 1 to 256 characters", key)
+		}
+		if containsExpansion(value) {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "variable expansion syntax (${...}) is not allowed")
+		}
+		out[key] = value
+	}
+	return out, nil
+}
+
+func EffectiveInstanceState(state string, lastSeenAt, now time.Time, staleAfter time.Duration) string {
+	if state == StateDisconnected {
+		return StateDisconnected
+	}
+	if staleAfter > 0 && now.Sub(lastSeenAt) > staleAfter {
+		return StateDisconnected
+	}
+	if state == StateError {
+		return StateError
+	}
+	return StateConnected
+}
