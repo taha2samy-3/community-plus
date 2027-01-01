@@ -140,7 +140,7 @@ function CollectorPage({
 						)}
 						{isAdmin && collector.state === 'disconnected' && (
 							<Button
-								variant="ghost"
+								variant="link"
 								color="danger"
 								size="sm"
 								prefix={<Trash2 size={14} />}

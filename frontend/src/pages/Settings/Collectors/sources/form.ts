@@ -140,7 +140,7 @@ function toPrometheusSpec(values: SourceFormValues): SourceSpec {
 /** Only the fields that the kind uses, and saved ones that the form does not show. */
 export function toSourceSpec(
 	values: SourceFormValues,
-	saved?: SourceSpec,
+	_saved?: SourceSpec,
 ): SourceSpec {
 	const { kind } = values;
 	const { address, login, hasInterval } = sourceKindOf(kind);
