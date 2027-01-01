@@ -6,17 +6,17 @@
 - "Show me what dropping health check logs in the `prod` cluster would remove."
 - "Which collectors did not accept the last change, and why?"
 
-It is a fork of the SigNoz MCP server under the Apache 2.0 license. It keeps the original tools for logs, traces, metrics, dashboards, alerts and saved views, and adds 28 tools for collectors and pipelines.
+It is a fork of the SigNoz MCP server under the Apache 2.0 license. It keeps the original tools for logs, traces, metrics, dashboards, alerts and saved views, and adds 31 tools for collectors and pipelines.
 
 ## Setup
 
-You need Docker, and Community Plus `v0.158.0-plus.3` or newer.
+You need Docker, and Community Plus `v0.158.0-plus.4` or newer.
 
 1. In SigNoz, open **Settings → Service Accounts**, create an account and add a key. The role of the account limits what the assistant can do:
 
    | Role | Can do |
    |---|---|
-   | Viewer | Read data and the state of collectors, and preview collector rules |
+   | Viewer | Read data and the state of collectors, and preview pipelines |
    | Editor | Also change dashboards, alerts, saved views and SigNoz log pipelines |
    | Admin | Also change collectors, sources, pipelines and secrets, and export or import them |
 
@@ -81,25 +81,26 @@ All names start with `signoz_`.
 
 | Area | Tools |
 |---|---|
-| Clusters | `list_collector_clusters`, `get_collector_cluster`, `create_collector_cluster`, `update_collector_cluster`, `delete_collector_cluster`, `rotate_collector_cluster_token`, `apply_collector_cluster` |
-| Prometheus sources | `list_collector_sources`, `get_collector_source`, `create_collector_source`, `update_collector_source`, `delete_collector_source` |
+| Clusters | `list_collector_clusters`, `get_collector_cluster`, `create_collector_cluster`, `update_collector_cluster`, `delete_collector_cluster`, `rotate_collector_cluster_token`, `get_collector_changes`, `apply_collector_cluster`, `get_collector_telemetry`, `get_collector_install_command` |
+| Sources | `list_collector_sources`, `get_collector_source`, `create_collector_source`, `update_collector_source`, `delete_collector_source` |
 | Pipelines in the clusters | `list_collector_pipelines`, `preview_collector_pipeline`, `create_collector_pipeline`, `update_collector_pipeline`, `delete_collector_pipeline`, `reorder_collector_pipelines` |
 | Secrets | `list_collector_secrets`, `create_collector_secret`, `update_collector_secret`, `delete_collector_secret` |
 | Export and import | `export_collector_settings`, `import_collector_settings` |
 | SigNoz log pipelines | `list_log_pipelines`, `preview_log_pipeline`, `apply_log_pipeline`, `rollback_log_pipeline` |
 
-The [README of the server](https://github.com/taha2samy-3/community-plus-mcp/blob/main/README.md#collector-tools) lists the parameters of each tool and the types of rules.
+The [README of the server](https://github.com/taha2samy-3/community-plus-mcp/blob/main/README.md#collector-tools) lists the parameters of each tool, the steps of pipelines and the kinds of sources.
 
 ## Change a pipeline safely
 
 Saving a source or a pipeline changes nothing in a cluster until it is applied:
 
-1. **Preview** the rules on recent data: `signoz_preview_collector_pipeline`.
+1. **Preview** the steps on recent data: `signoz_preview_collector_pipeline`.
 2. **Save** them: `signoz_create_collector_pipeline` or `signoz_update_collector_pipeline`.
-3. **Apply** all saved changes of the cluster: `signoz_apply_collector_cluster`.
-4. **Check** that the collectors accepted them: `configState` in `signoz_get_collector_cluster`.
+3. **Review** what changes in the cluster: `signoz_get_collector_changes`.
+4. **Apply** all saved changes of the cluster: `signoz_apply_collector_cluster`.
+5. **Check** that the collectors accepted them: `configState` in `signoz_get_collector_cluster`.
 
-Applying sends everything that is saved for the cluster, including changes that somebody else saved. Data that a rule drops is not stored and cannot be restored.
+Applying sends everything that is saved for the cluster, including changes that somebody else saved. Data that a step drops is not stored and cannot be restored.
 
 SigNoz log pipelines have no separate apply step. `signoz_apply_log_pipeline` and `signoz_rollback_log_pipeline` only show the change unless they are called with `dryRun=false`. Do not edit these pipelines in two places at once: the version check cannot stop every conflict.
 

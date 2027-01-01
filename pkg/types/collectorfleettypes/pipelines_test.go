@@ -11,18 +11,18 @@ import (
 )
 
 func TestCollectorPipeline_SetRejectsWhatCollectorsCannotRun(t *testing.T) {
-	rule := []MetricProcessingRule{{Type: MetricRuleDropMetric, Match: "^go_"}}
+	drop := func(where string) PipelineSpec { return stepsOf("", PipelineStep{Type: StepDrop, Where: where}) }
 	for name, tc := range map[string]struct {
 		signal string
 		req    UpdatablePipeline
 		pass   bool
 	}{
-		"metrics":      {PipelineSignalMetrics, UpdatablePipeline{Name: "a", MetricRules: rule}, true},
-		"logs":         {PipelineSignalLogs, UpdatablePipeline{Name: "a", LogRules: []LogProcessingRule{{Type: LogRuleDrop, Service: "a"}}}, true},
-		"no name":      {PipelineSignalMetrics, UpdatablePipeline{Name: " ", MetricRules: rule}, false},
-		"no rules":     {PipelineSignalMetrics, UpdatablePipeline{Name: "a"}, false},
-		"wrong signal": {PipelineSignalTraces, UpdatablePipeline{Name: "a", MetricRules: rule}, false},
-		"broken regex": {PipelineSignalMetrics, UpdatablePipeline{Name: "a", MetricRules: []MetricProcessingRule{{Type: MetricRuleDropMetric, Match: "("}}}, false},
+		"metrics":      {PipelineSignalMetrics, UpdatablePipeline{Name: "a", PipelineSpec: drop("metric_name LIKE 'go_%'")}, true},
+		"logs":         {PipelineSignalLogs, UpdatablePipeline{Name: "a", PipelineSpec: drop("service.name = 'a'")}, true},
+		"no name":      {PipelineSignalMetrics, UpdatablePipeline{Name: " ", PipelineSpec: drop("a = 1")}, false},
+		"no steps":     {PipelineSignalMetrics, UpdatablePipeline{Name: "a"}, false},
+		"wrong signal": {PipelineSignalTraces, UpdatablePipeline{Name: "a", PipelineSpec: stepsOf("", PipelineStep{Type: StepParse, Format: ParseFormatJSON})}, false},
+		"broken regex": {PipelineSignalMetrics, UpdatablePipeline{Name: "a", PipelineSpec: drop("a REGEXP '('")}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			pipeline := CollectorPipeline{Signal: tc.signal}
@@ -31,29 +31,26 @@ func TestCollectorPipeline_SetRejectsWhatCollectorsCannotRun(t *testing.T) {
 	}
 }
 
-func TestBuildClusterCollectorYAML_RunsThePipelinesOfTheCluster(t *testing.T) {
+func TestBuildClusterConfigs_RunsThePipelinesOfTheCluster(t *testing.T) {
 	here, elsewhere := valuer.GenerateUUID(), valuer.GenerateUUID()
-	pipeline := func(signal, rules string, enabled bool, clusters ...string) CollectorPipeline {
-		return CollectorPipeline{Signal: signal, Rules: rules, Enabled: enabled, AllClusters: len(clusters) == 0, ClusterIDs: clusters}
+	var pipelines []CollectorPipeline
+	add := func(id, signal, rules string, enabled bool, clusters ...string) {
+		pipeline := CollectorPipeline{Signal: signal, Rules: rules, Enabled: enabled, AllClusters: len(clusters) == 0, ClusterIDs: clusters}
+		pipeline.ID = valuer.MustNewUUID("00000000-0000-7000-8000-" + id)
+		pipelines = append(pipelines, pipeline)
 	}
-	rules, err := RulesForCluster([]CollectorPipeline{
-		pipeline(PipelineSignalMetrics, `[{"type":"drop_metric","match":"first"}]`, true),
-		pipeline(PipelineSignalMetrics, `[{"type":"drop_metric","match":"second"}]`, true, here.StringValue()),
-		pipeline(PipelineSignalMetrics, `[{"type":"drop_metric","match":"off"}]`, false),
-		pipeline(PipelineSignalMetrics, `[{"type":"drop_metric","match":"other"}]`, true, elsewhere.StringValue()),
-		pipeline(PipelineSignalTraces, `[{"type":"drop_span","nameMatch":"health"},{"type":"redact_attribute","key":"k"},{"type":"tail_sample","samplePercent":10}]`, true),
-		pipeline(PipelineSignalLogs, `[{"type":"hide_data","data":"email"}]`, true),
-	}, here)
+	add("00000000000a", PipelineSignalMetrics, `[{"type":"drop_metric","match":"first"}]`, true)
+	add("00000000000b", PipelineSignalMetrics, `{"steps":[{"type":"drop","where":"metric_name = 'x'"},{"type":"drop","where":"a = 1","disabled":true},{"type":"remove","fields":[{"from":"a"}]}]}`, true, here.StringValue())
+	add("00000000000c", PipelineSignalMetrics, `[{"type":"drop_metric","match":"off"}]`, false)
+	add("00000000000d", PipelineSignalMetrics, `[{"type":"drop_metric","match":"other"}]`, true, elsewhere.StringValue())
+	add("00000000000e", PipelineSignalTraces, `[{"type":"drop_span","nameMatch":"health"},{"type":"redact_attribute","key":"k"},{"type":"tail_sample","samplePercent":10}]`, true)
+	add("00000000000f", PipelineSignalLogs, `[{"type":"hide_data","data":"email"}]`, true)
+	steps, err := ProcessorsForCluster(pipelines, here)
 	require.NoError(t, err)
-	raw, _, err := BuildClusterCollectorYAML(CollectorCluster{Name: "prod"}, nil, rules, nil)
+	raw, _, _, err := BuildClusterConfigs(CollectorCluster{Name: "prod"}, nil, steps, nil)
 	require.NoError(t, err)
 
 	var doc struct {
-		Processors map[string]struct {
-			Metrics struct {
-				Metric []string `yaml:"metric"`
-			} `yaml:"metrics"`
-		} `yaml:"processors"`
 		Service struct {
 			Pipelines map[string]struct {
 				Processors []string `yaml:"processors"`
@@ -61,10 +58,9 @@ func TestBuildClusterCollectorYAML_RunsThePipelinesOfTheCluster(t *testing.T) {
 		} `yaml:"service"`
 	}
 	require.NoError(t, yaml.Unmarshal([]byte(raw), &doc))
-	assert.Equal(t, []string{`IsMatch(name, "first")`, `IsMatch(name, "second")`}, doc.Processors["filter/metrics"].Metrics.Metric)
-	assert.Equal(t, []string{"memory_limiter", "filter/metrics", "resource/cluster", "batch"}, doc.Service.Pipelines["metrics"].Processors)
-	assert.Equal(t, []string{"memory_limiter", "resource/cluster", "filter/traces", "transform/traces", "tail_sampling", "batch"}, doc.Service.Pipelines["traces"].Processors)
-	assert.Equal(t, []string{"memory_limiter", "resource/cluster", "redaction/logs", "resource/cluster_name", "batch"}, doc.Service.Pipelines["logs"].Processors)
+	assert.Equal(t, []string{"memory_limiter", "resource/cluster", "filter/00000000000a_1", "filter/00000000000b_1", "transform/00000000000b_3", "batch"}, doc.Service.Pipelines["metrics"].Processors)
+	assert.Equal(t, []string{"memory_limiter", "resource/cluster", "filter/00000000000e_1", "transform/00000000000e_2", "tail_sampling/00000000000e_3", "batch"}, doc.Service.Pipelines["traces"].Processors)
+	assert.Equal(t, []string{"memory_limiter", "resource/cluster", "transform/00000000000f_1_hide", "redaction/00000000000f_1", "transform/00000000000f_1_show", "batch"}, doc.Service.Pipelines["logs"].Processors)
 }
 
 func TestCollectorPipeline_StatusIn(t *testing.T) {

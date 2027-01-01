@@ -86,7 +86,7 @@ func (s *service) CreateSource(ctx context.Context, orgID valuer.UUID, req *coll
 		Identifiable:  types.Identifiable{ID: valuer.GenerateUUID()},
 		TimeAuditable: types.TimeAuditable{CreatedAt: now, UpdatedAt: now},
 		OrgID:         orgID,
-		Kind:          collectorfleettypes.SourceKindPrometheus,
+		Kind:          collectorfleettypes.SourceKindOf(req.Kind),
 		Name:          name,
 		Spec:          string(specJSON),
 		Enabled:       enabled,
@@ -94,7 +94,7 @@ func (s *service) CreateSource(ctx context.Context, orgID valuer.UUID, req *coll
 	if err := s.store.CreateSource(ctx, src, clusterIDs); err != nil {
 		return nil, err
 	}
-	rendered, err := collectorfleettypes.BuildPrometheusYAML(name, spec, secretFilePath)
+	rendered, err := collectorfleettypes.BuildSourceYAML(collectorfleettypes.ClusterConfigSource{Kind: src.Kind, Name: name, Spec: spec}, secretFilePath)
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +146,7 @@ func (s *service) UpdateSource(ctx context.Context, orgID, id valuer.UUID, req *
 	if err := s.store.UpdateSource(ctx, existing, clusterIDs); err != nil {
 		return nil, err
 	}
-	rendered, err := collectorfleettypes.BuildPrometheusYAML(name, spec, secretFilePath)
+	rendered, err := collectorfleettypes.BuildSourceYAML(collectorfleettypes.ClusterConfigSource{Kind: existing.Kind, Name: name, Spec: spec}, secretFilePath)
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +189,7 @@ func (s *service) PreviewSource(ctx context.Context, orgID valuer.UUID, req *col
 			}
 		}
 	}
-	rendered, err := collectorfleettypes.BuildPrometheusYAML(name, spec, secretPath)
+	rendered, err := collectorfleettypes.BuildSourceYAML(collectorfleettypes.ClusterConfigSource{Kind: req.Kind, Name: name, Spec: spec}, secretPath)
 	if err != nil {
 		return &collectorfleettypes.PreviewSourceResponse{Valid: false, Errors: []string{err.Error()}}
 	}
@@ -447,7 +447,7 @@ func sourcesBySecretFile(sources []collectorfleettypes.CollectorSource, secrets 
 	paths := secretPaths(secrets)
 	users := map[string][]string{}
 	for _, src := range sources {
-		var spec collectorfleettypes.PrometheusSourceSpec
+		var spec collectorfleettypes.SourceSpec
 		if err := json.Unmarshal([]byte(src.Spec), &spec); err != nil {
 			continue
 		}
@@ -474,7 +474,7 @@ func (s *service) deployedSecretFiles(ctx context.Context, clusterID valuer.UUID
 			}
 			return nil, err
 		}
-		credentials, certificates, err := collectorfleettypes.ConfigSecretFiles(ver.YAML)
+		credentials, certificates, err := collectorfleettypes.ConfigSecretFiles(ver.Configs()...)
 		if err != nil {
 			return nil, err
 		}
@@ -486,7 +486,7 @@ func (s *service) deployedSecretFiles(ctx context.Context, clusterID valuer.UUID
 }
 
 func (s *service) checkCredentialsExist(ctx context.Context, orgID valuer.UUID, ver *collectorfleettypes.CollectorConfigVersion) error {
-	credentials, _, err := collectorfleettypes.ConfigSecretFiles(ver.YAML)
+	credentials, _, err := collectorfleettypes.ConfigSecretFiles(ver.Configs()...)
 	if err != nil {
 		return err
 	}
@@ -691,7 +691,7 @@ func (s *service) FetchClusterSecrets(ctx context.Context, authHeader string) (*
 }
 
 func (s *service) buildSourceView(src collectorfleettypes.CollectorSource, clusterIDs []string, secretFiles map[string]string) (collectorfleettypes.GettableSource, error) {
-	var spec collectorfleettypes.PrometheusSourceSpec
+	var spec collectorfleettypes.SourceSpec
 	if err := json.Unmarshal([]byte(src.Spec), &spec); err != nil {
 		return collectorfleettypes.GettableSource{}, errors.WrapInternalf(err, errors.CodeInternal, "failed to decode source spec for %q", src.Name)
 	}
@@ -699,7 +699,7 @@ func (s *service) buildSourceView(src collectorfleettypes.CollectorSource, clust
 	if spec.SecretName != "" {
 		secretPath = secretFiles[spec.SecretName]
 	}
-	rendered, _ := collectorfleettypes.BuildPrometheusYAML(src.Name, spec, secretPath)
+	rendered, _ := collectorfleettypes.BuildSourceYAML(collectorfleettypes.ClusterConfigSource{Kind: src.Kind, Name: src.Name, Spec: spec}, secretPath)
 	if clusterIDs == nil {
 		clusterIDs = []string{}
 	}
@@ -717,7 +717,7 @@ func (s *service) buildSourceView(src collectorfleettypes.CollectorSource, clust
 	}, nil
 }
 
-func (s *service) resolveSourceSecret(ctx context.Context, orgID valuer.UUID, spec collectorfleettypes.PrometheusSourceSpec) (string, error) {
+func (s *service) resolveSourceSecret(ctx context.Context, orgID valuer.UUID, spec collectorfleettypes.SourceSpec) (string, error) {
 	if spec.SecretName == "" {
 		return "", nil
 	}

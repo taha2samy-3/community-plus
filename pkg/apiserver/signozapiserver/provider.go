@@ -397,9 +397,11 @@ func newProvider(
 		// WebSockets authenticate solely via cluster bearer tokens and stay open.
 		opampPath := "/api/v1/collectors/opamp"
 		secretsPath := "/api/v1/collectors/opamp/secrets"
+		installPath := "/api/v1/collectors/opamp/install"
 		if routePrefix != "" {
 			opampPath = routePrefix + opampPath
 			secretsPath = routePrefix + secretsPath
+			installPath = routePrefix + installPath
 		}
 		baseHandler := httpHandler
 		svc := provider.collectorFleetService
@@ -411,6 +413,10 @@ func newProvider(
 			}
 			if req.URL.Path == secretsPath && req.Method == http.MethodGet && fleetHandler != nil {
 				fleetHandler.FetchClusterSecrets(w, req)
+				return
+			}
+			if req.URL.Path == installPath && req.Method == http.MethodGet && fleetHandler != nil {
+				fleetHandler.InstallScript(w, req)
 				return
 			}
 			baseHandler.ServeHTTP(w, req)

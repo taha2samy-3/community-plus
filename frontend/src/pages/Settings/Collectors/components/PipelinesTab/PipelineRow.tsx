@@ -3,10 +3,11 @@ import { Button } from '@signozhq/ui/button';
 import { Switch } from '@signozhq/ui/switch';
 import { toast } from '@signozhq/ui/toast';
 import { CollectorPipeline, switchPipeline } from 'api/collectors';
+import cx from 'classnames';
 
-import { LOG_RULES, METRIC_RULES, TRACE_RULES } from '../../constants';
 import { useCollectorMutation } from '../../hooks/useCollectors';
-import { getErrorMessage, summarizeRules } from '../../utils';
+import { definitionOf, summarizeStep } from '../../pipelines/steps';
+import { formatCount, getErrorMessage } from '../../utils';
 import Text from '../Text';
 import PipelineClusters from './PipelineClusters';
 
@@ -14,6 +15,8 @@ import styles from '../../Collectors.module.scss';
 
 interface PipelineRowProps {
 	pipeline: CollectorPipeline;
+	/** Undefined while it is not known. */
+	dropped: number | undefined;
 	position: number;
 	isLast: boolean;
 	isAdmin: boolean;
@@ -25,6 +28,7 @@ interface PipelineRowProps {
 
 function PipelineRow({
 	pipeline,
+	dropped,
 	position,
 	isLast,
 	isAdmin,
@@ -33,16 +37,10 @@ function PipelineRow({
 	onOpen,
 	onDelete,
 }: PipelineRowProps): JSX.Element {
-	const { name, description, enabled } = pipeline;
+	const { name, description, enabled, filter, signal, steps } = pipeline;
 	const { mutate: setEnabled, isLoading } = useCollectorMutation(
 		(next: boolean) => switchPipeline(pipeline.id, next),
 	);
-	const rules = [
-		...summarizeRules(pipeline.metricRules ?? [], METRIC_RULES),
-		...summarizeRules(pipeline.traceRules ?? [], TRACE_RULES),
-		...summarizeRules(pipeline.logRules ?? [], LOG_RULES),
-	];
-
 	return (
 		<tr data-testid={`pipeline-${name}`}>
 			<td className={styles.numeric}>{position}</td>
@@ -54,14 +52,21 @@ function PipelineRow({
 					{description && <Text>{description}</Text>}
 				</div>
 			</td>
+			<td className={styles.code}>{filter || <Text>Everything</Text>}</td>
 			<td>
 				<ol className={styles.ruleLines}>
-					{rules.map((rule, index) => (
-						// Two rules can be equal, and the list is never changed in place.
+					{steps.map((step, index) => (
+						// Two steps can be equal, and the list is never changed in place.
 						// oxlint-disable-next-line react/no-array-index-key -- see above
-						<li key={index}>{rule}</li>
+						<li key={index} className={cx(step.disabled && styles.muted)}>
+							{`${definitionOf(signal, step)?.label ?? step.type} `}
+							<span className={styles.stepText}>{summarizeStep(step)}</span>
+						</li>
 					))}
 				</ol>
+			</td>
+			<td className={styles.numeric} data-testid={`pipeline-dropped-${name}`}>
+				{dropped === undefined ? '-' : formatCount(dropped)}
 			</td>
 			<td>
 				<PipelineClusters pipeline={pipeline} />

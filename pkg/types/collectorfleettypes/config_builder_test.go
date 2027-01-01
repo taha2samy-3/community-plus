@@ -1,14 +1,19 @@
 package collectorfleettypes
 
 import (
+	"encoding/json"
+	"maps"
+	"slices"
 	"testing"
 
+	"github.com/SigNoz/signoz/pkg/types"
+	"github.com/SigNoz/signoz/pkg/valuer"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 )
 
-func TestBuildClusterCollectorYAML_MergeAndDollarEscaping(t *testing.T) {
+func TestBuildClusterConfigs_MergeAndDollarEscaping(t *testing.T) {
 	cluster := CollectorCluster{
 		Name:         "prod$eu",
 		DataEndpoint: "https://ingest.example.com:4318/v1/metrics?k=$a",
@@ -16,7 +21,7 @@ func TestBuildClusterCollectorYAML_MergeAndDollarEscaping(t *testing.T) {
 	sources := []ClusterConfigSource{
 		{
 			Name: "zeta",
-			Spec: PrometheusSourceSpec{
+			Spec: SourceSpec{
 				Targets:        []string{"zeta:9090"},
 				MetricsPath:    "/metrics",
 				Scheme:         "http",
@@ -28,7 +33,7 @@ func TestBuildClusterCollectorYAML_MergeAndDollarEscaping(t *testing.T) {
 		},
 		{
 			Name: "alpha",
-			Spec: PrometheusSourceSpec{
+			Spec: SourceSpec{
 				Targets:        []string{"alpha:9090"},
 				MetricsPath:    "/metrics",
 				Scheme:         "https",
@@ -44,12 +49,12 @@ func TestBuildClusterCollectorYAML_MergeAndDollarEscaping(t *testing.T) {
 		"zeta-tok": "/etc/signoz-secrets/zeta-tok",
 	}
 
-	raw, hash, err := BuildClusterCollectorYAML(cluster, sources, ClusterRules{}, secretFiles)
+	raw, _, hash, err := BuildClusterConfigs(cluster, sources, nil, secretFiles)
 	require.NoError(t, err)
 	assert.Len(t, hash, 64)
 
 	// Deterministic across input order.
-	rawReversed, hashReversed, err := BuildClusterCollectorYAML(cluster, []ClusterConfigSource{sources[1], sources[0]}, ClusterRules{}, secretFiles)
+	rawReversed, _, hashReversed, err := BuildClusterConfigs(cluster, []ClusterConfigSource{sources[1], sources[0]}, nil, secretFiles)
 	require.NoError(t, err)
 	assert.Equal(t, raw, rawReversed)
 	assert.Equal(t, hash, hashReversed)
@@ -75,15 +80,15 @@ func TestBuildClusterCollectorYAML_MergeAndDollarEscaping(t *testing.T) {
 	metricsPipeline := svc["pipelines"].(map[string]any)["metrics"].(map[string]any)
 	assert.Equal(t, []any{"memory_limiter", "resource/cluster", "batch"}, metricsPipeline["processors"])
 	assert.Equal(t, []any{"otlp", "prometheus"}, metricsPipeline["receivers"])
-	assert.Equal(t, []any{"otlphttp"}, metricsPipeline["exporters"])
+	assert.Equal(t, []any{"otlp_http"}, metricsPipeline["exporters"])
 }
 
-func TestBuildClusterCollectorYAML_LabelsEverySignal(t *testing.T) {
-	raw, _, err := BuildClusterCollectorYAML(CollectorCluster{
+func TestBuildClusterConfigs_LabelsEverySignal(t *testing.T) {
+	raw, _, _, err := BuildClusterConfigs(CollectorCluster{
 		Name:         "prod",
 		DataEndpoint: "https://ingest:4318",
 		Labels:       map[string]string{"region": "eu", "deployment.environment": "a$b"},
-	}, nil, ClusterRules{}, nil)
+	}, nil, nil, nil)
 	require.NoError(t, err)
 
 	var doc map[string]any
@@ -99,7 +104,140 @@ func TestBuildClusterCollectorYAML_LabelsEverySignal(t *testing.T) {
 		pipeline := pipelines[signal].(map[string]any)
 		assert.Equal(t, []any{"otlp"}, pipeline["receivers"], signal)
 		assert.Contains(t, pipeline["processors"], "resource/cluster", signal)
-		assert.Equal(t, []any{"otlphttp"}, pipeline["exporters"], signal)
+		assert.Equal(t, []any{"otlp_http"}, pipeline["exporters"], signal)
+	}
+}
+
+func allSources() []ClusterConfigSource {
+	return []ClusterConfigSource{
+		{Name: "app", Spec: SourceSpec{Targets: []string{"app:1"}, ScrapeInterval: "30s", MetricsPath: "/metrics", Scheme: "http", AuthKind: AuthKindNone}},
+		{Name: "host", Kind: SourceKindHostMetrics, Spec: SourceSpec{ScrapeInterval: "60s"}},
+		{Name: "files", Kind: SourceKindLogFiles, Spec: SourceSpec{Paths: []string{"/var/log/*.log", `C:\logs\*.log`}, ExcludePaths: []string{"/var/log/x.log"}, LineStart: `^\d+$`}},
+		{Name: "events", Kind: SourceKindWindowsEvents, Spec: SourceSpec{Channels: []string{"System", "My App/Operational"}}},
+		{Name: "pods", Kind: SourceKindKubernetesLogs, Spec: SourceSpec{ExcludeNamespaces: []string{"kube-system"}}},
+		{Name: "kubelet", Kind: SourceKindKubernetesMetrics, Spec: SourceSpec{ScrapeInterval: "60s"}},
+		{Name: "k8s-events", Kind: SourceKindKubernetesEvents},
+		{Name: "objects", Kind: SourceKindKubernetesObjects, Spec: SourceSpec{ScrapeInterval: "60s"}},
+		{Name: "web", Kind: SourceKindHTTPCheck, Spec: SourceSpec{Targets: []string{"https://example.com/a"}, ScrapeInterval: "60s"}},
+		{Name: "pg", Kind: "postgresql", Spec: SourceSpec{Targets: []string{"a:5432", "b:5432"}, Username: "u", SecretName: "db", ScrapeInterval: "60s"}},
+		{Name: "my", Kind: "mysql", Spec: SourceSpec{Targets: []string{"a:3306"}, Username: "u", SecretName: "db", ScrapeInterval: "60s"}},
+		{Name: "mongo", Kind: "mongodb", Spec: SourceSpec{Targets: []string{"a:27017"}, Username: "u", SecretName: "db", ScrapeInterval: "60s"}},
+		{Name: "redis", Kind: "redis", Spec: SourceSpec{Targets: []string{"a:6379"}, ScrapeInterval: "60s", TLS: true}},
+		{Name: "cache", Kind: "memcached", Spec: SourceSpec{Targets: []string{"a:11211"}, ScrapeInterval: "60s"}},
+		{Name: "rabbit", Kind: "rabbitmq", Spec: SourceSpec{Targets: []string{"http://a:15672"}, Username: "u", SecretName: "db", ScrapeInterval: "60s"}},
+		{Name: "elastic", Kind: "elasticsearch", Spec: SourceSpec{Targets: []string{"http://a:9200"}, ScrapeInterval: "60s"}},
+		{Name: "nginx", Kind: "nginx", Spec: SourceSpec{Targets: []string{"http://a"}, ScrapeInterval: "60s"}},
+		{Name: "apache", Kind: "apache", Spec: SourceSpec{Targets: []string{"http://a/server-status?auto"}, ScrapeInterval: "60s"}},
+	}
+}
+
+func sampleSteps(t *testing.T) ClusterProcessors {
+	t.Helper()
+	percent := 10.0
+	spec := PipelineSpec{Steps: []PipelineStep{{Type: StepSample, Percent: &percent, CountRequests: true}, {Type: StepRemove, Fields: []StepField{{From: "a"}}}}}
+	raw, err := json.Marshal(spec)
+	require.NoError(t, err)
+	steps, err := ProcessorsForCluster([]CollectorPipeline{{
+		Identifiable: types.Identifiable{ID: valuer.GenerateUUID()}, Signal: PipelineSignalTraces, Enabled: true, AllClusters: true, Rules: string(raw),
+	}}, valuer.GenerateUUID())
+	require.NoError(t, err)
+	return steps
+}
+
+func TestBuildClusterConfigs_EachSourceRunsWhereItBelongs(t *testing.T) {
+	first, others, _, err := BuildClusterConfigs(CollectorCluster{Name: "c", DataEndpoint: "http://signoz:4318/"}, allSources(), sampleSteps(t), map[string]string{"db": "/etc/signoz-secrets/db"})
+	require.NoError(t, err)
+	others[RoleStandalone] = first
+	receivers := map[string][]string{}
+	pipelines := map[string]map[string]any{}
+	for role, config := range others {
+		var doc struct {
+			Receivers map[string]any
+			Service   struct{ Pipelines map[string]any }
+		}
+		require.NoError(t, yaml.Unmarshal([]byte(config), &doc))
+		receivers[role], pipelines[role] = slices.Sorted(maps.Keys(doc.Receivers)), doc.Service.Pipelines
+	}
+	databases := []string{"apache/apache", "elasticsearch/elastic", "memcached/cache", "mongodb/mongo", "mysql/my", "nginx/nginx", "postgresql/pg", "postgresql/pg/2", "rabbitmq/rabbit", "redis/redis"}
+	sorted := func(names ...string) []string { return slices.Sorted(slices.Values(names)) }
+	once := append([]string{"http_check/web", "otlp", "prometheus"}, databases...)
+	windows := []string{"file_log/files", "host_metrics/host", "windows_event_log/events/My%20App/Operational", "windows_event_log/events/System"}
+	assert.Equal(t, map[string][]string{
+		"standalone":         sorted(append([]string{"file_log/files", "host_metrics/host"}, once...)...),
+		"machine":            {"file_log/files", "host_metrics/host", "otlp"},
+		"node":               {"file_log/files", "file_log/pods", "host_metrics/host", "kubelet_stats/kubelet", "otlp"},
+		"gateway":            {"otlp", "otlp/traces"},
+		"cluster":            sorted(append([]string{"k8s_cluster/objects", "k8s_events/k8s-events"}, once...)...),
+		"standalone/windows": sorted(append(slices.Clone(windows), once...)...),
+		"machine/windows":    sorted(append([]string{"otlp"}, windows...)...),
+	}, receivers)
+
+	traces := pipelines["standalone"]["traces"].(map[string]any)
+	assert.Equal(t, []any{"span_metrics/requests", "forward/sampled"}, traces["exporters"], "requests are counted before the sampler")
+	assert.Equal(t, []any{"memory_limiter", "resource/cluster"}, traces["processors"])
+	assert.Contains(t, pipelines["standalone"], "metrics/requests")
+	assert.Equal(t, []any{"load_balancing/traces"}, pipelines["gateway"]["traces/balance"].(map[string]any)["exporters"])
+	assert.NotContains(t, pipelines["standalone"], "traces/balance")
+
+	credentials, _, err := ConfigSecretFiles(others["cluster"])
+	require.NoError(t, err)
+	assert.Equal(t, []string{"db"}, credentials)
+	credentials, _, err = ConfigSecretFiles(others["node"])
+	require.NoError(t, err)
+	assert.Empty(t, credentials)
+}
+
+func TestBuildClusterConfigs_StepsThatSampleTwiceOrRemoveLabels(t *testing.T) {
+	pipeline := func(signal, rules string) CollectorPipeline {
+		return CollectorPipeline{Identifiable: types.Identifiable{ID: valuer.GenerateUUID()}, Signal: signal, Enabled: true, AllClusters: true, Rules: rules}
+	}
+	steps, err := ProcessorsForCluster([]CollectorPipeline{
+		pipeline(PipelineSignalMetrics, `[{"type":"keep_label","label":"^app$"}]`),
+		pipeline(PipelineSignalTraces, `{"steps":[{"type":"sample","percent":50,"countRequests":true},{"type":"sample","percent":50,"countRequests":true}]}`),
+	}, valuer.GenerateUUID())
+	require.NoError(t, err)
+	config, _, _, err := BuildClusterConfigs(CollectorCluster{Name: "c", Labels: map[string]string{"env": "prod"}, DataEndpoint: "http://signoz:4318"}, nil, steps, nil)
+	require.NoError(t, err)
+	var doc struct {
+		Service struct {
+			Pipelines map[string]struct{ Processors []string }
+		}
+	}
+	require.NoError(t, yaml.Unmarshal([]byte(config), &doc))
+	metrics := doc.Service.Pipelines["metrics"].Processors
+	assert.Equal(t, []string{"resource/cluster_again", "batch"}, metrics[len(metrics)-2:], "the cluster keeps its labels")
+	assert.Equal(t, []string{"memory_limiter", "resource/cluster"}, doc.Service.Pipelines["traces"].Processors, "requests are counted before the first sampler")
+}
+
+func TestNormalizeReceiver(t *testing.T) {
+	_, spec, err := ValidateAndNormalizeSource("postgresql", "pg", SourceSpec{Targets: []string{" a:5432 ", "a:5432"}, Username: "u", SecretName: "s", Paths: []string{"/x"}})
+	require.NoError(t, err)
+	assert.Equal(t, SourceSpec{Targets: []string{"a:5432"}, Username: "u", SecretName: "s", ScrapeInterval: "60s"}, spec)
+	_, spec, err = ValidateAndNormalizeSource(SourceKindWindowsEvents, "w", SourceSpec{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Application", "System"}, spec.Channels)
+	for name, test := range map[string]struct {
+		kind string
+		spec SourceSpec
+	}{
+		"unknown":            {"nope", SourceSpec{}},
+		"no password":        {"mysql", SourceSpec{Targets: []string{"a:1"}, Username: "u"}},
+		"only a password":    {"mongodb", SourceSpec{Targets: []string{"a:1"}, SecretName: "s"}},
+		"only a name":        {"redis", SourceSpec{Targets: []string{"a:1"}, Username: "u"}},
+		"the root":           {SourceKindLogFiles, SourceSpec{Paths: []string{"/"}}},
+		"no target":          {"redis", SourceSpec{}},
+		"password in target": {"redis", SourceSpec{Targets: []string{"u:p@a:1"}}},
+		"not a URL":          {"nginx", SourceSpec{Targets: []string{"a:80"}}},
+		"no path":            {SourceKindLogFiles, SourceSpec{}},
+		"half a path":        {SourceKindLogFiles, SourceSpec{Paths: []string{"logs/*.log"}}},
+		"parent folder":      {SourceKindLogFiles, SourceSpec{Paths: []string{"/var/log/../../etc/shadow"}}},
+		"variable":           {SourceKindLogFiles, SourceSpec{Paths: []string{"/var/${env:HOME}"}}},
+		"bad line start":     {SourceKindLogFiles, SourceSpec{Paths: []string{"/a"}, LineStart: "("}},
+		"bad namespace":      {SourceKindKubernetesLogs, SourceSpec{Namespaces: []string{"A*"}}},
+		"short interval":     {SourceKindHostMetrics, SourceSpec{ScrapeInterval: "1s"}},
+	} {
+		_, _, err := ValidateAndNormalizeSource(test.kind, "x", test.spec)
+		assert.Error(t, err, name)
 	}
 }
 
@@ -120,7 +258,7 @@ func TestValidateClusterLabels(t *testing.T) {
 
 func TestSourceSecretFiles_OnlyOfTheChosenAuthentication(t *testing.T) {
 	paths := map[string]string{"pay-tok": "/etc/signoz-secrets/pay.txt"}
-	spec := PrometheusSourceSpec{
+	spec := SourceSpec{
 		AuthKind:   AuthKindBearer,
 		SecretName: "pay-tok",
 		CAFile:     "/etc/signoz-secrets/ca.pem",
@@ -133,10 +271,10 @@ func TestSourceSecretFiles_OnlyOfTheChosenAuthentication(t *testing.T) {
 }
 
 func TestConfigSecretFiles_IgnoresLabels(t *testing.T) {
-	raw, _, err := BuildClusterCollectorYAML(CollectorCluster{Name: "prod"}, []ClusterConfigSource{
-		{Name: "a", Spec: PrometheusSourceSpec{AuthKind: AuthKindBearer, SecretName: "tok", Labels: map[string]string{"ca_file": "/etc/signoz-secrets/other"}}},
-		{Name: "b", Spec: PrometheusSourceSpec{AuthKind: AuthKindMTLS, CAFile: "/etc/signoz-secrets/ca.pem"}},
-	}, ClusterRules{}, map[string]string{"tok": "/etc/signoz-secrets/tok.txt"})
+	raw, _, _, err := BuildClusterConfigs(CollectorCluster{Name: "prod"}, []ClusterConfigSource{
+		{Name: "a", Spec: SourceSpec{AuthKind: AuthKindBearer, SecretName: "tok", Labels: map[string]string{"ca_file": "/etc/signoz-secrets/other"}}},
+		{Name: "b", Spec: SourceSpec{AuthKind: AuthKindMTLS, CAFile: "/etc/signoz-secrets/ca.pem"}},
+	}, nil, map[string]string{"tok": "/etc/signoz-secrets/tok.txt"})
 	require.NoError(t, err)
 	credentials, certificates, err := ConfigSecretFiles(raw)
 	require.NoError(t, err)

@@ -101,7 +101,7 @@ func TestMTLSCertSecrets_TrackedFetchedAndProtectedFromDelete(t *testing.T) {
 		Kind:    "prometheus",
 		Name:    "vault-metrics",
 		Enabled: &enabled,
-		Spec: collectorfleettypes.PrometheusSourceSpec{
+		Spec: collectorfleettypes.SourceSpec{
 			Targets:  []string{"vault:8200"},
 			Scheme:   "https",
 			AuthKind: "mtls",
@@ -178,7 +178,7 @@ func TestOpAMP_RemoteConfigApplyAckFailAndRestore(t *testing.T) {
 		Kind:       "prometheus",
 		Name:       "payments",
 		Enabled:    &enabled,
-		Spec:       collectorfleettypes.PrometheusSourceSpec{Targets: []string{"payments:9090"}},
+		Spec:       collectorfleettypes.SourceSpec{Targets: []string{"payments:9090"}},
 		ClusterIDs: []string{cluster.ID.StringValue()},
 	})
 	require.NoError(t, err)
@@ -237,7 +237,7 @@ func TestOpAMP_RemoteConfigApplyAckFailAndRestore(t *testing.T) {
 	_, err = svc.UpdateSource(ctx, orgA, src.ID, &collectorfleettypes.UpdatableSource{
 		Name:       "payments",
 		Enabled:    &enabled,
-		Spec:       collectorfleettypes.PrometheusSourceSpec{Targets: []string{"payments-v2:9090"}},
+		Spec:       collectorfleettypes.SourceSpec{Targets: []string{"payments-v2:9090"}},
 		ClusterIDs: []string{cluster.ID.StringValue()},
 	})
 	require.NoError(t, err)
@@ -301,7 +301,7 @@ func TestGetSourceStatus_SeparatesClustersAndParsesPromQLSelector(t *testing.T) 
 	src, err := svc.CreateSource(ctx, orgA, &collectorfleettypes.PostableSource{
 		Kind: "prometheus",
 		Name: "payments",
-		Spec: collectorfleettypes.PrometheusSourceSpec{Targets: []string{"payments:9090"}},
+		Spec: collectorfleettypes.SourceSpec{Targets: []string{"payments:9090"}},
 	})
 	require.NoError(t, err)
 
@@ -368,7 +368,7 @@ func TestHandler_YAMLVisibilityByRole(t *testing.T) {
 	src, err := svc.CreateSource(ctx, orgA, &collectorfleettypes.PostableSource{
 		Kind:       "prometheus",
 		Name:       "payments",
-		Spec:       collectorfleettypes.PrometheusSourceSpec{Targets: []string{"payments:9090"}},
+		Spec:       collectorfleettypes.SourceSpec{Targets: []string{"payments:9090"}},
 		ClusterIDs: []string{cluster.ID.StringValue()},
 	})
 	require.NoError(t, err)
@@ -436,7 +436,7 @@ func TestOpAMP_ConfigIsSentOnceAndStateCoversEveryCollector(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, v1.ID, unchanged.ID, "applying the same config again makes no new version")
 
-	connect := func() (*websocket.Conn, []byte, []byte) {
+	connect := func() (*websocket.Conn, []byte, *protobufs.AgentRemoteConfig) {
 		conn, resp, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http"), http.Header{"Authorization": {"Bearer " + cluster.Token}})
 		if resp != nil {
 			_ = resp.Body.Close()
@@ -447,9 +447,7 @@ func TestOpAMP_ConfigIsSentOnceAndStateCoversEveryCollector(t *testing.T) {
 		uid, err := id.MarshalBinary()
 		require.NoError(t, err)
 		sendOpAMPFrame(t, conn, &protobufs.AgentToServer{InstanceUid: uid})
-		first := readOpAMPFrame(t, conn)
-		require.NotNil(t, first.GetRemoteConfig())
-		return conn, uid, first.GetRemoteConfig().GetConfigHash()
+		return conn, uid, readOpAMPFrame(t, conn).GetRemoteConfig()
 	}
 	stateOf := func() string {
 		versions, err := svc.ListClusterVersions(ctx, orgA, cluster.ID)
@@ -457,8 +455,11 @@ func TestOpAMP_ConfigIsSentOnceAndStateCoversEveryCollector(t *testing.T) {
 		return versions[0].State
 	}
 
-	connA, uidA, hash := connect()
-	connB, uidB, _ := connect()
+	connA, uidA, config := connect()
+	require.NotNil(t, config)
+	hash := config.GetConfigHash()
+	connB, uidB, config := connect()
+	require.Nil(t, config, "the first collector did not answer yet")
 
 	// Heartbeats leave out the unchanged config status.
 	sendOpAMPFrame(t, connA, &protobufs.AgentToServer{InstanceUid: uidA})
@@ -467,6 +468,7 @@ func TestOpAMP_ConfigIsSentOnceAndStateCoversEveryCollector(t *testing.T) {
 	applied := protobufs.RemoteConfigStatuses_RemoteConfigStatuses_APPLIED
 	failed := protobufs.RemoteConfigStatuses_RemoteConfigStatuses_FAILED
 	reportConfig(t, connA, uidA, hash, applied, "")
+	require.Equal(t, hash, readOpAMPFrame(t, connB).GetRemoteConfig().GetConfigHash())
 	assert.Equal(t, collectorfleettypes.VersionStateSent, stateOf(), "the second collector has not answered")
 
 	assert.Nil(t, reportConfig(t, connB, uidB, hash, failed, "unknown receiver").GetRemoteConfig())
@@ -554,9 +556,11 @@ func TestOpAMP_ApplyDuringHeartbeats(t *testing.T) {
 			s.trackConnection(session, conn, uid.StringValue(), raw)
 		}
 	}()
-	ver := &collectorfleettypes.CollectorConfigVersion{}
-	for range 200 {
-		s.pushConfigToCluster(ctx, cluster.ID, ver)
+	_, err = svc.ApplyClusterConfig(ctx, orgA, "u", cluster.ID)
+	require.NoError(t, err)
+	for range 50 {
+		_, err = s.continueRollout(ctx, cluster.ID)
+		require.NoError(t, err)
 	}
 	<-done
 }
@@ -614,7 +618,7 @@ func TestOpAMP_RejectedConfigIsNotSentAgain(t *testing.T) {
 	latest, err := fleet.store.GetLatestConfigVersion(ctx, created.ID)
 	require.NoError(t, err)
 	require.Equal(t, second.Version, latest.Version)
-	hash, err := hex.DecodeString(latest.DeliveryHash())
+	hash, err := hex.DecodeString(latest.DeliveryHash(collectorfleettypes.RoleStandalone))
 	require.NoError(t, err)
 
 	report(session, hash, protobufs.RemoteConfigStatuses_RemoteConfigStatuses_FAILED, "no such file")

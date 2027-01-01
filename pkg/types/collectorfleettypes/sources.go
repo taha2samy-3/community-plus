@@ -3,7 +3,7 @@ package collectorfleettypes
 import (
 	"fmt"
 	"net/url"
-	"path/filepath"
+	"path"
 	"regexp"
 	"strings"
 	"time"
@@ -38,13 +38,15 @@ var (
 	fileNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
 )
 
-type PrometheusSourceSpec struct {
-	Targets        []string          `json:"targets"`
-	MetricsPath    string            `json:"metricsPath"`
-	Scheme         string            `json:"scheme"`
-	ScrapeInterval string            `json:"scrapeInterval"`
+// SourceSpec is what a source collects. Its kind tells which fields it uses.
+type SourceSpec struct {
+	// Targets are host:port addresses, or URLs for the kinds that read a web page.
+	Targets        []string          `json:"targets,omitempty"`
+	MetricsPath    string            `json:"metricsPath,omitempty"`
+	Scheme         string            `json:"scheme,omitempty"`
+	ScrapeInterval string            `json:"scrapeInterval,omitempty"`
 	ScrapeTimeout  string            `json:"scrapeTimeout,omitempty"`
-	AuthKind       string            `json:"authKind"`
+	AuthKind       string            `json:"authKind,omitempty"`
 	SecretName     string            `json:"secretName,omitempty"`
 	Username       string            `json:"username,omitempty"`
 	ClientID       string            `json:"clientId,omitempty"`
@@ -53,40 +55,54 @@ type PrometheusSourceSpec struct {
 	CertFile       string            `json:"certFile,omitempty"`
 	KeyFile        string            `json:"keyFile,omitempty"`
 	Labels         map[string]string `json:"labels,omitempty"`
+	// TLS encrypts the connection to a database.
+	TLS bool `json:"tls,omitempty"`
+	// Paths of log files, with * for any name and ** for any folders.
+	Paths        []string `json:"paths,omitempty"`
+	ExcludePaths []string `json:"excludePaths,omitempty"`
+	// LineStart is a regex for the first line of a log that has several lines.
+	LineStart string `json:"lineStart,omitempty"`
+	// FromStart also reads what is in the files already.
+	FromStart bool `json:"fromStart,omitempty"`
+	// Namespaces limits pod logs to some Kubernetes namespaces. All when it is empty.
+	Namespaces        []string `json:"namespaces,omitempty"`
+	ExcludeNamespaces []string `json:"excludeNamespaces,omitempty"`
+	// Channels are Windows event logs, such as System.
+	Channels []string `json:"channels,omitempty"`
 }
 
 type PostableSource struct {
-	Kind       string               `json:"kind"`
-	Name       string               `json:"name"`
-	Enabled    *bool                `json:"enabled,omitempty"`
-	Spec       PrometheusSourceSpec `json:"spec"`
-	ClusterIDs []string             `json:"clusterIds"`
+	Kind       string     `json:"kind"`
+	Name       string     `json:"name"`
+	Enabled    *bool      `json:"enabled,omitempty"`
+	Spec       SourceSpec `json:"spec"`
+	ClusterIDs []string   `json:"clusterIds"`
 }
 
 type UpdatableSource struct {
-	Name       string               `json:"name"`
-	Enabled    *bool                `json:"enabled,omitempty"`
-	Spec       PrometheusSourceSpec `json:"spec"`
-	ClusterIDs []string             `json:"clusterIds"`
+	Name       string     `json:"name"`
+	Enabled    *bool      `json:"enabled,omitempty"`
+	Spec       SourceSpec `json:"spec"`
+	ClusterIDs []string   `json:"clusterIds"`
 }
 
 type GettableSource struct {
-	ID         valuer.UUID          `json:"id"`
-	OrgID      valuer.UUID          `json:"orgId"`
-	Kind       string               `json:"kind"`
-	Name       string               `json:"name"`
-	Enabled    bool                 `json:"enabled"`
-	Spec       PrometheusSourceSpec `json:"spec"`
-	ClusterIDs []string             `json:"clusterIds"`
-	YAML       string               `json:"yaml"`
-	CreatedAt  time.Time            `json:"createdAt"`
-	UpdatedAt  time.Time            `json:"updatedAt"`
+	ID         valuer.UUID `json:"id"`
+	OrgID      valuer.UUID `json:"orgId"`
+	Kind       string      `json:"kind"`
+	Name       string      `json:"name"`
+	Enabled    bool        `json:"enabled"`
+	Spec       SourceSpec  `json:"spec"`
+	ClusterIDs []string    `json:"clusterIds"`
+	YAML       string      `json:"yaml"`
+	CreatedAt  time.Time   `json:"createdAt"`
+	UpdatedAt  time.Time   `json:"updatedAt"`
 }
 
 type PreviewSourceRequest struct {
-	Kind string               `json:"kind"`
-	Name string               `json:"name"`
-	Spec PrometheusSourceSpec `json:"spec"`
+	Kind string     `json:"kind"`
+	Name string     `json:"name"`
+	Spec SourceSpec `json:"spec"`
 }
 
 type PreviewSourceResponse struct {
@@ -172,8 +188,8 @@ func ValidateSecretFileName(name string) (string, error) {
 	return trimmed, nil
 }
 
-func ValidateSecretPath(path string) (string, error) {
-	trimmed := strings.TrimSpace(path)
+func ValidateSecretPath(text string) (string, error) {
+	trimmed := strings.TrimSpace(text)
 	if trimmed == "" {
 		return "", errors.NewInvalidInputf(errors.CodeInvalidInput, "secret path is required")
 	}
@@ -183,7 +199,7 @@ func ValidateSecretPath(path string) (string, error) {
 	if !strings.HasPrefix(trimmed, SecretBaseDir) {
 		return "", errors.NewInvalidInputf(errors.CodeInvalidInput, "secret paths must live under %s", SecretBaseDir)
 	}
-	clean := filepath.Clean(trimmed)
+	clean := path.Clean(trimmed)
 	if !strings.HasPrefix(clean, SecretBaseDir) {
 		return "", errors.NewInvalidInputf(errors.CodeInvalidInput, "secret paths must live under %s", SecretBaseDir)
 	}
@@ -194,21 +210,19 @@ func ValidateSecretPath(path string) (string, error) {
 	return clean, nil
 }
 
-func ValidateAndNormalizeSource(kind, name string, spec PrometheusSourceSpec) (string, PrometheusSourceSpec, error) {
-	if kind == "" {
-		kind = SourceKindPrometheus
-	}
-	if kind != SourceKindPrometheus {
-		return "", PrometheusSourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "unsupported source kind %q", kind)
-	}
+func ValidateAndNormalizeSource(kind, name string, spec SourceSpec) (string, SourceSpec, error) {
 	name = strings.TrimSpace(name)
 	if !jobNamePattern.MatchString(name) || containsExpansion(name) {
-		return "", PrometheusSourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "source name must match %s", jobNamePattern.String())
+		return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "source name must match %s", jobNamePattern.String())
+	}
+	if kind != "" && kind != SourceKindPrometheus {
+		out, err := normalizeReceiver(kind, spec)
+		return name, out, err
 	}
 
 	out := spec
 	if len(spec.Targets) == 0 {
-		return "", PrometheusSourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "at least one target (host:port) is required")
+		return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "at least one target (host:port) is required")
 	}
 	targets := make([]string, 0, len(spec.Targets))
 	for _, raw := range spec.Targets {
@@ -218,15 +232,15 @@ func ValidateAndNormalizeSource(kind, name string, spec PrometheusSourceSpec) (s
 		}
 		// Not with the target in the message, which would show the password.
 		if strings.Contains(t, "@") {
-			return "", PrometheusSourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "a target cannot have a username or password, so choose an authentication instead")
+			return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "a target cannot have a username or password, so choose an authentication instead")
 		}
 		if containsExpansion(t) || strings.Contains(t, "://") || strings.ContainsAny(t, " \t\n\r/") {
-			return "", PrometheusSourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "target %q must be host:port without scheme or path", t)
+			return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "target %q must be host:port without scheme or path", t)
 		}
 		targets = append(targets, t)
 	}
 	if len(targets) == 0 {
-		return "", PrometheusSourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "at least one target (host:port) is required")
+		return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "at least one target (host:port) is required")
 	}
 	out.Targets = targets
 
@@ -235,7 +249,7 @@ func ValidateAndNormalizeSource(kind, name string, spec PrometheusSourceSpec) (s
 		out.MetricsPath = "/metrics"
 	}
 	if containsExpansion(out.MetricsPath) || !strings.HasPrefix(out.MetricsPath, "/") {
-		return "", PrometheusSourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "metricsPath must start with /")
+		return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "metricsPath must start with /")
 	}
 
 	out.Scheme = strings.ToLower(strings.TrimSpace(out.Scheme))
@@ -243,7 +257,7 @@ func ValidateAndNormalizeSource(kind, name string, spec PrometheusSourceSpec) (s
 		out.Scheme = "http"
 	}
 	if out.Scheme != "http" && out.Scheme != "https" {
-		return "", PrometheusSourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "scheme must be http or https")
+		return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "scheme must be http or https")
 	}
 
 	out.ScrapeInterval = strings.TrimSpace(out.ScrapeInterval)
@@ -252,14 +266,14 @@ func ValidateAndNormalizeSource(kind, name string, spec PrometheusSourceSpec) (s
 	}
 	interval, err := time.ParseDuration(out.ScrapeInterval)
 	if err != nil || interval < 5*time.Second || interval > 24*time.Hour {
-		return "", PrometheusSourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "scrapeInterval must be a duration between 5s and 24h")
+		return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "scrapeInterval must be a duration between 5s and 24h")
 	}
 
 	out.ScrapeTimeout = strings.TrimSpace(out.ScrapeTimeout)
 	if out.ScrapeTimeout != "" {
 		timeout, err := time.ParseDuration(out.ScrapeTimeout)
 		if err != nil || timeout <= 0 || timeout > interval {
-			return "", PrometheusSourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "scrapeTimeout must be > 0 and <= scrapeInterval")
+			return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "scrapeTimeout must be > 0 and <= scrapeInterval")
 		}
 	}
 
@@ -277,7 +291,7 @@ func ValidateAndNormalizeSource(kind, name string, spec PrometheusSourceSpec) (s
 
 	for _, f := range []string{out.SecretName, out.Username, out.ClientID, out.TokenURL} {
 		if containsExpansion(f) {
-			return "", PrometheusSourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "variable expansion syntax (${...}) is not allowed")
+			return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "variable expansion syntax (${...}) is not allowed")
 		}
 	}
 
@@ -285,49 +299,49 @@ func ValidateAndNormalizeSource(kind, name string, spec PrometheusSourceSpec) (s
 	case AuthKindNone:
 	case AuthKindBearer:
 		if out.SecretName == "" {
-			return "", PrometheusSourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "secretName is required for bearer authentication")
+			return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "secretName is required for bearer authentication")
 		}
 	case AuthKindBasic:
 		if out.Username == "" || out.SecretName == "" {
-			return "", PrometheusSourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "username and secretName are required for basic authentication")
+			return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "username and secretName are required for basic authentication")
 		}
 	case AuthKindOAuth2:
 		if out.ClientID == "" || out.SecretName == "" || out.TokenURL == "" {
-			return "", PrometheusSourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "clientId, secretName, and tokenUrl are required for oauth2 authentication")
+			return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "clientId, secretName, and tokenUrl are required for oauth2 authentication")
 		}
 		parsed, err := url.Parse(out.TokenURL)
 		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-			return "", PrometheusSourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "tokenUrl must be a valid http:// or https:// URL")
+			return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "tokenUrl must be a valid http:// or https:// URL")
 		}
 	case AuthKindMTLS:
 		if out.CAFile == "" && (out.CertFile == "" || out.KeyFile == "") {
-			return "", PrometheusSourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "mtls requires caFile or both certFile and keyFile under %s", SecretBaseDir)
+			return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "mtls requires caFile or both certFile and keyFile under %s", SecretBaseDir)
 		}
 		if out.CAFile != "" {
 			if out.CAFile, err = ValidateSecretPath(out.CAFile); err != nil {
-				return "", PrometheusSourceSpec{}, err
+				return "", SourceSpec{}, err
 			}
 		}
 		if (out.CertFile != "") != (out.KeyFile != "") {
-			return "", PrometheusSourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "certFile and keyFile must both be provided")
+			return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "certFile and keyFile must both be provided")
 		}
 		if out.CertFile != "" {
 			if out.CertFile, err = ValidateSecretPath(out.CertFile); err != nil {
-				return "", PrometheusSourceSpec{}, err
+				return "", SourceSpec{}, err
 			}
 			if out.KeyFile, err = ValidateSecretPath(out.KeyFile); err != nil {
-				return "", PrometheusSourceSpec{}, err
+				return "", SourceSpec{}, err
 			}
 		}
 	default:
-		return "", PrometheusSourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "unsupported authKind %q", out.AuthKind)
+		return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "unsupported authKind %q", out.AuthKind)
 	}
 
 	if len(spec.Labels) > 0 {
 		cleanLabels := make(map[string]string, len(spec.Labels))
 		for k, v := range spec.Labels {
 			if !labelKeyPattern.MatchString(k) || containsExpansion(k) || containsExpansion(v) {
-				return "", PrometheusSourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "invalid label %q", k)
+				return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "invalid label %q", k)
 			}
 			cleanLabels[k] = v
 		}
@@ -339,23 +353,19 @@ func ValidateAndNormalizeSource(kind, name string, spec PrometheusSourceSpec) (s
 	return name, out, nil
 }
 
-func BuildPrometheusYAML(name string, spec PrometheusSourceSpec, secretFilePath string) (string, error) {
-	job, err := buildScrapeJobMap(name, spec, secretFilePath)
+// BuildSourceYAML is the part of a collector config that a source stands for.
+func BuildSourceYAML(source ClusterConfigSource, secretFilePath string) (string, error) {
+	receivers, err := source.receivers(secretFilePath, platformOf(source.Kind))
 	if err != nil {
 		return "", err
 	}
-	doc := map[string]any{
-		"receivers": map[string]any{
-			"prometheus": map[string]any{
-				"config": map[string]any{
-					"scrape_configs": []any{job},
-				},
-			},
-		},
+	byName := make(map[string]any, len(receivers))
+	for _, receiver := range receivers {
+		byName[receiver.Name] = receiver.Config
 	}
-	encoded, err := yaml.Marshal(doc)
+	encoded, err := yaml.Marshal(map[string]any{"receivers": byName})
 	if err != nil {
-		return "", errors.WrapInternalf(err, errors.CodeInternal, "failed to marshal prometheus config yaml")
+		return "", errors.WrapInternalf(err, errors.CodeInternal, "failed to marshal the source")
 	}
 	return string(encoded), nil
 }

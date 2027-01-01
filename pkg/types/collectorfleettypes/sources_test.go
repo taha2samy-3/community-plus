@@ -10,36 +10,36 @@ import (
 func TestValidateAndBuildPrometheusYAML_AllAuthKinds(t *testing.T) {
 	cases := []struct {
 		name       string
-		spec       PrometheusSourceSpec
+		spec       SourceSpec
 		secretPath string
 		want       []string
 	}{
 		{
 			name: "none",
-			spec: PrometheusSourceSpec{Targets: []string{"api:9090"}},
+			spec: SourceSpec{Targets: []string{"api:9090"}},
 			want: []string{"job_name: payments", "scrape_interval: 30s", "metrics_path: /metrics", "scheme: http"},
 		},
 		{
 			name:       "bearer",
-			spec:       PrometheusSourceSpec{Targets: []string{"payments:9090"}, Scheme: "https", AuthKind: "bearer", SecretName: "pay-tok"},
+			spec:       SourceSpec{Targets: []string{"payments:9090"}, Scheme: "https", AuthKind: "bearer", SecretName: "pay-tok"},
 			secretPath: "/etc/signoz-secrets/pay-tok",
 			want:       []string{"type: Bearer", "credentials_file: /etc/signoz-secrets/pay-tok"},
 		},
 		{
 			name:       "basic",
-			spec:       PrometheusSourceSpec{Targets: []string{"db:9187"}, AuthKind: "basic", Username: "metrics", SecretName: "db-pass"},
+			spec:       SourceSpec{Targets: []string{"db:9187"}, AuthKind: "basic", Username: "metrics", SecretName: "db-pass"},
 			secretPath: "/etc/signoz-secrets/db-pass",
 			want:       []string{"username: metrics", "password_file: /etc/signoz-secrets/db-pass"},
 		},
 		{
 			name:       "oauth2",
-			spec:       PrometheusSourceSpec{Targets: []string{"svc:9090"}, AuthKind: "oauth2", ClientID: "cid", SecretName: "oauth-sec", TokenURL: "https://auth.example.com/token"},
+			spec:       SourceSpec{Targets: []string{"svc:9090"}, AuthKind: "oauth2", ClientID: "cid", SecretName: "oauth-sec", TokenURL: "https://auth.example.com/token"},
 			secretPath: "/etc/signoz-secrets/oauth-sec",
 			want:       []string{"client_id: cid", "client_secret_file: /etc/signoz-secrets/oauth-sec", "token_url: https://auth.example.com/token"},
 		},
 		{
 			name: "mtls",
-			spec: PrometheusSourceSpec{
+			spec: SourceSpec{
 				Targets:  []string{"secure:9090"},
 				Scheme:   "https",
 				AuthKind: "mtls",
@@ -55,7 +55,7 @@ func TestValidateAndBuildPrometheusYAML_AllAuthKinds(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			name, norm, err := ValidateAndNormalizeSource("prometheus", "payments", tc.spec)
 			require.NoError(t, err)
-			out, err := BuildPrometheusYAML(name, norm, tc.secretPath)
+			out, err := BuildSourceYAML(ClusterConfigSource{Name: name, Spec: norm}, tc.secretPath)
 			require.NoError(t, err)
 			for _, substr := range tc.want {
 				assert.Contains(t, out, substr)
@@ -68,18 +68,18 @@ func TestValidateSource_RejectsUnsafeInputs(t *testing.T) {
 	cases := []struct {
 		name string
 		job  string
-		spec PrometheusSourceSpec
+		spec SourceSpec
 	}{
-		{"env expansion in target", "ok", PrometheusSourceSpec{Targets: []string{"${env:HOST}:9090"}}},
-		{"scheme in target", "ok", PrometheusSourceSpec{Targets: []string{"http://api:9090"}}},
-		{"bad metricsPath", "ok", PrometheusSourceSpec{Targets: []string{"api:9090"}, MetricsPath: "metrics"}},
-		{"bad scheme", "ok", PrometheusSourceSpec{Targets: []string{"api:9090"}, Scheme: "ftp"}},
-		{"too short interval", "ok", PrometheusSourceSpec{Targets: []string{"api:9090"}, ScrapeInterval: "1s"}},
-		{"timeout exceeds interval", "ok", PrometheusSourceSpec{Targets: []string{"api:9090"}, ScrapeInterval: "10s", ScrapeTimeout: "20s"}},
-		{"outside secret path", "ok", PrometheusSourceSpec{Targets: []string{"api:9090"}, AuthKind: "mtls", CAFile: "/etc/passwd"}},
-		{"traversal secret path", "ok", PrometheusSourceSpec{Targets: []string{"api:9090"}, AuthKind: "mtls", CAFile: "/etc/signoz-secrets/../passwd"}},
-		{"bad label key", "ok", PrometheusSourceSpec{Targets: []string{"api:9090"}, Labels: map[string]string{"bad-key": "v"}}},
-		{"unsupported kind", "ok", PrometheusSourceSpec{Targets: []string{"api:9090"}}},
+		{"env expansion in target", "ok", SourceSpec{Targets: []string{"${env:HOST}:9090"}}},
+		{"scheme in target", "ok", SourceSpec{Targets: []string{"http://api:9090"}}},
+		{"bad metricsPath", "ok", SourceSpec{Targets: []string{"api:9090"}, MetricsPath: "metrics"}},
+		{"bad scheme", "ok", SourceSpec{Targets: []string{"api:9090"}, Scheme: "ftp"}},
+		{"too short interval", "ok", SourceSpec{Targets: []string{"api:9090"}, ScrapeInterval: "1s"}},
+		{"timeout exceeds interval", "ok", SourceSpec{Targets: []string{"api:9090"}, ScrapeInterval: "10s", ScrapeTimeout: "20s"}},
+		{"outside secret path", "ok", SourceSpec{Targets: []string{"api:9090"}, AuthKind: "mtls", CAFile: "/etc/passwd"}},
+		{"traversal secret path", "ok", SourceSpec{Targets: []string{"api:9090"}, AuthKind: "mtls", CAFile: "/etc/signoz-secrets/../passwd"}},
+		{"bad label key", "ok", SourceSpec{Targets: []string{"api:9090"}, Labels: map[string]string{"bad-key": "v"}}},
+		{"unsupported kind", "ok", SourceSpec{Targets: []string{"api:9090"}}},
 	}
 
 	for _, tc := range cases {

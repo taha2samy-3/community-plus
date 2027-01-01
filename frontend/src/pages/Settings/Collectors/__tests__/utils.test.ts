@@ -1,17 +1,12 @@
 import {
 	describeCluster,
+	formatCount,
 	formatDurationMs,
 	formatMetricValue,
 	formatSampleCount,
-	isFieldShown,
 	parseLabelsInput,
-	parseTargetsInput,
 	summarizeSource,
 	toContainerAddress,
-	toLogRule,
-	toSourceFormValues,
-	toSourceSpec,
-	toTraceRule,
 } from '../utils';
 import { cluster, source, status } from './fixtures';
 
@@ -22,6 +17,8 @@ describe('Collectors formatting helpers', () => {
 		expect(formatDurationMs(1.234)).toBe('1.23 s');
 		expect(formatSampleCount(420)).toBe('420');
 		expect(formatSampleCount(1240.4)).toBe('1,240');
+		expect(formatCount(9999)).toBe('9,999');
+		expect(formatCount(12345)).toBe('12.3K');
 		expect(formatMetricValue(152)).toBe('152');
 		expect(formatMetricValue(0.123456)).toBe('0.1235');
 	});
@@ -35,12 +32,6 @@ describe('Collectors formatting helpers', () => {
 		);
 		expect(toContainerAddress('https://localhost.example.com')).toBe(
 			'https://localhost.example.com',
-		);
-	});
-
-	it('parses comma- and newline-separated targets', () => {
-		expect(parseTargetsInput('api:9090, worker:9091\n  db:9187  ')).toStrictEqual(
-			['api:9090', 'worker:9091', 'db:9187'],
 		);
 	});
 
@@ -106,52 +97,5 @@ describe('Collectors formatting helpers', () => {
 			url: 'a=b',
 		});
 		expect(() => parseLabelsInput('team')).toThrow('must look like name=value');
-	});
-
-	it('sends only the fields of the chosen authentication', () => {
-		const values = toSourceFormValues(source, []);
-		expect(toSourceSpec(values, source.spec)).toStrictEqual(source.spec);
-		expect(
-			toSourceSpec({ ...values, authKind: 'none' }, source.spec),
-		).not.toHaveProperty('secretName');
-	});
-});
-
-describe('Attribute conditions of rules', () => {
-	const values = {
-		attribute: 'http.status_code',
-		attributeMin: '500',
-		attributeMax: '',
-	};
-
-	it('sends the numbers that are set', () => {
-		expect(toLogRule({ id: 1, type: 'drop_log', values })).toMatchObject({
-			attribute: 'http.status_code',
-			attributeMin: 500,
-			attributeMax: undefined,
-		});
-	});
-
-	it('leaves out limits without an attribute, and conditions on whole traces', () => {
-		expect(
-			toLogRule({
-				id: 1,
-				type: 'drop_log',
-				values: { ...values, attribute: '' },
-			}),
-		).not.toHaveProperty('attributeMin');
-		expect(
-			toTraceRule({ id: 1, type: 'tail_sample', values }),
-		).not.toHaveProperty('attribute');
-	});
-
-	it('shows the value fields once there is an attribute', () => {
-		const field = {
-			name: 'attributeMin',
-			label: 'Is at least',
-			onlyWhen: { name: 'attribute' },
-		};
-		expect(isFieldShown(field, {})).toBe(false);
-		expect(isFieldShown(field, { attribute: 'a' })).toBe(true);
 	});
 });

@@ -1,0 +1,52 @@
+.numbers {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+	border-top: 1px solid var(--l1-border);
+	border-bottom: 1px solid var(--l1-border);
+}
+
+.number {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-4);
+	padding: var(--spacing-8) var(--spacing-8) var(--spacing-8) 0;
+}
+
+.numberHead {
+	display: flex;
+	justify-content: space-between;
+	gap: var(--spacing-4);
+	font-variant-numeric: tabular-nums;
+}
+
+.chart {
+	display: block;
+	width: 100%;
+	height: 56px;
+	border-bottom: 1px solid var(--l1-border);
+}
+
+.line {
+	fill: none;
+	stroke: var(--accent-primary);
+	stroke-width: 1.5;
+	vector-effect: non-scaling-stroke;
+}
+
+.facts {
+	display: grid;
+	grid-template-columns: 130px minmax(0, 1fr);
+	gap: var(--spacing-5) var(--spacing-6);
+	margin: 0;
+	font-size: var(--paragraph-base-400-font-size);
+
+	dt {
+		color: var(--l2-foreground);
+	}
+
+	dd {
+		margin: 0;
+		color: var(--l1-foreground);
+		overflow-wrap: anywhere;
+	}
+}

@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { Button } from '@signozhq/ui/button';
 import { Checkbox } from '@signozhq/ui/checkbox';
 import { Dialog } from '@signozhq/ui/dialog';
@@ -11,17 +12,22 @@ import type {
 import CodeBlock from 'components/CodeBlock/CodeBlock';
 
 import { useSourceForm } from '../../hooks/useSourceForm';
+import { missingInSource } from '../../sources/form';
+import { SOURCE_KINDS, sourceKindOf } from '../../sources/kinds';
 import ErrorCallout from '../ErrorCallout';
 import FormFooter from '../FormFooter';
 import Text from '../Text';
-import SourceAuthFields from './SourceAuthFields';
+import SourceAddressFields from './SourceAddressFields';
+import SourceLocalFields from './SourceLocalFields';
+import SourcePrometheusFields from './SourcePrometheusFields';
 
 import styles from '../../Collectors.module.scss';
 
-const SCHEME_ITEMS = [
-	{ type: 'item' as const, value: 'http', label: 'http' },
-	{ type: 'item' as const, value: 'https', label: 'https' },
-];
+const KIND_ITEMS = SOURCE_KINDS.map(({ kind, label }) => ({
+	type: 'item' as const,
+	value: kind,
+	label,
+}));
 
 interface SourceFormDialogProps {
 	source: CollectorSource | null;
@@ -38,13 +44,16 @@ function SourceFormDialog({
 }: SourceFormDialogProps): JSX.Element {
 	const form = useSourceForm({ source, clusters, onSaved: onClose });
 	const { values, change } = form;
-
-	let missing: string | null = null;
-	if (!values.name.trim()) {
-		missing = 'Enter a name';
-	} else if (!values.targets.trim()) {
-		missing = 'Enter at least one target';
-	}
+	const definition = sourceKindOf(values.kind);
+	const passwords = useMemo(
+		() =>
+			secrets.map(({ name }) => ({
+				type: 'item' as const,
+				value: name,
+				label: name,
+			})),
+		[secrets],
+	);
 
 	const toggleCluster = (id: string, isChosen: boolean): void =>
 		change({
@@ -56,7 +65,7 @@ function SourceFormDialog({
 	return (
 		<Dialog
 			open
-			title={source ? `Edit ${source.name}` : 'Add Prometheus source'}
+			title={source ? `Edit ${source.name}` : 'Add source'}
 			width="wide"
 			onClose={onClose}
 			testId="source-form"
@@ -64,7 +73,7 @@ function SourceFormDialog({
 				<FormFooter
 					submitText={source ? 'Save' : 'Add source'}
 					isSaving={form.isSaving}
-					missing={missing}
+					missing={missingInSource(values)}
 					onCancel={onClose}
 					onSubmit={form.save}
 					extra={
@@ -85,67 +94,68 @@ function SourceFormDialog({
 			<div className={styles.form}>
 				<ErrorCallout message={form.error} testId="source-form-error" />
 				<div className={styles.formRow}>
+					{source ? (
+						<InputField
+							label="What to read"
+							description={`${definition.help}.`}
+							value={definition.label}
+							readOnly
+							readOnlyTooltip="Add another source to read something else"
+							testId="source-kind"
+						/>
+					) : (
+						<SelectField
+							label="What to read"
+							description={`${definition.help}.`}
+							placeholder="Choose"
+							items={KIND_ITEMS}
+							value={values.kind}
+							onChange={(kind): void =>
+								change({
+									kind:
+										SOURCE_KINDS.find((item) => item.kind === kind)?.kind ?? values.kind,
+								})
+							}
+							testId="source-kind"
+						/>
+					)}
 					<InputField
 						label="Name"
-						description="Becomes the job label."
+						description={
+							values.kind === 'prometheus' ? 'Becomes the job label.' : undefined
+						}
 						required
 						value={values.name}
 						placeholder="payments"
 						onChange={(e): void => change({ name: e.target.value })}
 						testId="source-name"
 					/>
-					<InputField
-						label="Read every"
-						description="For example 30s or 1m."
-						value={values.scrapeInterval}
-						onChange={(e): void => change({ scrapeInterval: e.target.value })}
-						testId="source-interval"
-					/>
 				</div>
-				<InputField.TextArea
-					enterKeyHint="enter"
-					label="Targets"
-					description="One host:port on each line, as seen from the cluster."
-					required
-					rows={3}
-					value={values.targets}
-					placeholder="payments.prod.svc:9090"
-					onChange={(e): void => change({ targets: e.target.value })}
-					testId="source-targets"
+				<SourceAddressFields
+					definition={definition}
+					values={values}
+					change={change}
+					passwords={passwords}
 				/>
-				<div className={styles.formRow}>
-					<SelectField
-						label="Scheme"
-						placeholder="Choose a scheme"
-						items={SCHEME_ITEMS}
-						value={values.scheme}
-						onChange={(scheme): void =>
-							change({ scheme: scheme === 'https' ? 'https' : 'http' })
-						}
-						testId="source-scheme"
+				{values.kind === 'prometheus' && (
+					<SourcePrometheusFields
+						values={values}
+						change={change}
+						secrets={secrets}
 					/>
-					<InputField
-						label="Path"
-						value={values.metricsPath}
-						onChange={(e): void => change({ metricsPath: e.target.value })}
-						testId="source-path"
-					/>
-				</div>
-				<SourceAuthFields values={values} change={change} secrets={secrets} />
-				<InputField.TextArea
-					enterKeyHint="enter"
-					label="Labels"
-					description="Added to every metric of this source. One name=value on each line."
-					rows={2}
-					value={values.labels}
-					placeholder="team=payments"
-					onChange={(e): void => change({ labels: e.target.value })}
-					testId="source-labels"
-				/>
+				)}
+				<SourceLocalFields values={values} change={change} />
 				<div className={styles.section}>
 					<Text strong color="main">
 						Clusters
 					</Text>
+					{definition.platform && (
+						<Text>
+							{definition.platform === 'windows'
+								? 'Only collectors on Windows read it.'
+								: 'Only collectors that run in Kubernetes read it.'}
+						</Text>
+					)}
 					{clusters.length === 0 ? (
 						<Text>Add a cluster first, then choose it here.</Text>
 					) : (
@@ -155,7 +165,9 @@ function SourceFormDialog({
 									key={cluster.id}
 									color="primary"
 									value={values.clusterIds.includes(cluster.id)}
-									onChange={(isChosen): void => toggleCluster(cluster.id, isChosen)}
+									onChange={(isChosen): void =>
+										toggleCluster(cluster.id, isChosen === true)
+									}
 									testId={`source-in-${cluster.name}`}
 								>
 									{cluster.name}

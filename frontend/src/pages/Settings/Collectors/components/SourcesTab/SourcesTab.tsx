@@ -67,16 +67,14 @@ function SourcesTab({
 		<section className={styles.tab}>
 			{sources.length === 0 ? (
 				<EmptyState
-					title="No Prometheus sources yet"
-					description="A source is a set of addresses whose metrics the collectors of the chosen clusters read."
+					title="No sources yet"
+					description="Choose what the collectors read: a Prometheus endpoint, log files, pods, machines or databases. Apps can send their data to the collectors without a source."
 					action={addButton}
 				/>
 			) : (
 				<>
 					<div className={styles.toolbar}>
-						<Text>
-							Open a source to check its targets and see the values that arrive.
-						</Text>
+						<Text>Open a source to see what arrives from it.</Text>
 						{addButton}
 					</div>
 					<div className={styles.tableWrap}>
@@ -85,10 +83,11 @@ function SourcesTab({
 								<tr>
 									<th>Source</th>
 									<th>Clusters</th>
-									<th>Targets</th>
+									<th>Kind</th>
+									<th>Reads</th>
 									<th>State</th>
-									<th>Samples</th>
-									<th>Scrape time</th>
+									<th>Records</th>
+									<th>Read time</th>
 									<th>Last data</th>
 									<th aria-label="Actions" />
 								</tr>
@@ -121,7 +120,7 @@ function SourcesTab({
 			{deleting && (
 				<ConfirmDialog
 					title={`Delete ${deleting.name}`}
-					description="The collectors stop reading these metrics after you apply the change to their clusters. Stored metrics stay."
+					description="The collectors stop reading it after you apply the change to their clusters. Stored data stays."
 					confirmText="Delete source"
 					onConfirm={(): Promise<void> => remove(deleting.id)}
 					onClose={(): void => setDeleting(null)}

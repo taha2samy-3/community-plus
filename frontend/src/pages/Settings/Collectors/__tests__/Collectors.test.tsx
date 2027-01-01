@@ -7,17 +7,32 @@ import {
 	within,
 } from 'tests/test-utils';
 import * as collectorsApi from 'api/collectors';
+import { rest, server } from 'mocks-server/server';
 import { USER_ROLES } from 'types/roles';
 
 import ClustersTab from '../components/ClustersTab/ClustersTab';
 import SecretsTab from '../components/SecretsTab/SecretsTab';
 import SourcesTab from '../components/SourcesTab/SourcesTab';
 import CollectorsPage from '../index';
-import { cluster, secret, source, status, version } from './fixtures';
+import {
+	cluster,
+	collector,
+	pipeline,
+	preview,
+	secret,
+	source,
+	status,
+	telemetry,
+	version,
+} from './fixtures';
 
 jest.mock('api/collectors');
 
 const api = jest.mocked(collectorsApi);
+
+const open = (query = '', role: string = USER_ROLES.ADMIN): void => {
+	render(<CollectorsPage />, undefined, { role, initialRoute: `/?${query}` });
+};
 
 describe('Collectors', () => {
 	const user = userEvent.setup(NO_DELAY_USER_EVENT);
@@ -29,147 +44,239 @@ describe('Collectors', () => {
 		api.listSecrets.mockResolvedValue([secret]);
 		api.getSourceStatus.mockResolvedValue(status);
 		api.getCluster.mockResolvedValue(cluster);
+		api.getTelemetry.mockResolvedValue(telemetry);
+		api.listPipelines.mockResolvedValue([]);
 		api.listClusterVersions.mockResolvedValue([version]);
 	});
 
 	it('does not ask for secrets or offer changes to a viewer', async () => {
-		render(<CollectorsPage />, undefined, { role: USER_ROLES.VIEWER });
+		open('tab=clusters', USER_ROLES.VIEWER);
 
 		expect(await screen.findByTestId('cluster-prod-eu')).toBeInTheDocument();
 		expect(screen.queryByTestId('add-cluster')).not.toBeInTheDocument();
-		expect(
-			screen.queryByTestId('delete-cluster-prod-eu'),
-		).not.toBeInTheDocument();
+		expect(screen.queryByTestId('cluster-menu-prod-eu')).not.toBeInTheDocument();
 		expect(api.listSecrets).not.toHaveBeenCalled();
 	});
 
-	it('keeps the token of a new cluster on screen while the list reloads', async () => {
-		api.createCluster.mockResolvedValue({
+	it('shows how many records each pipeline dropped', async () => {
+		api.listPipelines.mockImplementation(async (signal) =>
+			signal === 'logs' ? [pipeline] : [],
+		);
+		open();
+
+		const flow = await screen.findByTestId('flow-logs');
+		await waitFor(() => expect(flow).toHaveTextContent('checkout600'));
+		expect(screen.getByTestId('flow-traces')).toHaveTextContent('No spans went');
+	});
+
+	it('adds a cluster with what it reads, and gives the command once', async () => {
+		const added = {
 			...cluster,
 			id: 'c2',
 			name: 'staging',
 			token: 'sgz_col_once',
+		};
+		api.createCluster.mockResolvedValue(added);
+		api.applyClusterConfig.mockResolvedValue(version);
+		api.createSource.mockImplementation(async ({ kind }) => {
+			if (kind === 'kubernetes_events') {
+				throw new Error('refused');
+			}
+			return source;
 		});
-		render(<CollectorsPage />, undefined, { role: USER_ROLES.ADMIN });
+		open('view=add');
 
-		await user.click(await screen.findByTestId('add-cluster'));
-		await user.click(screen.getByTestId('cluster-name-field'));
+		await user.click(await screen.findByTestId('cluster-name-field'));
 		await user.paste('staging');
 		await user.click(screen.getByTestId('cluster-labels-field'));
 		await user.paste('region=eu\nteam=infra');
-		await user.click(screen.getByTestId('collectors-form-submit'));
+		await user.click(screen.getByTestId('collect-kubernetes_logs'));
+		await user.click(screen.getByTestId('create-cluster'));
 
-		const dialog = await screen.findByTestId('install-dialog');
-		await waitFor(() => expect(api.listClusters).toHaveBeenCalledTimes(2));
-		expect(api.createCluster.mock.calls[0][0]).toMatchObject({
+		expect(await screen.findByTestId('install-command')).toHaveTextContent(
+			'Authorization: Bearer sgz_col_once',
+		);
+		expect(api.createCluster.mock.calls[0][0]).toStrictEqual({
 			name: 'staging',
+			dataEndpoint: 'http://host.docker.internal:4318',
 			labels: { region: 'eu', team: 'infra' },
 		});
-		expect(within(dialog).getByTestId('code-block-container')).toHaveTextContent(
-			'SIGNOZ_CLUSTER_TOKEN=sgz_col_once',
+		expect(api.createSource.mock.calls.map(([{ kind }]) => kind)).toStrictEqual([
+			'kubernetes_metrics',
+			'kubernetes_events',
+			'kubernetes_cluster_metrics',
+		]);
+		expect(api.applyClusterConfig).toHaveBeenCalledWith('c2');
+		expect(screen.getByTestId('install-failed-sources')).toHaveTextContent(
+			'Cluster events',
 		);
-		expect(within(dialog).getByTestId('code-block-container')).toHaveTextContent(
-			'SIGNOZ_URL=http://host.docker.internal',
-		);
-		expect(api.createCluster.mock.calls[0][0].dataEndpoint).toBe(
-			'http://host.docker.internal:4318',
-		);
+	});
 
-		const httpPort = within(dialog).getByTestId('install-http-port-field');
-		expect(httpPort).toHaveValue('14318');
-		await user.clear(httpPort);
+	it('does not give a command for a port that cannot be used', async () => {
+		api.getCluster.mockResolvedValue({ ...cluster, collectors: [collector] });
+		open('view=add&cluster=c1');
+
+		await user.click(await screen.findByTestId('platform-docker'));
+		await user.click(screen.getByTestId('cluster-token-field'));
+		await user.paste('sgz_col_saved');
+		const command = await screen.findByTestId('install-command');
+		// Another collector of the cluster reads the addresses already.
+		expect(command).toHaveTextContent('role=machine');
+
+		const port = screen.getByTestId('install-http-port-field');
+		await user.clear(port);
 		await user.paste('99999');
-		expect(
-			within(dialog).queryByTestId('code-block-container'),
-		).not.toBeInTheDocument();
-		await user.clear(httpPort);
-		await user.paste('24318');
-		expect(within(dialog).getByTestId('code-block-container')).toHaveTextContent(
-			'127.0.0.1:24318:4318',
-		);
-	});
-
-	it('offers to apply only when something changed', async () => {
-		api.applyClusterConfig.mockResolvedValue({ ...version, version: 2 });
-		const { rerender } = render(<ClustersTab clusters={[cluster]} isAdmin />);
-		expect(screen.queryByTestId('apply-prod-eu')).not.toBeInTheDocument();
-
-		rerender(
-			<ClustersTab clusters={[{ ...cluster, unappliedChanges: true }]} isAdmin />,
-		);
-		await user.click(screen.getByTestId('apply-prod-eu'));
-		await waitFor(() =>
-			expect(api.applyClusterConfig).toHaveBeenCalledWith('c1'),
-		);
-	});
-
-	it('offers an admin to retry settings that failed', async () => {
-		const failed = { ...cluster, configState: 'failed' as const };
-		api.applyClusterConfig.mockResolvedValue({ ...version, version: 2 });
-		const { rerender } = render(
-			<ClustersTab clusters={[failed]} isAdmin={false} />,
-		);
-		expect(screen.queryByTestId('apply-prod-eu')).not.toBeInTheDocument();
-
-		rerender(<ClustersTab clusters={[failed]} isAdmin />);
-		expect(screen.getByTestId('apply-prod-eu')).toHaveTextContent('Retry');
-		await user.click(screen.getByTestId('apply-prod-eu'));
-		await waitFor(() =>
-			expect(api.applyClusterConfig).toHaveBeenCalledWith('c1'),
-		);
+		expect(screen.queryByTestId('install-command')).not.toBeInTheDocument();
 	});
 
 	it('shows why a collector refused its settings', async () => {
 		api.getCluster.mockResolvedValue({
 			...cluster,
 			collectors: [
+				{ ...collector, configState: 'failed', configError: 'unknown receiver' },
+			],
+		});
+		open('view=collector&cluster=c1&collector=uid-1');
+
+		expect(await screen.findByTestId('collector-problem')).toHaveTextContent(
+			'unknown receiver',
+		);
+	});
+
+	it('finds a collector by its host', async () => {
+		api.getCluster.mockResolvedValue({
+			...cluster,
+			collectors: [
+				collector,
 				{
-					id: 'i1',
-					clusterId: 'c1',
-					instanceUid: '019a0000-0000-7000-8000-000000000001',
-					version: '0.167.0',
-					state: 'connected',
-					lastSeenAt: '2027-01-01T00:00:00Z',
-					lastError: '',
-					configHash: 'delivered-hash',
-					configVersion: 7,
-					configState: 'failed',
-					configError: 'unknown receiver',
+					...collector,
+					id: 'i2',
+					instanceUid: 'uid-2',
+					details: { role: 'machine', host: 'web-01' },
 				},
 			],
 		});
 		render(<ClustersTab clusters={[cluster]} isAdmin />);
 
-		await user.click(screen.getByTestId('cluster-toggle-prod-eu'));
-		const table = await screen.findByTestId('collectors-table');
-		expect(within(table).getByText('unknown receiver')).toBeInTheDocument();
-		expect(within(table).getByText('v7')).toBeInTheDocument();
+		expect(await screen.findByTestId('collector-uid-2')).toBeInTheDocument();
+		await user.type(screen.getByTestId('search-collectors-field'), 'db-');
+		expect(screen.getByTestId('collector-uid-1')).toBeInTheDocument();
+		expect(screen.queryByTestId('collector-uid-2')).not.toBeInTheDocument();
 	});
 
-	it('asks before it restores an older version', async () => {
-		api.listClusterVersions.mockResolvedValue([
-			{ ...version, id: 'v2', version: 2 },
-			version,
-		]);
-		api.restoreClusterVersion.mockResolvedValue({ ...version, version: 3 });
-		render(<ClustersTab clusters={[cluster]} isAdmin />);
+	it('shows what changes before it applies', async () => {
+		api.listClusters.mockResolvedValue([{ ...cluster, unappliedChanges: true }]);
+		api.getClusterChanges.mockResolvedValue({
+			fromVersion: 1,
+			toVersion: 0,
+			rounds: [1, 1],
+			revision: 'r1',
+			changes: [
+				{
+					kind: 'pipeline',
+					action: 'changed',
+					signal: 'logs',
+					name: 'checkout',
+					before: { steps: [{ type: 'parse', format: 'json' }] },
+					after: {
+						steps: [
+							{ type: 'parse', format: 'json' },
+							{ type: 'mask', data: ['email'] },
+						],
+					},
+				},
+			],
+		});
+		api.applyClusterConfig.mockResolvedValue({ ...version, version: 2 });
+		open('view=review&cluster=c1');
 
-		await user.click(screen.getByTestId('cluster-toggle-prod-eu'));
-		await user.click(await screen.findByTestId('restore-v1'));
-		expect(api.restoreClusterVersion).not.toHaveBeenCalled();
-		expect(screen.queryByTestId('restore-v2')).not.toBeInTheDocument();
+		const changes = await screen.findByTestId('version-changes');
+		expect(changes).toHaveTextContent('Logs pipeline checkout');
+		expect(changes).toHaveTextContent('+Maskemail');
+		expect(api.applyClusterConfig).not.toHaveBeenCalled();
 
-		await user.click(screen.getByTestId('restore-version-confirm'));
+		await user.click(screen.getByTestId('apply-changes'));
+		await waitFor(() =>
+			expect(api.applyClusterConfig).toHaveBeenCalledWith('c1', 'r1'),
+		);
+	});
+
+	it('says that it cannot know every alert, and shows a failed estimate', async () => {
+		api.listClusters.mockResolvedValue([{ ...cluster, unappliedChanges: true }]);
+		api.listPipelines.mockResolvedValue([pipeline]);
+		api.previewPipeline.mockRejectedValue(new Error('too much data'));
+		server.use(
+			rest.get('http://localhost/api/v3/rules', (_req, res, ctx) =>
+				res(ctx.status(500)),
+			),
+		);
+		api.getClusterChanges.mockResolvedValue({
+			fromVersion: 1,
+			toVersion: 0,
+			rounds: [1],
+			revision: 'r1',
+			changes: [
+				{
+					kind: 'pipeline',
+					action: 'changed',
+					signal: 'logs',
+					name: 'checkout',
+					before: { steps: [] },
+					after: { steps: [{ type: 'mask', data: ['email'] }] },
+				},
+			],
+		});
+		open('view=review&cluster=c1');
+
+		expect(await screen.findByTestId('no-pipeline-effect')).toHaveTextContent(
+			'too much data',
+		);
+		expect(await screen.findByTestId('unknown-alerts')).toHaveTextContent(
+			'could not be loaded',
+		);
+	});
+
+	it('keeps unsaved changes of a pipeline when another tab is opened', async () => {
+		api.listPipelines.mockResolvedValue([pipeline]);
+		api.previewPipeline.mockResolvedValue(preview);
+		open('tab=pipelines&pipeline=p1');
+
+		await user.type(await screen.findByTestId('pipeline-name-field'), '2');
+		await user.click(screen.getByTestId('pipelines-signal-button-metrics'));
+		await user.click(await screen.findByTestId('leave-pipeline-cancel'));
+		await user.click(screen.getByTestId('collectors-tabs-item-sources'));
+		await user.click(await screen.findByTestId('leave-pipeline-cancel'));
+		expect(screen.getByTestId('pipeline-name-field')).toHaveValue('checkout2');
+
+		await user.click(screen.getByTestId('collectors-tabs-item-sources'));
+		await user.click(await screen.findByTestId('leave-pipeline-confirm'));
+		expect(await screen.findByTestId('source-payments')).toBeInTheDocument();
+	});
+
+	it('goes back to an older version only from its review', async () => {
+		api.getClusterChanges.mockResolvedValue({
+			fromVersion: 3,
+			toVersion: 1,
+			rounds: [1],
+			revision: 'r1',
+			changes: [],
+		});
+		api.restoreClusterVersion.mockResolvedValue({ ...version, version: 4 });
+		open('view=review&cluster=c1&version=1');
+
+		await user.click(await screen.findByTestId('restore-version'));
 		await waitFor(() =>
 			expect(api.restoreClusterVersion).toHaveBeenCalledWith('c1', 1),
 		);
+		expect(api.getClusterChanges).toHaveBeenCalledWith('c1', 1);
 	});
 
 	it('keeps the confirmation open when a delete fails', async () => {
 		api.deleteCluster.mockRejectedValue(new Error('still in use'));
 		render(<ClustersTab clusters={[cluster]} isAdmin />);
 
-		await user.click(screen.getByTestId('delete-cluster-prod-eu'));
+		await user.click(screen.getByTestId('cluster-menu-prod-eu'));
+		await user.click(await screen.findByTestId('delete-cluster-prod-eu'));
 		await user.click(screen.getByTestId('delete-cluster-confirm'));
 		expect(await screen.findByTestId('delete-cluster-error')).toHaveTextContent(
 			'still in use',
@@ -220,13 +327,19 @@ describe('Collectors', () => {
 
 	it('turns a source off', async () => {
 		api.updateSource.mockResolvedValue({ ...source, enabled: false });
+		// Somebody else added a cluster after this page was loaded.
+		api.listSources.mockResolvedValue([{ ...source, clusterIds: ['c1', 'c2'] }]);
 		render(<SourcesTab sources={[source]} clusters={[cluster]} isAdmin />);
 
 		await user.click(screen.getByTestId('source-enabled-payments'));
 		await waitFor(() =>
 			expect(api.updateSource).toHaveBeenCalledWith(
 				's1',
-				expect.objectContaining({ enabled: false, spec: source.spec }),
+				expect.objectContaining({
+					enabled: false,
+					spec: source.spec,
+					clusterIds: ['c1', 'c2'],
+				}),
 			),
 		);
 	});

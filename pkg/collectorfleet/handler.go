@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/http"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/SigNoz/signoz/pkg/errors"
@@ -39,6 +40,7 @@ type Handler interface {
 	RotateClusterToken(http.ResponseWriter, *http.Request)
 	ApplyClusterConfig(http.ResponseWriter, *http.Request)
 	ListClusterVersions(http.ResponseWriter, *http.Request)
+	GetClusterChanges(http.ResponseWriter, *http.Request)
 	CreateOrRestoreClusterVersion(http.ResponseWriter, *http.Request)
 
 	ListSources(http.ResponseWriter, *http.Request)
@@ -48,9 +50,9 @@ type Handler interface {
 	DeleteSource(http.ResponseWriter, *http.Request)
 	PreviewSource(http.ResponseWriter, *http.Request)
 	GetSourceStatus(http.ResponseWriter, *http.Request)
-	PreviewLogsRules(http.ResponseWriter, *http.Request)
-	PreviewMetricsRules(http.ResponseWriter, *http.Request)
-	PreviewTracesRules(http.ResponseWriter, *http.Request)
+	GetTelemetry(http.ResponseWriter, *http.Request)
+	InstallScript(http.ResponseWriter, *http.Request)
+	PreviewPipeline(signal string, rw http.ResponseWriter, r *http.Request)
 
 	ListPipelines(http.ResponseWriter, *http.Request)
 	CreatePipeline(http.ResponseWriter, *http.Request)
@@ -204,7 +206,7 @@ func (h *handler) ApplyClusterConfig(rw http.ResponseWriter, r *http.Request) {
 		render.Error(rw, err)
 		return
 	}
-	ver, err := h.service.ApplyClusterConfig(ctx, orgID, createdBy(claims), clusterID)
+	ver, err := h.service.ApplyReviewedConfig(ctx, orgID, createdBy(claims), clusterID, r.URL.Query().Get("revision"))
 	if err != nil {
 		render.Error(rw, err)
 		return
@@ -232,6 +234,33 @@ func (h *handler) ListClusterVersions(rw http.ResponseWriter, r *http.Request) {
 		}
 	}
 	render.Success(rw, http.StatusOK, versions)
+}
+
+func (h *handler) GetClusterChanges(rw http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	orgID, clusterID, err := orgAndClusterID(ctx, r)
+	if err != nil {
+		render.Error(rw, err)
+		return
+	}
+	version := 0
+	if raw := r.URL.Query().Get("version"); raw != "" {
+		if version, err = strconv.Atoi(raw); err != nil || version < 1 {
+			render.Error(rw, errors.NewInvalidInputf(errors.CodeInvalidInput, "version must be a number from 1"))
+			return
+		}
+	}
+	changes, err := h.service.GetClusterChanges(ctx, orgID, clusterID, version)
+	if err != nil {
+		render.Error(rw, err)
+		return
+	}
+	if !canViewYAML(ctx) {
+		changes.FromYAML, changes.ToYAML = "", ""
+	}
+	render.Success(rw, http.StatusOK, changes)
 }
 
 func (h *handler) CreateOrRestoreClusterVersion(rw http.ResponseWriter, r *http.Request) {
@@ -398,68 +427,39 @@ func (h *handler) GetSourceStatus(rw http.ResponseWriter, r *http.Request) {
 	render.Success(rw, http.StatusOK, status)
 }
 
-func (h *handler) PreviewLogsRules(rw http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+func (h *handler) GetTelemetry(rw http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	orgID, err := orgIDFromContext(ctx)
 	if err != nil {
 		render.Error(rw, err)
 		return
 	}
-	req := new(collectorfleettypes.LogPreviewRequest)
-	if err := binding.JSON.BindBody(r.Body, req); err != nil {
-		render.Error(rw, err)
-		return
-	}
-	resp, err := h.service.PreviewLogsRules(ctx, orgID, req)
+	query := r.URL.Query()
+	telemetry, err := h.service.GetTelemetry(ctx, orgID, collectorfleettypes.TelemetryParams{
+		Window: query.Get("window"), Cluster: query.Get("cluster"), Collector: query.Get("collector"),
+	})
 	if err != nil {
 		render.Error(rw, err)
 		return
 	}
-	if !canViewYAML(ctx) {
-		resp.GeneratedYAML = ""
-	}
-	render.Success(rw, http.StatusOK, resp)
+	render.Success(rw, http.StatusOK, telemetry)
 }
 
-func (h *handler) PreviewMetricsRules(rw http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+func (h *handler) PreviewPipeline(signal string, rw http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	orgID, err := orgIDFromContext(ctx)
 	if err != nil {
 		render.Error(rw, err)
 		return
 	}
-	req := new(collectorfleettypes.MetricPreviewRequest)
+	req := new(collectorfleettypes.PreviewRequest)
 	if err := binding.JSON.BindBody(r.Body, req); err != nil {
 		render.Error(rw, err)
 		return
 	}
-	resp, err := h.service.PreviewMetricsRules(ctx, orgID, req)
-	if err != nil {
-		render.Error(rw, err)
-		return
-	}
-	if !canViewYAML(ctx) {
-		resp.GeneratedYAML = ""
-	}
-	render.Success(rw, http.StatusOK, resp)
-}
-
-func (h *handler) PreviewTracesRules(rw http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-	defer cancel()
-	orgID, err := orgIDFromContext(ctx)
-	if err != nil {
-		render.Error(rw, err)
-		return
-	}
-	req := new(collectorfleettypes.TracePreviewRequest)
-	if err := binding.JSON.BindBody(r.Body, req); err != nil {
-		render.Error(rw, err)
-		return
-	}
-	resp, err := h.service.PreviewTracesRules(ctx, orgID, req)
+	resp, err := h.service.PreviewPipeline(ctx, orgID, signal, req)
 	if err != nil {
 		render.Error(rw, err)
 		return

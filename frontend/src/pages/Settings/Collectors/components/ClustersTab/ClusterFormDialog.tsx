@@ -3,15 +3,12 @@ import { Dialog } from '@signozhq/ui/dialog';
 import { InputField } from '@signozhq/ui/input';
 import {
 	CollectorCluster,
-	CollectorClusterWithToken,
-	createCluster,
 	CreateClusterInput,
 	updateCluster,
 } from 'api/collectors';
 
 import { useCollectorMutation } from '../../hooks/useCollectors';
 import {
-	getDefaultDataEndpoint,
 	isLocalAddress,
 	getErrorMessage,
 	parseLabelsInput,
@@ -23,27 +20,22 @@ import FormFooter from '../FormFooter';
 import styles from '../../Collectors.module.scss';
 
 interface ClusterFormDialogProps {
-	cluster: CollectorCluster | null;
+	cluster: CollectorCluster;
 	onClose: () => void;
-	onCreated: (cluster: CollectorClusterWithToken) => void;
 }
 
 function ClusterFormDialog({
 	cluster,
 	onClose,
-	onCreated,
 }: ClusterFormDialogProps): JSX.Element {
-	const [name, setName] = useState(cluster?.name ?? '');
-	const [dataEndpoint, setDataEndpoint] = useState(
-		cluster ? cluster.dataEndpoint : getDefaultDataEndpoint,
-	);
-	const [labels, setLabels] = useState(toLabelsInput(cluster?.labels));
+	const [name, setName] = useState(cluster.name);
+	const [dataEndpoint, setDataEndpoint] = useState(cluster.dataEndpoint);
+	const [labels, setLabels] = useState(toLabelsInput(cluster.labels));
 	const [labelsError, setLabelsError] = useState<string | null>(null);
-	const create = useCollectorMutation(createCluster);
 	const update = useCollectorMutation((input: CreateClusterInput) =>
-		updateCluster(cluster?.id ?? '', input),
+		updateCluster(cluster.id, input),
 	);
-	const error = create.error ?? update.error;
+	const { error } = update;
 
 	let missing: string | null = null;
 	if (!name.trim()) {
@@ -61,24 +53,20 @@ function ClusterFormDialog({
 			return;
 		}
 		setLabelsError(null);
-		if (cluster) {
-			update.mutate(input, { onSuccess: onClose });
-		} else {
-			create.mutate(input, { onSuccess: onCreated });
-		}
+		update.mutate(input, { onSuccess: onClose });
 	};
 
 	return (
 		<Dialog
 			open
-			title={cluster ? `Edit ${cluster.name}` : 'Add cluster'}
+			title={`Edit ${cluster.name}`}
 			width="base"
 			onClose={onClose}
 			testId="cluster-form"
 			footerSuffix={
 				<FormFooter
-					submitText={cluster ? 'Save' : 'Add cluster'}
-					isSaving={create.isLoading || update.isLoading}
+					submitText="Save"
+					isSaving={update.isLoading}
 					missing={missing}
 					onCancel={onClose}
 					onSubmit={save}

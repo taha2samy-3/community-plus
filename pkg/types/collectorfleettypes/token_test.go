@@ -77,7 +77,7 @@ func TestRolloutState_FollowsTheConnectedCollectors(t *testing.T) {
 	ver := CollectorConfigVersion{Hash: "content", State: VersionStateSent}
 	ver.ID = valuer.GenerateUUID()
 	instance := func(state, configState string, seen time.Time) CollectorInstance {
-		return CollectorInstance{State: state, ConfigHash: ver.DeliveryHash(), ConfigState: configState, LastSeenAt: seen}
+		return CollectorInstance{State: state, ConfigHash: ver.DeliveryHash(RoleStandalone), ConfigState: configState, LastSeenAt: seen}
 	}
 	applied := instance(StateConnected, VersionStateApplied, now)
 	silent := CollectorInstance{State: StateConnected, LastSeenAt: now}
@@ -85,7 +85,7 @@ func TestRolloutState_FollowsTheConnectedCollectors(t *testing.T) {
 	crashing.LastError = "exit code=1"
 	earlier := CollectorConfigVersion{Hash: "content"}
 	earlier.ID = valuer.GenerateUUID()
-	earlierFailure := CollectorInstance{State: StateConnected, ConfigHash: earlier.DeliveryHash(), ConfigState: VersionStateFailed, LastSeenAt: now}
+	earlierFailure := CollectorInstance{State: StateConnected, ConfigHash: earlier.DeliveryHash(RoleStandalone), ConfigState: VersionStateFailed, LastSeenAt: now}
 
 	for name, tc := range map[string]struct {
 		instances []CollectorInstance

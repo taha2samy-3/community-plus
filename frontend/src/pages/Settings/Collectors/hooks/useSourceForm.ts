@@ -1,12 +1,14 @@
 import { useState } from 'react';
-import { createSource, previewSource, updateSource } from 'api/collectors';
+import { createSource, previewSource } from 'api/collectors';
 
 import type {
 	SourceFormValues,
 	UseSourceFormArgs,
 	UseSourceFormReturn,
 } from '../types';
-import { getErrorMessage, toSourceFormValues, toSourceSpec } from '../utils';
+import { changeSource } from '../sources/change';
+import { toSourceFormValues, toSourceSpec } from '../sources/form';
+import { getErrorMessage } from '../utils';
 import { useCollectorMutation } from './useCollectors';
 
 export function useSourceForm({
@@ -28,8 +30,8 @@ export function useSourceForm({
 				clusterIds: form.clusterIds,
 			};
 			return source
-				? updateSource(source.id, { ...input, enabled: source.enabled })
-				: createSource({ ...input, kind: 'prometheus' });
+				? changeSource(source.id, () => input)
+				: createSource({ ...input, kind: form.kind });
 		},
 	);
 
@@ -43,7 +45,7 @@ export function useSourceForm({
 		setIsPreviewing(true);
 		try {
 			const result = await previewSource({
-				kind: 'prometheus',
+				kind: values.kind,
 				name: values.name,
 				spec: toSourceSpec(values, source?.spec),
 			});

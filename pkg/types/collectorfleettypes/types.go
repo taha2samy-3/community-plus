@@ -6,8 +6,11 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
+	"maps"
+	"math"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -65,6 +68,36 @@ type CollectorInstance struct {
 	ConfigHash  string `bun:"config_hash,type:text,notnull"`
 	ConfigState string `bun:"config_state,type:text,notnull"`
 	ConfigError string `bun:"config_error,type:text,notnull"`
+	// Details is what the collector told about itself. Nil before its first description.
+	Details *CollectorDetails `bun:"details,type:text"`
+}
+
+// CollectorDetails is where a collector runs, and what it does there.
+type CollectorDetails struct {
+	Role         string `json:"role,omitempty"`
+	Host         string `json:"host,omitempty"`
+	OS           string `json:"os,omitempty"`
+	OSDetails    string `json:"osDetails,omitempty"`
+	Arch         string `json:"arch,omitempty"`
+	Address      string `json:"address,omitempty"`
+	Distribution string `json:"distribution,omitempty"`
+	Node         string `json:"node,omitempty"`
+	Pod          string `json:"pod,omitempty"`
+	// ReadOnly collectors report their state, but run settings of their own.
+	ReadOnly bool `json:"readOnly,omitempty"`
+}
+
+// IsReadOnly tells whether the collector never takes settings.
+func (i CollectorInstance) IsReadOnly() bool {
+	return i.Details != nil && i.Details.ReadOnly
+}
+
+// RoleVariant is the name of the config that the collector gets.
+func (i CollectorInstance) RoleVariant() string {
+	if i.Details == nil {
+		return RoleStandalone
+	}
+	return RoleVariant(i.Details.Role, i.Details.OS)
 }
 
 type CollectorSource struct {
@@ -116,13 +149,100 @@ type CollectorConfigVersion struct {
 	ClusterLabels map[string]string `bun:"cluster_labels,type:text"`
 	// PipelineRules holds the rules of Pipelines, because saved ones can change later.
 	PipelineRules []VersionPipeline `bun:"pipeline_rules,type:text"`
+	// RoleYAML holds the config of each role that does not run YAML. Nil in versions from
+	// before collectors had roles. Lists of versions leave it out.
+	RoleYAML map[string]string `bun:"role_yaml,type:text"`
+}
+
+// Config is what a collector with this role runs.
+func (v CollectorConfigVersion) Config(variant string) string {
+	if config, ok := v.RoleYAML[variant]; ok {
+		return config
+	}
+	return v.YAML
+}
+
+// Configs are the configs of all roles.
+func (v CollectorConfigVersion) Configs() []string {
+	return slices.AppendSeq([]string{v.YAML}, maps.Values(v.RoleYAML))
+}
+
+// Rollout is how far a version is. It goes to one collector, then to five more, and to the
+// others when these run it.
+type Rollout struct {
+	Total   int `json:"total"`
+	Applied int `json:"applied"`
+	Failed  int `json:"failed"`
+	// Waiting collectors did not get the version yet.
+	Waiting int `json:"waiting"`
+	// Stopped tells that a collector refused the version, so the waiting ones do not get it.
+	Stopped bool `json:"stopped"`
+}
+
+// RoundSize is how many collectors may have a version that this many run.
+func RoundSize(applied int) int {
+	switch {
+	case applied == 0:
+		return 1
+	case applied < 6:
+		return 6
+	default:
+		return math.MaxInt
+	}
+}
+
+// Rollout counts the connected collectors that take settings.
+func (v CollectorConfigVersion) Rollout(instances []CollectorInstance, now time.Time, staleAfter time.Duration) Rollout {
+	var out Rollout
+	gone := 0
+	for _, inst := range instances {
+		if inst.IsReadOnly() {
+			continue
+		}
+		hash := v.DeliveryHash(inst.RoleVariant())
+		if EffectiveInstanceState(inst.State, inst.LastSeenAt, now, staleAfter) == StateDisconnected {
+			if inst.ConfigHash == hash && inst.RejectedConfig() {
+				gone++
+			}
+			continue
+		}
+		out.Total++
+		switch {
+		case inst.ConfigHash != hash:
+			out.Waiting++
+		case inst.SettingsState() == VersionStateApplied:
+			out.Applied++
+		case inst.SettingsState() == VersionStateFailed:
+			out.Failed++
+		}
+	}
+	// The waiting ones must not get what made another collector fail, even when that one is gone.
+	if out.Waiting > 0 {
+		out.Total += gone
+		out.Failed += gone
+	}
+	out.Stopped = out.Failed > 0 && out.Waiting > 0
+	return out
 }
 
 // DeliveryHash identifies this version to the collectors. A retry or a restore has the
-// content of an earlier version, and must not be mistaken for it.
-func (v CollectorConfigVersion) DeliveryHash() string {
-	sum := sha256.Sum256([]byte(v.ID.StringValue() + v.Hash))
+// content of an earlier version, and must not be mistaken for it. Each role has its own, so
+// that a collector with a new role gets the settings of that role.
+func (v CollectorConfigVersion) DeliveryHash(variant string) string {
+	if variant == RoleStandalone {
+		variant = ""
+	}
+	sum := sha256.Sum256([]byte(v.ID.StringValue() + v.Hash + variant))
 	return hex.EncodeToString(sum[:])
+}
+
+// DeliveryHashes are those of all roles.
+func (v CollectorConfigVersion) DeliveryHashes() []string {
+	out := make([]string, len(collectorRoles))
+	for i, role := range collectorRoles {
+		out[i] = v.DeliveryHash(role.name)
+	}
+	return out
 }
 
 // SettingsState is what the collector reported, except that it cannot run settings while it
@@ -146,32 +266,15 @@ func (i CollectorInstance) RejectedConfig() bool {
 // RolloutState derives what became of a version from the connected collectors: failed if
 // one refused it, applied once all of them run it.
 func (v CollectorConfigVersion) RolloutState(instances []CollectorInstance, now time.Time, staleAfter time.Duration) string {
-	hash := v.DeliveryHash()
-	connected, answered, applied, failed := 0, 0, 0, 0
-	for _, inst := range instances {
-		if EffectiveInstanceState(inst.State, inst.LastSeenAt, now, staleAfter) == StateDisconnected {
-			continue
-		}
-		connected++
-		if inst.ConfigHash != hash {
-			continue
-		}
-		answered++
-		switch inst.SettingsState() {
-		case VersionStateApplied:
-			applied++
-		case VersionStateFailed:
-			failed++
-		}
-	}
+	rollout := v.Rollout(instances, now, staleAfter)
 	switch {
-	case connected == 0:
+	case rollout.Total == 0:
 		return v.State
-	case failed > 0:
+	case rollout.Failed > 0:
 		return VersionStateFailed
-	case applied == connected:
+	case rollout.Applied == rollout.Total:
 		return VersionStateApplied
-	case answered == 0 && v.State == VersionStatePending:
+	case rollout.Waiting == rollout.Total && v.State == VersionStatePending:
 		return VersionStatePending
 	default:
 		return VersionStateSent
@@ -200,9 +303,11 @@ type GettableCollectorInstance struct {
 	LastError   string      `json:"lastError"`
 	ConfigHash  string      `json:"configHash"`
 	// ConfigVersion is 0 when the collector did not report a version of this cluster.
-	ConfigVersion int    `json:"configVersion"`
-	ConfigState   string `json:"configState"`
-	ConfigError   string `json:"configError"`
+	ConfigVersion int              `json:"configVersion"`
+	ConfigState   string           `json:"configState"`
+	ConfigError   string           `json:"configError"`
+	Details       CollectorDetails `json:"details"`
+	FirstSeenAt   time.Time        `json:"firstSeenAt"`
 }
 
 type GettableCluster struct {
@@ -217,8 +322,9 @@ type GettableCluster struct {
 	LastSeenAt     *time.Time                  `json:"lastSeenAt,omitempty"`
 	Collectors     []GettableCollectorInstance `json:"collectors,omitempty"`
 	// ConfigVersion is 0 until a config is applied for the first time.
-	ConfigVersion int    `json:"configVersion"`
-	ConfigState   string `json:"configState"`
+	ConfigVersion int      `json:"configVersion"`
+	ConfigState   string   `json:"configState"`
+	Rollout       *Rollout `json:"rollout,omitempty"`
 	// UnappliedChanges tells that the sources or the cluster changed after ConfigVersion.
 	UnappliedChanges bool      `json:"unappliedChanges"`
 	CreatedAt        time.Time `json:"createdAt"`

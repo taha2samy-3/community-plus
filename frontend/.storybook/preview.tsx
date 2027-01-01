@@ -200,6 +200,7 @@ const preview: Preview = {
 							['Overview', 'Authz'],
 							'MCP Server',
 							'AI Connectors',
+							'Collectors',
 							'Roles',
 							'Role Details',
 							'Role Editor',

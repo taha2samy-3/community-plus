@@ -1,13 +1,11 @@
 import { CircleAlert, Info } from '@signozhq/icons';
 import { Button } from '@signozhq/ui/button';
 import { Callout } from '@signozhq/ui/callout';
-import { toast } from '@signozhq/ui/toast';
-import { applyClusterConfig, CollectorCluster } from 'api/collectors';
-import ROUTES from 'constants/routes';
+import type { CollectorCluster } from 'api/collectors';
 import { AppLink } from 'lib/router/AppLink';
 
-import { useCollectorMutation } from '../../hooks/useCollectors';
-import { getErrorMessage } from '../../utils';
+import { useApply } from '../../hooks/useApply';
+import { addCollectorsLink, reviewLink } from '../../links';
 
 import styles from '../../Collectors.module.scss';
 
@@ -16,12 +14,9 @@ interface ApplyBarProps {
 	isAdmin: boolean;
 }
 
-/** Sends the saved settings to the clusters that do not run them. */
+/** The clusters that do not run the saved settings, each with a way to review them. */
 function ApplyBar({ clusters, isAdmin }: ApplyBarProps): JSX.Element | null {
-	const { mutateAsync: apply, isLoading } = useCollectorMutation(
-		(targets: CollectorCluster[]) =>
-			Promise.allSettled(targets.map(({ id }) => applyClusterConfig(id))),
-	);
+	const { apply, isApplying } = useApply();
 
 	if (clusters.length === 0) {
 		return (
@@ -32,10 +27,13 @@ function ApplyBar({ clusters, isAdmin }: ApplyBarProps): JSX.Element | null {
 				testId="pipelines-no-clusters"
 			>
 				Pipelines run in the collectors of your clusters.{' '}
-				<AppLink to={ROUTES.COLLECTORS} className={styles.link}>
-					Add a cluster
-				</AppLink>{' '}
-				to use them.
+				{isAdmin ? (
+					<AppLink to={addCollectorsLink()} className={styles.link}>
+						Add collectors to use them
+					</AppLink>
+				) : (
+					<span>An admin can add collectors to use them.</span>
+				)}
 			</Callout>
 		);
 	}
@@ -48,25 +46,6 @@ function ApplyBar({ clusters, isAdmin }: ApplyBarProps): JSX.Element | null {
 		return null;
 	}
 
-	const handleApply = async (chosen: CollectorCluster[]): Promise<void> => {
-		const results = await apply(chosen);
-		results.forEach((result, index) => {
-			const { name } = chosen[index];
-			if (result.status === 'rejected') {
-				toast.danger(
-					`${name}: ${getErrorMessage(result.reason, 'the changes could not be applied.')}`,
-					{ action: { label: 'Dismiss' } },
-				);
-			} else {
-				toast.success(
-					result.value.state === 'pending'
-						? `Version ${result.value.version} is saved and waits for a collector of ${name}`
-						: `Version ${result.value.version} is sent to ${name}`,
-				);
-			}
-		});
-	};
-
 	return (
 		<Callout
 			color={
@@ -78,55 +57,37 @@ function ApplyBar({ clusters, isAdmin }: ApplyBarProps): JSX.Element | null {
 			icon={<CircleAlert />}
 			testId="pipelines-apply-bar"
 		>
-			<div className={styles.stack}>
-				<div className={styles.toolbar}>
-					<span>
-						Apply sends everything that is saved for a cluster, also its sources and
-						its other pipelines.{' '}
+			<div className={styles.lines}>
+				{targets.map(({ id, name, unappliedChanges }) => (
+					<span key={id} data-testid={`pipelines-waiting-${name}`}>
+						{`${name}: ${
+							unappliedChanges
+								? 'saved changes are not applied yet.'
+								: 'the last settings failed.'
+						} `}
 						<AppLink
-							to={ROUTES.COLLECTORS}
+							to={reviewLink(id)}
 							className={styles.link}
-							data-testid="pipelines-review"
+							data-testid={`pipelines-review-${name}`}
 						>
-							See the clusters
+							{isAdmin ? 'Review and apply' : 'See what changes'}
 						</AppLink>
 					</span>
-					{isAdmin && targets.length > 1 && (
+				))}
+				{isAdmin && targets.length > 1 && (
+					<span>
 						<Button
 							variant="outlined"
 							color="secondary"
 							size="sm"
-							loading={isLoading}
-							onClick={(): Promise<void> => handleApply(targets)}
+							loading={isApplying}
+							onClick={(): Promise<void> => apply(targets)}
 							testId="pipelines-apply-all"
 						>
-							Apply to all {targets.length} clusters
+							{`Apply to all ${targets.length} without a review`}
 						</Button>
-					)}
-				</div>
-				{targets.map((target) => (
-					<div key={target.id} className={styles.toolbar}>
-						<span data-testid={`pipelines-waiting-${target.name}`}>
-							{`${target.name}: ${
-								target.unappliedChanges
-									? 'saved changes are not applied yet'
-									: 'the last settings failed'
-							}`}
-						</span>
-						{isAdmin && (
-							<Button
-								variant="solid"
-								color="primary"
-								size="sm"
-								loading={isLoading}
-								onClick={(): Promise<void> => handleApply([target])}
-								testId={`pipelines-apply-${target.name}`}
-							>
-								{target.unappliedChanges ? 'Apply' : 'Retry'}
-							</Button>
-						)}
-					</div>
-				))}
+					</span>
+				)}
 			</div>
 		</Callout>
 	);

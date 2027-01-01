@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/SigNoz/signoz/pkg/errors"
@@ -24,11 +27,14 @@ const opampCapabilities = protobufs.ServerCapabilities_ServerCapabilities_Accept
 
 const opampConfigFileName = "collector.yaml"
 
+const maxDetailLength = 256
+
 const opampProtobufContentType = "application/x-protobuf"
 
 type opampSession struct {
 	cluster *collectorfleettypes.CollectorCluster
 	isHTTP  bool
+	address string
 
 	mu sync.Mutex
 	// knownHash is the config last sent to or reported by the collector on this connection.
@@ -36,6 +42,20 @@ type opampSession struct {
 	knownHash string
 	// offeredHash is the version last sent on this connection, whatever the collector reports later.
 	offeredHash string
+	// variant is the role that the collector told, which it does only once.
+	variant string
+}
+
+func (s *opampSession) role() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.variant
+}
+
+func (s *opampSession) setRole(variant string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.variant = variant
 }
 
 func (s *opampSession) setKnownHash(hash string) {
@@ -119,6 +139,7 @@ func (s *service) onConnecting(req *http.Request) opampTypes.ConnectionResponse 
 	}
 	session := &opampSession{
 		cluster: cluster,
+		address: clientAddress(req),
 		isHTTP:  req.Header.Get("Content-Type") == opampProtobufContentType,
 	}
 	return opampTypes.ConnectionResponse{
@@ -158,6 +179,10 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 		lastError = msg.GetHealth().GetLastError()
 	}
 
+	details := collectorDetails(msg, session.address)
+	if details != nil {
+		session.setRole(collectorfleettypes.RoleVariant(details.Role, details.OS))
+	}
 	heartbeat := InstanceHeartbeat{
 		ClusterID:   session.cluster.ID,
 		InstanceUID: uid,
@@ -166,6 +191,7 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 		State:       state,
 		LastError:   lastError,
 		HasHealth:   hasHealth,
+		Details:     details,
 		SeenAt:      s.now(),
 	}
 	if rcStatus := msg.GetRemoteConfigStatus(); rcStatus != nil && len(rcStatus.GetLastRemoteConfigHash()) > 0 {
@@ -181,13 +207,16 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 	}
 	rejected := ""
 	var stored collectorfleettypes.CollectorInstance
-	if latest != nil && (heartbeat.ConfigHash != "" || !session.hasConfig(latest.DeliveryHash())) {
+	if latest != nil && (heartbeat.ConfigHash != "" || !session.hasConfig(latest.DeliveryHash(session.role()))) {
 		if stored, err = s.storedInstance(ctx, session.cluster.ID, uid); err != nil {
 			return s.skipReport(ctx, session, msg, err)
 		}
+		if session.role() == "" {
+			session.setRole(stored.RoleVariant())
+		}
 		// Only a newer version, such as the one of a retry, is worth sending to a collector
 		// that failed to run the newest one.
-		hash := latest.DeliveryHash()
+		hash := latest.DeliveryHash(session.role())
 		if hash != heartbeat.ConfigHash && hash == stored.ConfigHash && stored.RejectedConfig() {
 			rejected = hash
 		}
@@ -217,7 +246,8 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 		// Every poll is a new session. A message without a description leaves out what did not change.
 		session.setKnownHash(stored.ConfigHash)
 	}
-	if heartbeat.ConfigHash != "" || hasHealth {
+	hasNews := heartbeat.ConfigHash != "" || hasHealth
+	if hasNews {
 		if err := s.refreshConfigVersionState(ctx, session.cluster.ID); err != nil {
 			s.logger.Errorf(ctx, "failed to update the config state of cluster %s: %v", session.cluster.ID.StringValue(), err)
 		}
@@ -233,26 +263,15 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 		return resp
 	}
 
-	// Read again, because an administrator can apply a newer version at any time.
-	latest, err = s.store.GetLatestConfigVersion(ctx, session.cluster.ID)
-	if err != nil {
-		if !errors.Ast(err, errors.TypeNotFound) {
-			s.logger.Errorf(ctx, "failed to read the config of cluster %s: %v", session.cluster.ID.StringValue(), err)
+	if !isReadOnly(msg) {
+		if err := s.offerConfig(ctx, session, uid, resp); err != nil {
+			s.logger.Errorf(ctx, "failed to choose the config of collector %s in cluster %s: %v", uid, session.cluster.ID.StringValue(), err)
 		}
-		return resp
 	}
-	if session.hasConfig(latest.DeliveryHash()) {
-		return resp
-	}
-	rc, err := buildAgentRemoteConfig(latest)
-	if err != nil {
-		s.logger.Errorf(ctx, "failed to build the config of cluster %s: %v", session.cluster.ID.StringValue(), err)
-		return resp
-	}
-	resp.RemoteConfig = rc
-	session.markOffered(latest.DeliveryHash())
-	if err := s.store.MarkConfigVersionSent(ctx, latest.ID, s.now()); err != nil {
-		s.logger.Errorf(ctx, "failed to update the config state of cluster %s: %v", session.cluster.ID.StringValue(), err)
+	if hasNews {
+		if _, err := s.continueRollout(ctx, session.cluster.ID); err != nil {
+			s.logger.Errorf(ctx, "failed to continue the rollout of cluster %s: %v", session.cluster.ID.StringValue(), err)
+		}
 	}
 	return resp
 }
@@ -325,8 +344,8 @@ func mapRemoteConfigStatus(status protobufs.RemoteConfigStatuses) (string, bool)
 	}
 }
 
-func buildAgentRemoteConfig(ver *collectorfleettypes.CollectorConfigVersion) (*protobufs.AgentRemoteConfig, error) {
-	hashBytes, err := hex.DecodeString(ver.DeliveryHash())
+func buildAgentRemoteConfig(ver *collectorfleettypes.CollectorConfigVersion, variant string) (*protobufs.AgentRemoteConfig, error) {
+	hashBytes, err := hex.DecodeString(ver.DeliveryHash(variant))
 	if err != nil {
 		return nil, err
 	}
@@ -334,7 +353,7 @@ func buildAgentRemoteConfig(ver *collectorfleettypes.CollectorConfigVersion) (*p
 		Config: &protobufs.AgentConfigMap{
 			ConfigMap: map[string]*protobufs.AgentConfigFile{
 				opampConfigFileName: {
-					Body:        []byte(ver.YAML),
+					Body:        []byte(ver.Config(variant)),
 					ContentType: "text/yaml",
 				},
 			},
@@ -359,6 +378,10 @@ func (s *service) onConnectionClose(session *opampSession, conn opampTypes.Conne
 	if err := s.refreshConfigVersionState(ctx, session.cluster.ID); err != nil {
 		s.logger.Errorf(ctx, "failed to update the config state of cluster %s: %v", session.cluster.ID.StringValue(), err)
 	}
+	// The next round does not wait for a collector that is gone.
+	if _, err := s.continueRollout(ctx, session.cluster.ID); err != nil {
+		s.logger.Errorf(ctx, "failed to continue the rollout of cluster %s: %v", session.cluster.ID.StringValue(), err)
+	}
 }
 
 func formatInstanceUID(raw []byte) string {
@@ -381,4 +404,40 @@ func extractAgentVersion(desc *protobufs.AgentDescription) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func clientAddress(req *http.Request) string {
+	if forwarded, _, _ := strings.Cut(req.Header.Get("X-Forwarded-For"), ","); strings.TrimSpace(forwarded) != "" {
+		if address, err := netip.ParseAddr(strings.TrimSpace(forwarded)); err == nil {
+			return address.String()
+		}
+	}
+	address, err := netip.ParseAddrPort(req.RemoteAddr)
+	if err != nil {
+		return ""
+	}
+	return address.Addr().Unmap().String()
+}
+
+// isReadOnly is false for a collector that does not tell its capabilities.
+func isReadOnly(msg *protobufs.AgentToServer) bool {
+	return msg.GetCapabilities() != 0 && msg.GetCapabilities()&uint64(protobufs.AgentCapabilities_AgentCapabilities_AcceptsRemoteConfig) == 0
+}
+
+// collectorDetails is nil for a message without a description.
+func collectorDetails(msg *protobufs.AgentToServer, address string) *collectorfleettypes.CollectorDetails {
+	description := msg.GetAgentDescription()
+	if description == nil {
+		return nil
+	}
+	values := map[string]string{}
+	for _, attribute := range slices.Concat(description.GetIdentifyingAttributes(), description.GetNonIdentifyingAttributes()) {
+		text := attribute.GetValue().GetStringValue()
+		values[attribute.GetKey()] = text[:min(len(text), maxDetailLength)]
+	}
+	return &collectorfleettypes.CollectorDetails{
+		Role: values["signoz.collector.role"], Host: values["host.name"], OS: values["os.type"], OSDetails: values["os.description"],
+		Arch: values["host.arch"], Address: address, Distribution: values["service.name"], Node: values["k8s.node.name"], Pod: values["k8s.pod.name"],
+		ReadOnly: isReadOnly(msg),
+	}
 }

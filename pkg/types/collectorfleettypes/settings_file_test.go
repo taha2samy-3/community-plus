@@ -9,7 +9,7 @@ import (
 )
 
 func TestSettingsFile_KeepsEveryValue(t *testing.T) {
-	low, high := 0.0, 1e21
+	low, high := 0.0, 12.5
 	on := true
 	file := SettingsFile{
 		Version:  1,
@@ -17,10 +17,11 @@ func TestSettingsFile_KeepsEveryValue(t *testing.T) {
 		Secrets:  []SettingsSecret{{Name: "null", Kind: "ui", FileName: "1e3"}},
 		Pipelines: []SettingsPipeline{{
 			Signal: "logs", Name: "yes", Description: "two\nlines\n", Enabled: &on, Clusters: []string{"123"},
-			LogRules: []LogProcessingRule{
-				{Type: LogRuleDrop, BodyMatch: `^\d+ "<&>" \\x ` + "\t é 😀 $"},
-				{Type: LogRuleDrop, AttributeCondition: AttributeCondition{Attribute: "status", AttributeMin: &low, AttributeMax: &high}},
-			},
+			PipelineSpec: PipelineSpec{Filter: "service.name = 'pay'", Steps: []PipelineStep{
+				{Type: StepDrop, Where: `body REGEXP '^\d+ "<&>" \\x '` + "\t é 😀 $"},
+				{Type: StepSample, Percent: &low, Rules: []SampleRule{{Where: "a = 1", Percent: high}}},
+				{Type: StepSet, Fields: []StepField{{To: "a", Value: "007"}, {To: "b"}}},
+			}},
 		}},
 	}
 	encoded, err := file.ToYAML()
@@ -55,7 +56,7 @@ func TestSettingsFile_IsNotExportedWithAPassword(t *testing.T) {
 	require.NoError(t, SettingsFile{Clusters: []SettingsCluster{{Name: "a", DataEndpoint: "https://in:4318"}}}.Validate())
 	for _, file := range []SettingsFile{
 		{Clusters: []SettingsCluster{{Name: "a", DataEndpoint: "https://me:hunter2@in:4318"}}},
-		{Sources: []SettingsSource{{Name: "a", Spec: PrometheusSourceSpec{TokenURL: "https://me:hunter2@idp/token"}}}},
+		{Sources: []SettingsSource{{Name: "a", Spec: SourceSpec{TokenURL: "https://me:hunter2@idp/token"}}}},
 	} {
 		err := file.Validate()
 		require.ErrorContains(t, err, `"a"`)
@@ -64,7 +65,7 @@ func TestSettingsFile_IsNotExportedWithAPassword(t *testing.T) {
 }
 
 func TestSettingsFile_RefusesAStoredTargetWithAPassword(t *testing.T) {
-	err := SettingsFile{Sources: []SettingsSource{{Name: "api", Spec: PrometheusSourceSpec{Targets: []string{"api:1", "u:hunter2@api:2"}}}}}.Validate()
+	err := SettingsFile{Sources: []SettingsSource{{Name: "api", Spec: SourceSpec{Targets: []string{"api:1", "u:hunter2@api:2"}}}}}.Validate()
 	require.ErrorContains(t, err, `source "api"`)
 	assert.NotContains(t, err.Error(), "hunter2")
 }

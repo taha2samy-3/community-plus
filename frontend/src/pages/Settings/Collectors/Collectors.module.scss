@@ -3,12 +3,18 @@
 	flex-direction: column;
 	gap: var(--spacing-8);
 	width: 100%;
-	max-width: 1200px;
-	margin: 0 auto;
 	padding: var(--spacing-12) var(--spacing-8);
 }
 
 .header {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: var(--spacing-6);
+}
+
+.headerText {
 	display: flex;
 	flex-direction: column;
 	gap: var(--spacing-3);
@@ -48,12 +54,6 @@
 	overflow-wrap: anywhere;
 }
 
-.ruleList {
-	display: flex;
-	flex-direction: column;
-	gap: var(--spacing-8);
-}
-
 .lines {
 	display: flex;
 	flex-direction: column;
@@ -70,10 +70,6 @@
 	overflow-wrap: anywhere;
 }
 
-.droppedStep {
-	color: var(--callout-error-title);
-}
-
 .toolbar {
 	display: flex;
 	flex-wrap: wrap;
@@ -86,6 +82,15 @@
 	display: flex;
 	align-items: center;
 	gap: var(--spacing-3);
+
+	button {
+		flex-shrink: 0;
+	}
+}
+
+.picker {
+	flex: none;
+	width: 220px;
 }
 
 .actionsEnd {
@@ -163,6 +168,10 @@
 	white-space: nowrap;
 }
 
+.stepText {
+	color: var(--l2-foreground);
+}
+
 .muted {
 	color: var(--l3-foreground);
 }
@@ -212,56 +221,103 @@
 	gap: var(--spacing-8);
 }
 
-.card {
-	display: flex;
-	flex-direction: column;
-	gap: var(--spacing-8);
-	padding: var(--spacing-8);
-	border: 1px solid var(--l1-border);
-	border-radius: var(--radius-2);
+.status {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--spacing-4);
+	color: var(--l1-foreground);
+
+	&::before {
+		width: 7px;
+		height: 7px;
+		flex-shrink: 0;
+		border-radius: 50%;
+		background: var(--l3-foreground);
+		content: '';
+	}
+
+	&[data-tone='success']::before {
+		background: var(--success-background);
+	}
+
+	&[data-tone='warning']::before {
+		background: var(--warning-background);
+	}
+
+	&[data-tone='danger']::before {
+		background: var(--danger-background);
+	}
 }
 
-.rule {
-	display: grid;
-	grid-template-columns: 200px minmax(0, 1fr) auto;
-	align-items: start;
-	gap: var(--spacing-6);
+.title {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--spacing-4);
+	margin: 0;
+	color: var(--l1-foreground);
+	font-size: var(--label-large-500-font-size);
+	font-weight: var(--label-large-500-font-weight);
+}
 
-	@media (max-width: 860px) {
+.crumb {
+	color: var(--l2-foreground);
+	font-weight: var(--paragraph-base-400-font-weight);
+}
+
+.heading {
+	margin: 0;
+	color: var(--l1-foreground);
+	font-size: var(--paragraph-medium-500-font-size);
+	font-weight: var(--paragraph-medium-500-font-weight);
+}
+
+.quietLink {
+	color: var(--l1-foreground);
+
+	&:hover {
+		color: var(--accent-primary);
+		text-decoration: underline;
+	}
+}
+
+.end {
+	text-align: right;
+}
+
+.numericEnd {
+	font-variant-numeric: tabular-nums;
+	text-align: right;
+	white-space: nowrap;
+}
+
+.columns {
+	display: grid;
+	grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+	align-items: start;
+	gap: var(--spacing-16);
+
+	@media (max-width: 1100px) {
 		grid-template-columns: minmax(0, 1fr);
 	}
 }
 
-.ruleFields {
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-	align-items: end;
-	gap: var(--spacing-6);
-}
-
-.templates {
-	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-	gap: var(--spacing-6);
-}
-
-.template {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--spacing-6);
-	padding: var(--spacing-6);
-	border: 1px solid var(--l1-border);
-	border-radius: var(--radius-2);
+.clusterRow td {
 	background: var(--l2-background);
-
-	button {
-		flex-shrink: 0;
-	}
 }
 
-.effect {
-	display: flex;
-	flex-direction: column;
-	gap: var(--spacing-4);
+.table .indent {
+	padding-left: var(--spacing-12);
+}
+
+.table .indentTwice {
+	padding-left: var(--spacing-20);
+}
+
+.soft {
+	color: var(--l2-foreground);
+}
+
+.contents {
+	display: contents;
 }

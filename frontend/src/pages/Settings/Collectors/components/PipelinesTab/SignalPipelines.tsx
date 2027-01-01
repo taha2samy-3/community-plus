@@ -8,50 +8,44 @@ import {
 	PipelineSignal,
 	reorderPipelines,
 } from 'api/collectors';
-import ROUTES from 'constants/routes';
 import { AppLink } from 'lib/router/AppLink';
 import { useAppContext } from 'providers/App/App';
 import { USER_ROLES } from 'types/roles';
 
-import { RULE_ORDER } from '../../constants';
+import { PIPELINE_ORDER } from '../../constants';
 import {
 	useClusters,
 	useCollectorMutation,
 	usePipelines,
+	useTelemetry,
 } from '../../hooks/useCollectors';
+import { usePageParams } from '../../hooks/usePageParams';
+import { tabLink } from '../../links';
 import { getErrorMessage } from '../../utils';
 import ConfirmDialog from '../ConfirmDialog';
 import EmptyState from '../EmptyState';
 import ErrorCallout from '../ErrorCallout';
+import PipelineEditor from '../PipelineEditor/PipelineEditor';
 import SettingsTransfer from '../SettingsTransfer/SettingsTransfer';
 import Text from '../Text';
 import ApplyBar from './ApplyBar';
-import PipelineEditor from './PipelineEditor';
 import PipelineRow from './PipelineRow';
 
 import styles from '../../Collectors.module.scss';
 
 interface SignalPipelinesProps {
 	signal: PipelineSignal;
-	/** Lets a page hide what is beside the list while a pipeline is open. */
-	onEditingChange?: (isEditing: boolean) => void;
 }
 
-/** The saved rules of one signal, and what became of them in each cluster. */
-function SignalPipelines({
-	signal,
-	onEditingChange,
-}: SignalPipelinesProps): JSX.Element {
+/** The saved pipelines of one signal, and what became of them in each cluster. */
+function SignalPipelines({ signal }: SignalPipelinesProps): JSX.Element {
 	const { user } = useAppContext();
 	const isAdmin = user.role === USER_ROLES.ADMIN;
-	const [editing, setEditing] = useState<CollectorPipeline | 'new' | null>(null);
-	const edit = (next: CollectorPipeline | 'new' | null): void => {
-		setEditing(next);
-		onEditingChange?.(next !== null);
-	};
+	const [{ pipeline: openId }, setParams] = usePageParams();
 	const [deleting, setDeleting] = useState<CollectorPipeline | null>(null);
 	const { data: clusters, error: clustersError } = useClusters();
 	const { data: pipelines, error: pipelinesError } = usePipelines(signal);
+	const { data: telemetry } = useTelemetry('1h');
 	const { mutateAsync: remove } = useCollectorMutation(deletePipeline);
 	const {
 		mutate: reorder,
@@ -73,14 +67,16 @@ function SignalPipelines({
 		return error ? errorCallout : <Skeleton active paragraph={{ rows: 4 }} />;
 	}
 
-	if (editing) {
+	const open = pipelines.find(({ id }) => id === openId) ?? null;
+	if (open || openId === 'new') {
 		return (
 			<PipelineEditor
+				key={openId}
 				signal={signal}
-				pipeline={editing === 'new' ? null : editing}
+				pipeline={open}
 				clusters={clusters}
 				isAdmin={isAdmin}
-				onClose={(): void => edit(null)}
+				onClose={(): void => setParams({ pipeline: null })}
 			/>
 		);
 	}
@@ -97,10 +93,10 @@ function SignalPipelines({
 			color="primary"
 			size="sm"
 			prefix={isAdmin ? <Plus size={14} /> : undefined}
-			onClick={(): void => edit('new')}
+			onClick={(): void => setParams({ pipeline: 'new' }, { push: true })}
 			testId="add-pipeline"
 		>
-			{isAdmin ? 'Add pipeline' : 'Try rules'}
+			{isAdmin ? 'Add pipeline' : 'Try one'}
 		</Button>
 	);
 
@@ -113,7 +109,7 @@ function SignalPipelines({
 					Pipelines change metrics that collectors already receive. To read metrics
 					from an endpoint, add it in{' '}
 					<AppLink
-						to={`${ROUTES.COLLECTORS}?tab=sources`}
+						to={tabLink('sources')}
 						className={styles.link}
 						data-testid="open-sources"
 					>
@@ -147,7 +143,7 @@ function SignalPipelines({
 			) : (
 				<>
 					<div className={styles.toolbar}>
-						<Text>{RULE_ORDER[signal]}</Text>
+						<Text>{PIPELINE_ORDER[signal]}</Text>
 						<div className={styles.actions}>
 							{isAdmin && <SettingsTransfer signal={signal} />}
 							{addButton}
@@ -159,7 +155,9 @@ function SignalPipelines({
 								<tr>
 									<th>Order</th>
 									<th>Pipeline</th>
-									<th>Rules</th>
+									<th>Filter</th>
+									<th>Steps</th>
+									<th>Dropped in 1h</th>
 									<th>Clusters</th>
 									<th>On</th>
 									<th aria-label="Actions" />
@@ -170,12 +168,17 @@ function SignalPipelines({
 									<PipelineRow
 										key={pipeline.id}
 										pipeline={pipeline}
+										dropped={
+											telemetry?.pipelines.find(({ id }) => id === pipeline.id)?.dropped
+										}
 										position={index + 1}
 										isLast={index === pipelines.length - 1}
 										isAdmin={isAdmin}
 										isMoving={isMoving}
 										onMove={(by): void => move(index, by)}
-										onOpen={(): void => edit(pipeline)}
+										onOpen={(): void =>
+											setParams({ pipeline: pipeline.id }, { push: true })
+										}
 										onDelete={(): void => setDeleting(pipeline)}
 									/>
 								))}

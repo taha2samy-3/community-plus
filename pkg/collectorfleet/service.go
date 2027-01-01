@@ -14,7 +14,6 @@ import (
 	"github.com/SigNoz/signoz/pkg/types/collectorfleettypes"
 	"github.com/SigNoz/signoz/pkg/valuer"
 	opampCommon "github.com/open-telemetry/opamp-go/client/types"
-	"github.com/open-telemetry/opamp-go/protobufs"
 	"github.com/open-telemetry/opamp-go/server"
 	opampTypes "github.com/open-telemetry/opamp-go/server/types"
 	"github.com/uptrace/bun"
@@ -41,12 +40,16 @@ type Service interface {
 	DeleteSource(ctx context.Context, orgID, id valuer.UUID) error
 	PreviewSource(ctx context.Context, orgID valuer.UUID, req *collectorfleettypes.PreviewSourceRequest) *collectorfleettypes.PreviewSourceResponse
 	GetSourceStatus(ctx context.Context, orgID, id valuer.UUID, window, cluster string) (*collectorfleettypes.SourceStatusResponse, error)
-	PreviewLogsRules(ctx context.Context, orgID valuer.UUID, req *collectorfleettypes.LogPreviewRequest) (*collectorfleettypes.LogPreviewResponse, error)
-	PreviewMetricsRules(ctx context.Context, orgID valuer.UUID, req *collectorfleettypes.MetricPreviewRequest) (*collectorfleettypes.MetricPreviewResponse, error)
-	PreviewTracesRules(ctx context.Context, orgID valuer.UUID, req *collectorfleettypes.TracePreviewRequest) (*collectorfleettypes.TracePreviewResponse, error)
+	GetTelemetry(ctx context.Context, orgID valuer.UUID, params collectorfleettypes.TelemetryParams) (*collectorfleettypes.CollectorTelemetry, error)
+	PreviewPipeline(ctx context.Context, orgID valuer.UUID, signal string, req *collectorfleettypes.PreviewRequest) (*collectorfleettypes.PreviewResponse, error)
 
 	ApplyClusterConfig(ctx context.Context, orgID valuer.UUID, userID string, clusterID valuer.UUID) (*collectorfleettypes.GettableConfigVersion, error)
 	ListClusterVersions(ctx context.Context, orgID, clusterID valuer.UUID) ([]collectorfleettypes.GettableConfigVersion, error)
+	// ApplyReviewedConfig applies the saved settings only when they still are the reviewed ones.
+	ApplyReviewedConfig(ctx context.Context, orgID valuer.UUID, userID string, clusterID valuer.UUID, revision string) (*collectorfleettypes.GettableConfigVersion, error)
+
+	// GetClusterChanges compares the newest version with another one, or with what is saved.
+	GetClusterChanges(ctx context.Context, orgID, clusterID valuer.UUID, version int) (*collectorfleettypes.ClusterChanges, error)
 	RestoreClusterVersion(ctx context.Context, orgID valuer.UUID, userID string, clusterID valuer.UUID, version int) (*collectorfleettypes.GettableConfigVersion, error)
 
 	ListPipelines(ctx context.Context, orgID valuer.UUID, signal string) ([]collectorfleettypes.GettablePipeline, error)
@@ -86,6 +89,8 @@ type service struct {
 	connections map[string]map[opampTypes.Connection]*liveOpAMPConn // clusterID -> conn -> entry
 
 	rolloutMu sync.Mutex
+	// offers holds what was sent to collectors that did not answer yet.
+	offers offerBook
 	// lostReports holds the collectors whose last report could not be stored.
 	lostReports sync.Map
 
@@ -327,7 +332,11 @@ func (s *service) buildClusterView(cluster collectorfleettypes.CollectorCluster,
 				ConfigHash:  inst.ConfigHash,
 				ConfigState: inst.SettingsState(),
 				ConfigError: inst.ConfigError,
+				FirstSeenAt: inst.CreatedAt,
 			})
+			if inst.Details != nil {
+				view.Collectors[len(view.Collectors)-1].Details = *inst.Details
+			}
 		}
 	}
 	switch {
@@ -357,6 +366,8 @@ func (s *service) addConfigStatus(ctx context.Context, cluster collectorfleettyp
 	}
 	view.ConfigVersion = latest.Version
 	view.ConfigState = latest.RolloutState(instances, s.now(), s.staleAfter)
+	rollout := latest.Rollout(instances, s.now(), s.staleAfter)
+	view.Rollout = &rollout
 	wanted, err := s.renderClusterConfig(ctx, cluster, sources)
 	// A config that cannot be built is reported by Apply, and must not hide the cluster.
 	view.UnappliedChanges = err != nil || wanted.Hash != latest.Hash || !maps.Equal(wanted.Pipelines, latest.Pipelines)
@@ -369,7 +380,9 @@ func (s *service) addConfigStatus(ctx context.Context, cluster collectorfleettyp
 	}
 	numbers := make(map[string]int, len(versions))
 	for _, ver := range versions {
-		numbers[ver.DeliveryHash()] = ver.Version
+		for _, hash := range ver.DeliveryHashes() {
+			numbers[hash] = ver.Version
+		}
 	}
 	for i := range view.Collectors {
 		view.Collectors[i].ConfigVersion = numbers[view.Collectors[i].ConfigHash]
@@ -385,31 +398,35 @@ func (s *service) renderClusterConfig(ctx context.Context, cluster collectorflee
 	}
 	configSources := make([]collectorfleettypes.ClusterConfigSource, 0, len(sources))
 	for _, src := range sources {
-		var spec collectorfleettypes.PrometheusSourceSpec
+		var spec collectorfleettypes.SourceSpec
 		if err := json.Unmarshal([]byte(src.Spec), &spec); err != nil {
 			return nil, errors.WrapInternalf(err, errors.CodeInternal, "failed to decode source spec for %q", src.Name)
 		}
-		configSources = append(configSources, collectorfleettypes.ClusterConfigSource{Name: src.Name, Spec: spec})
+		configSources = append(configSources, collectorfleettypes.ClusterConfigSource{Kind: src.Kind, Name: src.Name, Spec: spec})
 	}
 	pipelines, err := s.store.ListPipelines(ctx, cluster.OrgID, "")
 	if err != nil {
 		return nil, err
 	}
-	rules, err := collectorfleettypes.RulesForCluster(pipelines, cluster.ID)
+	steps, err := collectorfleettypes.ProcessorsForCluster(pipelines, cluster.ID)
 	if err != nil {
 		return nil, err
 	}
-	yamlStr, hash, err := collectorfleettypes.BuildClusterCollectorYAML(cluster, configSources, rules, secretFiles)
+	yamlStr, roleYAML, hash, err := collectorfleettypes.BuildClusterConfigs(cluster, configSources, steps, secretFiles)
 	if err != nil {
 		return nil, err
 	}
 	return &collectorfleettypes.CollectorConfigVersion{
-		ClusterID: cluster.ID, YAML: yamlStr, Hash: hash, Pipelines: collectorfleettypes.SnapshotPipelines(pipelines, cluster.ID),
+		ClusterID: cluster.ID, YAML: yamlStr, RoleYAML: roleYAML, Hash: hash, Pipelines: collectorfleettypes.SnapshotPipelines(pipelines, cluster.ID),
 		ClusterName: cluster.Name, ClusterLabels: cluster.Labels, PipelineRules: collectorfleettypes.NewVersionPipelines(pipelines, cluster.ID),
 	}, nil
 }
 
 func (s *service) ApplyClusterConfig(ctx context.Context, orgID valuer.UUID, userID string, clusterID valuer.UUID) (*collectorfleettypes.GettableConfigVersion, error) {
+	return s.ApplyReviewedConfig(ctx, orgID, userID, clusterID, "")
+}
+
+func (s *service) ApplyReviewedConfig(ctx context.Context, orgID valuer.UUID, userID string, clusterID valuer.UUID, revision string) (*collectorfleettypes.GettableConfigVersion, error) {
 	cluster, err := s.store.GetCluster(ctx, orgID, clusterID)
 	if err != nil {
 		return nil, err
@@ -421,6 +438,9 @@ func (s *service) ApplyClusterConfig(ctx context.Context, orgID valuer.UUID, use
 	wanted, err := s.renderClusterConfig(ctx, *cluster, sources)
 	if err != nil {
 		return nil, err
+	}
+	if revision != "" && revision != wanted.Hash {
+		return nil, errors.Newf(errors.TypeAlreadyExists, collectorfleettypes.ErrCodeSettingsChanged, "the saved settings changed after this review, so look at the changes again")
 	}
 	latest, err := s.store.GetLatestConfigVersion(ctx, clusterID)
 	if err != nil && !errors.Ast(err, errors.TypeNotFound) {
@@ -468,6 +488,43 @@ func (s *service) ListClusterVersions(ctx context.Context, orgID, clusterID valu
 	return out, nil
 }
 
+func (s *service) GetClusterChanges(ctx context.Context, orgID, clusterID valuer.UUID, version int) (*collectorfleettypes.ClusterChanges, error) {
+	cluster, err := s.store.GetCluster(ctx, orgID, clusterID)
+	if err != nil {
+		return nil, err
+	}
+	from := &collectorfleettypes.CollectorConfigVersion{}
+	if latest, err := s.store.GetLatestConfigVersion(ctx, clusterID); err == nil {
+		from = latest
+	} else if !errors.Ast(err, errors.TypeNotFound) {
+		return nil, err
+	}
+	var to *collectorfleettypes.CollectorConfigVersion
+	if version > 0 {
+		to, err = s.store.GetConfigVersion(ctx, clusterID, version)
+	} else {
+		var sources []collectorfleettypes.CollectorSource
+		if sources, err = s.store.ListEnabledSourcesForCluster(ctx, clusterID); err == nil {
+			to, err = s.renderClusterConfig(ctx, *cluster, sources)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	changes, err := collectorfleettypes.CompareVersions(*from, *to)
+	if err != nil {
+		return nil, err
+	}
+	instances, err := s.store.ListInstancesByCluster(ctx, clusterID)
+	if err != nil {
+		return nil, err
+	}
+	return &collectorfleettypes.ClusterChanges{
+		FromVersion: from.Version, ToVersion: to.Version, Changes: changes, FromYAML: from.YAML, ToYAML: to.YAML, Revision: to.Hash,
+		Rounds: collectorfleettypes.Rounds(to.Rollout(instances, s.now(), s.staleAfter).Total),
+	}, nil
+}
+
 func (s *service) RestoreClusterVersion(ctx context.Context, orgID valuer.UUID, userID string, clusterID valuer.UUID, version int) (*collectorfleettypes.GettableConfigVersion, error) {
 	if version <= 0 {
 		return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "version must be greater than 0")
@@ -483,7 +540,7 @@ func (s *service) RestoreClusterVersion(ctx context.Context, orgID valuer.UUID, 
 		return nil, err
 	}
 	return s.saveAndPushConfigVersion(ctx, &collectorfleettypes.CollectorConfigVersion{
-		ClusterID: clusterID, YAML: target.YAML, Hash: target.Hash, Pipelines: target.Pipelines,
+		ClusterID: clusterID, YAML: target.YAML, RoleYAML: target.RoleYAML, Hash: target.Hash, Pipelines: target.Pipelines,
 		ClusterName: target.ClusterName, ClusterLabels: target.ClusterLabels, PipelineRules: target.PipelineRules,
 	}, userID)
 }
@@ -496,48 +553,16 @@ func (s *service) saveAndPushConfigVersion(ctx context.Context, ver *collectorfl
 	if err := s.store.CreateNextConfigVersion(ctx, ver); err != nil {
 		return nil, err
 	}
-	if s.pushConfigToCluster(ctx, ver.ClusterID, ver) {
-		sentAt := s.now()
-		if err := s.store.MarkConfigVersionSent(ctx, ver.ID, sentAt); err != nil {
-			return nil, err
-		}
+	sent, err := s.continueRollout(ctx, ver.ClusterID)
+	if err != nil {
+		return nil, err
+	}
+	if sent {
 		ver.State = collectorfleettypes.VersionStateSent
-		ver.UpdatedAt = sentAt
+		ver.UpdatedAt = s.now()
 	}
 	out := toGettableConfigVersion(*ver)
 	return &out, nil
-}
-
-func (s *service) pushConfigToCluster(ctx context.Context, clusterID valuer.UUID, ver *collectorfleettypes.CollectorConfigVersion) bool {
-	rc, err := buildAgentRemoteConfig(ver)
-	if err != nil {
-		return false
-	}
-	s.mu.RLock()
-	bucket := s.connections[clusterID.StringValue()]
-	entries := make([]*liveOpAMPConn, 0, len(bucket))
-	for _, entry := range bucket {
-		entries = append(entries, entry)
-	}
-	s.mu.RUnlock()
-
-	sent := false
-	for _, entry := range entries {
-		entry.sendMu.Lock()
-		err := entry.conn.Send(ctx, &protobufs.ServerToAgent{
-			InstanceUid:  entry.rawInstanceUID,
-			Capabilities: uint64(opampCapabilities),
-			RemoteConfig: rc,
-		})
-		entry.sendMu.Unlock()
-		if err != nil {
-			s.logger.Errorf(ctx, "failed to send the config to collector %s: %v", entry.instanceUID, err)
-			continue
-		}
-		entry.session.markOffered(ver.DeliveryHash())
-		sent = true
-	}
-	return sent
 }
 
 func toGettableConfigVersion(v collectorfleettypes.CollectorConfigVersion) collectorfleettypes.GettableConfigVersion {
@@ -546,6 +571,7 @@ func toGettableConfigVersion(v collectorfleettypes.CollectorConfigVersion) colle
 		ClusterID: v.ClusterID,
 		Version:   v.Version,
 		YAML:      v.YAML,
+		RoleYAML:  v.RoleYAML,
 		Hash:      v.Hash,
 		State:     v.State,
 		CreatedBy: v.CreatedBy,

@@ -9,25 +9,24 @@ import (
 )
 
 func TestPreviewResources(t *testing.T) {
-	for name, tc := range map[string]struct {
-		body string
-		id   string
-	}{
-		"one service":       {`{"service":"pay","rules":[]}`, "builder_query/*"},
-		"every service":     {`{"rules":[]}`, "builder_query/*"},
-		"filter with an OR": {`{"service":"pay","filter":"signoz.workspace.key.id = 'a') OR (c = 'd'"}`, "builder_query/*"},
-		"filter of a grant": {`{"filter":"signoz.workspace.key.id = 'a'"}`, "builder_query/signoz.workspace.key.id = 'a'"},
+	for name, tc := range map[string]struct{ body, logs, traces string }{
+		"one service":       {`{"filter":"service.name = 'pay'"}`, "resource.service.name = 'pay'", "*"},
+		"every service":     {`{"steps":[]}`, "*", "*"},
+		"search of a grant": {`{"search":"signoz.workspace.key.id = 'a'"}`, "signoz.workspace.key.id = 'a'", "signoz.workspace.key.id = 'a'"},
+		"search with an OR": {`{"search":"signoz.workspace.key.id = 'a' OR c = 'd'"}`, "*", "*"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ec := coretypes.ExtractorContext{RequestBody: []byte(tc.body)}
-			logs, err := logPreviewResources(ec)
+			logs, err := previewResources("logs", coretypes.ResourceTelemetryResourceLogs)(ec)
 			require.NoError(t, err)
-			assert.Equal(t, []coretypes.ResourceWithID{{Resource: coretypes.ResourceTelemetryResourceLogs, ID: tc.id}}, logs)
-			traces, err := tracePreviewResources(ec)
+			assert.Equal(t, []coretypes.ResourceWithID{{Resource: coretypes.ResourceTelemetryResourceLogs, ID: "builder_query/" + tc.logs}}, logs)
+			traces, err := previewResources("traces", coretypes.ResourceTelemetryResourceTraces)(ec)
 			require.NoError(t, err)
-			assert.Equal(t, []coretypes.ResourceWithID{{Resource: coretypes.ResourceTelemetryResourceTraces, ID: tc.id}}, traces)
+			assert.Equal(t, []coretypes.ResourceWithID{{Resource: coretypes.ResourceTelemetryResourceTraces, ID: "builder_query/" + tc.traces}}, traces, "the other spans of a trace are read too")
 		})
 	}
-	_, err := logPreviewResources(coretypes.ExtractorContext{RequestBody: []byte("{")})
-	assert.Error(t, err)
+	for _, body := range []string{"{", `{"search":"a = 'b') OR (c = 'd'"}`} {
+		_, err := previewResources("logs", coretypes.ResourceTelemetryResourceLogs)(coretypes.ExtractorContext{RequestBody: []byte(body)})
+		assert.Error(t, err)
+	}
 }

@@ -71,6 +71,11 @@ func newTestFleet(t *testing.T) (Service, Handler, valuer.UUID, valuer.UUID) {
 	require.NoError(t, versionRules.Up(ctx, db))
 	require.NoError(t, versionRules.Up(ctx, db), "the migration must be idempotent")
 
+	roles, err := sqlmigration.NewAddCollectorRolesFactory(schema).New(ctx, settings, sqlmigration.Config{})
+	require.NoError(t, err)
+	require.NoError(t, roles.Up(ctx, db))
+	require.NoError(t, roles.Up(ctx, db), "the migration must be idempotent")
+
 	svc := NewService(NewStore(store), nil)
 	return svc, NewHandler(svc), orgA, orgB
 }
@@ -288,4 +293,22 @@ func TestClusterCRUD_OrgIsolationAndHandlerTokenVisibility(t *testing.T) {
 	rrMissing := httptest.NewRecorder()
 	router.ServeHTTP(rrMissing, withClaims(httptest.NewRequest(http.MethodGet, "/clusters/"+createEnv.Data.ID.StringValue(), nil)))
 	assert.Equal(t, http.StatusNotFound, rrMissing.Code)
+}
+
+func TestUpsertInstance_ForgetsCollectorsThatWereReplaced(t *testing.T) {
+	svc, _, org, _ := newTestFleet(t)
+	ctx, now := t.Context(), time.Now().UTC()
+	cluster, err := svc.CreateCluster(ctx, org, &collectorfleettypes.PostableCluster{Name: "prod"})
+	require.NoError(t, err)
+	store := svc.(*service).store
+	for uid, age := range map[string]time.Duration{"old": 8 * 24 * time.Hour, "recent": 6 * 24 * time.Hour} {
+		require.NoError(t, store.UpsertInstance(ctx, InstanceHeartbeat{ClusterID: cluster.ID, InstanceUID: uid, SeenAt: now.Add(-age)}))
+	}
+	require.NoError(t, store.UpsertInstance(ctx, InstanceHeartbeat{ClusterID: cluster.ID, InstanceUID: "new", SeenAt: now}))
+
+	instances, err := store.ListInstancesByCluster(ctx, cluster.ID)
+	require.NoError(t, err)
+	require.Len(t, instances, 2)
+	require.Equal(t, "new", instances[0].InstanceUID)
+	require.Equal(t, "recent", instances[1].InstanceUID)
 }

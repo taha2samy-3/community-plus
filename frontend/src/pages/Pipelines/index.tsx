@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from 'react-query';
 import * as Sentry from '@sentry/react';
@@ -12,6 +12,7 @@ import { useNotifications } from 'hooks/useNotifications';
 import ErrorBoundaryFallback from 'pages/ErrorBoundaryFallback/ErrorBoundaryFallback';
 import SignalPipelines from 'pages/Settings/Collectors/components/PipelinesTab/SignalPipelines';
 import Text from 'pages/Settings/Collectors/components/Text';
+import { usePageParams } from 'pages/Settings/Collectors/hooks/usePageParams';
 import { SuccessResponse } from 'types/api';
 import { Pipeline } from 'types/api/pipeline/def';
 
@@ -35,7 +36,7 @@ const pipelineRefetchInterval = (
 function Pipelines(): JSX.Element {
 	const { t } = useTranslation('common');
 	const { notifications } = useNotifications();
-	const [isEditing, setIsEditing] = useState(false);
+	const [{ pipeline: openPipeline }] = usePageParams();
 	const {
 		isLoading,
 		data: pipelineData,
@@ -56,10 +57,10 @@ function Pipelines(): JSX.Element {
 				label: `Pipelines`,
 				children: (
 					<div className="pipeline-tabs-list">
-						<SignalPipelines signal="logs" onEditingChange={setIsEditing} />
+						<SignalPipelines signal="logs" />
 						<section
 							className="pipeline-tabs-signoz"
-							hidden={isEditing}
+							hidden={openPipeline !== null}
 							data-testid="signoz-pipelines"
 						>
 							<Text strong color="main">
@@ -85,7 +86,7 @@ function Pipelines(): JSX.Element {
 				),
 			},
 		],
-		[isEditing, pipelineData?.payload, refetchPipelineLists],
+		[openPipeline, pipelineData?.payload, refetchPipelineLists],
 	);
 
 	useEffect(() => {

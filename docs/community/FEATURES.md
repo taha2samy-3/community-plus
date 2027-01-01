@@ -1,6 +1,6 @@
 # What this fork adds
 
-Everything that Community Plus has on top of the MIT-licensed Community Edition of SigNoz `v0.158.0`. Nothing here needs a license. All of it is in `v0.158.0-plus.3`, except the [MCP server](mcp.md), which has its own repository.
+Everything that Community Plus has on top of the MIT-licensed Community Edition of SigNoz `v0.158.0`. Nothing here needs a license. All of it is in `v0.158.0-plus.4`, except the [MCP server](mcp.md), which has its own repository.
 
 - [Login](#login)
 - [Collectors](#collectors)
@@ -23,19 +23,23 @@ Everything that Community Plus has on top of the MIT-licensed Community Edition 
 
 ## Collectors
 
-**Settings → Collectors** manages the OpenTelemetry collectors of several clusters. The collectors connect to SigNoz over OpAMP, so a cluster needs no open port.
+**Settings → Collectors** manages the OpenTelemetry collectors of several clusters and machines. They connect to SigNoz over OpAMP, so a cluster needs no open port. Guide: [add-collectors.md](add-collectors.md).
 
 | Feature | What it does |
 |---|---|
-| Clusters | One command installs a collector. The name and labels of the cluster are added to all its metrics, logs and traces |
-| Cluster tokens | Each cluster has its own token, shown once. Replacing it disconnects collectors that still use the old one |
-| Prometheus sources | Add endpoints with a form, test them, and choose which clusters read them. Login with a bearer token, a password, OAuth 2.0 or mutual TLS |
+| Install | One command for Kubernetes, Linux, Docker or Windows, or parts for a collector that you already have. The page shows when it connects and which data arrives |
+| Sources | Prometheus endpoints, machine metrics, log files, Windows events, pod logs, node metrics, cluster events, web page checks, and databases such as PostgreSQL, MySQL, MongoDB and Redis. What must be read once is read by one collector |
+| Overview | Where data comes from, how much each pipeline drops, and how much is stored |
+| Numbers | CPU, memory, disk queue and sent data of every collector |
 | Secrets | Stored encrypted and never shown again, or read from files in the cluster |
-| Apply | Nothing changes in a cluster until an administrator applies it |
-| Versions | See which collectors run a version and why one refused it, and restore an earlier one. A version that fails is not sent again |
+| Review and apply | Nothing changes in a cluster until an administrator applies it. The review shows what changes and which alerts read a changed field |
+| Rounds | New settings go to one collector, then five, then the rest, and stop when one refuses them |
+| Versions | Compare and go back to an earlier version |
+| Queue on disk | Up to 512 MB for each collector while SigNoz cannot be reached |
+| Cluster tokens | Each cluster has its own token, shown once. Replacing it disconnects collectors that still use the old one |
 | Export and import | Clusters, sources and pipelines as a YAML file, with a preview of every change. It never holds the values of secrets. See [collector-settings.md](collector-settings.md) |
 
-Viewers and editors see the state and can try rules. Only administrators change settings.
+Viewers and editors see the state and can try pipelines. Only administrators change settings.
 
 To save secrets, the server needs an encryption key. The Compose file creates one. Other installations set `SIGNOZ_COLLECTOR_SECRETS_KEY` or `SIGNOZ_COLLECTOR_SECRETS_KEY_FILE`, see [install.md](install.md#switch-from-signoz).
 
@@ -43,23 +47,19 @@ Design and next steps: [COLLECTORS.md](COLLECTORS.md), [COLLECTORS-UI.md](COLLEC
 
 ## Pipelines
 
-Pipelines change data in the cluster, before it is sent and stored. They are on the **Pipelines** page beside the logs, traces and metrics Explorer.
+Pipelines change data in the collectors, before it is sent and stored. They are on the **Pipelines** page beside the logs, traces and metrics Explorer. Guide: [pipelines.md](pipelines.md).
 
-| Signal | What a rule can do |
+| Signal | Steps |
 |---|---|
-| Logs | Drop, keep only some, keep a share, hide emails, card numbers, IP addresses, secrets or your own pattern, redact, set, rename or remove an attribute, read fields from JSON or with a regex |
-| Traces | Drop or keep spans, redact, set, rename or remove an attribute, and keep only traces that failed, were slow, or are in a sample |
-| Metrics | Drop or keep metrics, and drop, keep, rename or set labels |
+| Logs | Parse JSON, `key=value` or a regex, set severity and time, set, map, rename and remove fields, mask, drop, keep, sample |
+| Traces | Set, map, rename and remove fields, mask, drop, keep, and sample whole traces with a percentage for each condition |
+| Metrics | Set, map, rename and remove labels, join the series that become equal, rename metrics, drop, keep |
 
-- **Conditions** limit a rule to data with an attribute, and **templates** start from a common rule.
-- **Order:** pipelines, and the rules inside them, run in the order that you choose.
-- **Preview:** shows your own recent data before and after, and names each rule that changed or dropped a record. For logs it also shows how many of all stored records the rules would drop.
+- **One filter** for each pipeline, in the language of the Explorer, with suggestions in every field.
+- **Live preview:** your own recent data before and after, while you edit, with the step that changed each field.
 - **SigNoz pipelines** for logs, which run on the server, are on the same page below those of the clusters.
 
-Dropped data is not stored and cannot be restored. Preview the rules before you apply them.
-
-> [!WARNING]
-> Use at most one "Keep only" rule for each cluster and signal. Two of them drop everything that does not match both. This and other faults are in the [plan to fix them](PIPELINES-FIX.md).
+Dropped data is not stored and cannot be restored.
 
 ## MCP server
 

@@ -3009,6 +3009,116 @@ components:
       required:
       - config
       type: object
+    CollectorfleettypesClusterChanges:
+      properties:
+        changes:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesVersionChange'
+          nullable: true
+          type: array
+        fromVersion:
+          type: integer
+        fromYaml:
+          type: string
+        revision:
+          type: string
+        rounds:
+          items:
+            type: integer
+          nullable: true
+          type: array
+        toVersion:
+          type: integer
+        toYaml:
+          type: string
+      type: object
+    CollectorfleettypesCollectorDetails:
+      properties:
+        address:
+          type: string
+        arch:
+          type: string
+        distribution:
+          type: string
+        host:
+          type: string
+        node:
+          type: string
+        os:
+          type: string
+        osDetails:
+          type: string
+        pod:
+          type: string
+        readOnly:
+          type: boolean
+        role:
+          type: string
+      type: object
+    CollectorfleettypesCollectorTelemetry:
+      properties:
+        checkedAt:
+          format: date-time
+          type: string
+        collectors:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesCollectorUsage'
+          nullable: true
+          type: array
+        error:
+          type: string
+        pipelines:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesPipelineVolume'
+          nullable: true
+          type: array
+        signals:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesSignalVolume'
+          nullable: true
+          type: array
+        sources:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesSourceVolume'
+          nullable: true
+          type: array
+        window:
+          type: string
+      type: object
+    CollectorfleettypesCollectorUsage:
+      properties:
+        cpu:
+          format: double
+          type: number
+        cpuPoints:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesUsagePoint'
+          type: array
+        failed:
+          format: double
+          type: number
+        instanceUid:
+          type: string
+        memoryBytes:
+          format: double
+          type: number
+        memoryPoints:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesUsagePoint'
+          type: array
+        queueBytes:
+          format: double
+          type: number
+        queueCapacity:
+          format: double
+          type: number
+        received:
+          format: double
+          type: number
+        sent:
+          format: double
+          type: number
+      type: object
     CollectorfleettypesGettableCluster:
       properties:
         collectorCount:
@@ -3043,6 +3153,8 @@ components:
           type: string
         orgId:
           type: string
+        rollout:
+          $ref: '#/components/schemas/CollectorfleettypesRollout'
         state:
           type: string
         unappliedChanges:
@@ -3085,6 +3197,8 @@ components:
           type: string
         orgId:
           type: string
+        rollout:
+          $ref: '#/components/schemas/CollectorfleettypesRollout'
         state:
           type: string
         token:
@@ -3107,6 +3221,11 @@ components:
           type: string
         configVersion:
           type: integer
+        details:
+          $ref: '#/components/schemas/CollectorfleettypesCollectorDetails'
+        firstSeenAt:
+          format: date-time
+          type: string
         id:
           type: string
         instanceUid:
@@ -3134,6 +3253,10 @@ components:
           type: string
         id:
           type: string
+        roleYaml:
+          additionalProperties:
+            type: string
+          type: object
         state:
           type: string
         updatedAt:
@@ -3166,23 +3289,18 @@ components:
           type: string
         enabled:
           type: boolean
+        filter:
+          type: string
         id:
           type: string
-        logRules:
-          items:
-            $ref: '#/components/schemas/CollectorfleettypesLogProcessingRule'
-          type: array
-        metricRules:
-          items:
-            $ref: '#/components/schemas/CollectorfleettypesMetricProcessingRule'
-          type: array
         name:
           type: string
         signal:
           type: string
-        traceRules:
+        steps:
           items:
-            $ref: '#/components/schemas/CollectorfleettypesTraceProcessingRule'
+            $ref: '#/components/schemas/CollectorfleettypesPipelineStep'
+          nullable: true
           type: array
         updatedAt:
           format: date-time
@@ -3239,251 +3357,12 @@ components:
         orgId:
           type: string
         spec:
-          $ref: '#/components/schemas/CollectorfleettypesPrometheusSourceSpec'
+          $ref: '#/components/schemas/CollectorfleettypesSourceSpec'
         updatedAt:
           format: date-time
           type: string
         yaml:
           type: string
-      type: object
-    CollectorfleettypesLogEffect:
-      properties:
-        dropped:
-          format: int64
-          type: integer
-        estimatedFrom:
-          type: integer
-        reductionPercent:
-          format: double
-          type: number
-        total:
-          format: int64
-          type: integer
-      type: object
-    CollectorfleettypesLogPreviewRequest:
-      properties:
-        clusterIds:
-          items:
-            type: string
-          type: array
-        filter:
-          type: string
-        limit:
-          type: integer
-        logs:
-          items:
-            $ref: '#/components/schemas/CollectorfleettypesLogSample'
-          type: array
-        pipeline:
-          $ref: '#/components/schemas/CollectorfleettypesPreviewTarget'
-        rules:
-          items:
-            $ref: '#/components/schemas/CollectorfleettypesLogProcessingRule'
-          nullable: true
-          type: array
-        service:
-          type: string
-        window:
-          type: string
-      type: object
-    CollectorfleettypesLogPreviewResponse:
-      properties:
-        afterCount:
-          type: integer
-        beforeCount:
-          type: integer
-        diffs:
-          items:
-            $ref: '#/components/schemas/CollectorfleettypesLogSampleDiff'
-          nullable: true
-          type: array
-        droppedCount:
-          type: integer
-        effect:
-          $ref: '#/components/schemas/CollectorfleettypesLogEffect'
-        error:
-          type: string
-        generatedYaml:
-          type: string
-        notes:
-          items:
-            type: string
-          type: array
-        reductionPercent:
-          format: double
-          type: number
-        sampleSource:
-          type: string
-      type: object
-    CollectorfleettypesLogProcessingRule:
-      properties:
-        attribute:
-          type: string
-        attributeMatch:
-          type: string
-        attributeMax:
-          nullable: true
-          type: number
-        attributeMin:
-          nullable: true
-          type: number
-        belowSeverity:
-          type: string
-        bodyMatch:
-          type: string
-        data:
-          type: string
-        key:
-          type: string
-        pattern:
-          type: string
-        samplePercent:
-          format: double
-          type: number
-        service:
-          type: string
-        target:
-          type: string
-        type:
-          type: string
-        value:
-          type: string
-      type: object
-    CollectorfleettypesLogSample:
-      properties:
-        attributes:
-          additionalProperties: {}
-          type: object
-        body:
-          type: string
-        resource:
-          additionalProperties:
-            type: string
-          type: object
-        serviceName:
-          type: string
-        severity:
-          type: string
-        severityNumber:
-          type: integer
-        timestamp:
-          format: date-time
-          type: string
-      type: object
-    CollectorfleettypesLogSampleDiff:
-      properties:
-        after:
-          $ref: '#/components/schemas/CollectorfleettypesLogSample'
-        before:
-          $ref: '#/components/schemas/CollectorfleettypesLogSample'
-        dropped:
-          type: boolean
-        older:
-          type: boolean
-        steps:
-          items:
-            $ref: '#/components/schemas/CollectorfleettypesPreviewStep'
-          type: array
-      type: object
-    CollectorfleettypesMetricPreviewRequest:
-      properties:
-        clusterIds:
-          items:
-            type: string
-          type: array
-        clusterName:
-          type: string
-        jobName:
-          type: string
-        limit:
-          type: integer
-        metricName:
-          type: string
-        pipeline:
-          $ref: '#/components/schemas/CollectorfleettypesPreviewTarget'
-        rules:
-          items:
-            $ref: '#/components/schemas/CollectorfleettypesMetricProcessingRule'
-          nullable: true
-          type: array
-        samples:
-          items:
-            $ref: '#/components/schemas/CollectorfleettypesMetricSample'
-          type: array
-        window:
-          type: string
-      type: object
-    CollectorfleettypesMetricPreviewResponse:
-      properties:
-        afterCount:
-          type: integer
-        beforeCount:
-          type: integer
-        diffs:
-          items:
-            $ref: '#/components/schemas/CollectorfleettypesMetricSampleDiff'
-          nullable: true
-          type: array
-        droppedCount:
-          type: integer
-        error:
-          type: string
-        generatedYaml:
-          type: string
-        notes:
-          items:
-            type: string
-          type: array
-        reductionPercent:
-          format: double
-          type: number
-        sampleSource:
-          type: string
-        uniqueSeriesAfter:
-          type: integer
-        uniqueSeriesBefore:
-          type: integer
-      type: object
-    CollectorfleettypesMetricProcessingRule:
-      properties:
-        label:
-          type: string
-        match:
-          type: string
-        target:
-          type: string
-        type:
-          type: string
-        value:
-          type: string
-      type: object
-    CollectorfleettypesMetricSample:
-      properties:
-        labels:
-          additionalProperties:
-            type: string
-          type: object
-        name:
-          type: string
-        timestamp:
-          format: date-time
-          type: string
-        value:
-          format: double
-          type: number
-      type: object
-    CollectorfleettypesMetricSampleDiff:
-      properties:
-        after:
-          $ref: '#/components/schemas/CollectorfleettypesMetricSample'
-        before:
-          $ref: '#/components/schemas/CollectorfleettypesMetricSample'
-        dropped:
-          type: boolean
-        steps:
-          items:
-            $ref: '#/components/schemas/CollectorfleettypesPreviewStep'
-          type: array
       type: object
     CollectorfleettypesMissingCluster:
       properties:
@@ -3513,12 +3392,126 @@ components:
         signal:
           type: string
       type: object
+    CollectorfleettypesPipelineSpec:
+      properties:
+        filter:
+          type: string
+        steps:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesPipelineStep'
+          nullable: true
+          type: array
+      type: object
+    CollectorfleettypesPipelineStep:
+      properties:
+        combine:
+          enum:
+          - sum
+          - mean
+          - max
+          - min
+          type: string
+        countRequests:
+          type: boolean
+        data:
+          items:
+            type: string
+          type: array
+        disabled:
+          type: boolean
+        else:
+          nullable: true
+          type: string
+        fields:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesStepField'
+          type: array
+        format:
+          type: string
+        from:
+          type: string
+        includeResource:
+          type: boolean
+        keepExisting:
+          type: boolean
+        maskWith:
+          enum:
+          - text
+          - hash
+          type: string
+        maxSpansPerSecond:
+          format: int64
+          type: integer
+        note:
+          type: string
+        onlyListed:
+          type: boolean
+        pattern:
+          type: string
+        patterns:
+          items:
+            type: string
+          type: array
+        percent:
+          nullable: true
+          type: number
+        prefix:
+          type: string
+        removeFrom:
+          type: boolean
+        rules:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesSampleRule'
+          type: array
+        skipFields:
+          items:
+            type: string
+          type: array
+        to:
+          type: string
+        type:
+          enum:
+          - parse
+          - severity
+          - time
+          - set
+          - map
+          - rename
+          - remove
+          - mask
+          - drop
+          - keep
+          - sample
+          - rename_metric
+          type: string
+        values:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesStepValue'
+          type: array
+        where:
+          type: string
+      required:
+      - type
+      type: object
     CollectorfleettypesPipelineSwitch:
       properties:
         enabled:
           type: boolean
       required:
       - enabled
+      type: object
+    CollectorfleettypesPipelineVolume:
+      properties:
+        dropped:
+          format: double
+          type: number
+        id:
+          type: string
+        steps:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesStepVolume'
+          nullable: true
+          type: array
       type: object
     CollectorfleettypesPostableCluster:
       properties:
@@ -3543,21 +3536,16 @@ components:
           type: string
         enabled:
           type: boolean
-        logRules:
-          items:
-            $ref: '#/components/schemas/CollectorfleettypesLogProcessingRule'
-          type: array
-        metricRules:
-          items:
-            $ref: '#/components/schemas/CollectorfleettypesMetricProcessingRule'
-          type: array
+        filter:
+          type: string
         name:
           type: string
         signal:
           type: string
-        traceRules:
+        steps:
           items:
-            $ref: '#/components/schemas/CollectorfleettypesTraceProcessingRule'
+            $ref: '#/components/schemas/CollectorfleettypesPipelineStep'
+          nullable: true
           type: array
       type: object
     CollectorfleettypesPostableSecret:
@@ -3586,7 +3574,93 @@ components:
         name:
           type: string
         spec:
-          $ref: '#/components/schemas/CollectorfleettypesPrometheusSourceSpec'
+          $ref: '#/components/schemas/CollectorfleettypesSourceSpec'
+      type: object
+    CollectorfleettypesPreviewRequest:
+      properties:
+        clusterIds:
+          items:
+            type: string
+          type: array
+        filter:
+          type: string
+        limit:
+          type: integer
+        pipeline:
+          $ref: '#/components/schemas/CollectorfleettypesPreviewTarget'
+        samples:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesRecord'
+          type: array
+        search:
+          type: string
+        steps:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesPipelineStep'
+          nullable: true
+          type: array
+        window:
+          type: string
+      type: object
+    CollectorfleettypesPreviewResponse:
+      properties:
+        arrived:
+          format: double
+          type: number
+        error:
+          type: string
+        estimatedFrom:
+          type: integer
+        generatedYaml:
+          type: string
+        notes:
+          items:
+            type: string
+          type: array
+        reductionPercent:
+          format: double
+          type: number
+        sampleSource:
+          type: string
+        samples:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesPreviewSample'
+          nullable: true
+          type: array
+        steps:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesPreviewStepCount'
+          nullable: true
+          type: array
+        stored:
+          format: double
+          type: number
+        total:
+          format: double
+          type: number
+        unit:
+          enum:
+          - logs
+          - spans
+          - series
+          type: string
+      type: object
+    CollectorfleettypesPreviewSample:
+      properties:
+        after:
+          $ref: '#/components/schemas/CollectorfleettypesRecord'
+        before:
+          $ref: '#/components/schemas/CollectorfleettypesRecord'
+        dropped:
+          type: boolean
+        events:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesPreviewStep'
+          type: array
+        merged:
+          type: boolean
+        older:
+          type: boolean
       type: object
     CollectorfleettypesPreviewSourceRequest:
       properties:
@@ -3595,7 +3669,7 @@ components:
         name:
           type: string
         spec:
-          $ref: '#/components/schemas/CollectorfleettypesPrometheusSourceSpec'
+          $ref: '#/components/schemas/CollectorfleettypesSourceSpec'
       type: object
     CollectorfleettypesPreviewSourceResponse:
       properties:
@@ -3612,14 +3686,38 @@ components:
       properties:
         dropped:
           type: boolean
+        fields:
+          items:
+            type: string
+          type: array
         pipeline:
           type: string
         pipelineId:
           type: string
-        rule:
+        step:
           type: integer
         text:
           type: string
+      type: object
+    CollectorfleettypesPreviewStepCount:
+      properties:
+        arrived:
+          format: double
+          type: number
+        changed:
+          format: double
+          type: number
+        dropped:
+          format: double
+          type: number
+        left:
+          format: double
+          type: number
+        merged:
+          format: double
+          type: number
+        step:
+          type: integer
       type: object
     CollectorfleettypesPreviewTarget:
       properties:
@@ -3628,45 +3726,57 @@ components:
         name:
           type: string
       type: object
-    CollectorfleettypesPrometheusSourceSpec:
+    CollectorfleettypesRecord:
       properties:
-        authKind:
+        attributes:
+          additionalProperties: {}
+          type: object
+        body:
           type: string
-        caFile:
+        durationMs:
+          format: double
+          type: number
+        kind:
           type: string
-        certFile:
+        name:
           type: string
-        clientId:
-          type: string
-        keyFile:
-          type: string
-        labels:
+        resource:
           additionalProperties:
             type: string
           type: object
-        metricsPath:
+        severityNumber:
+          type: integer
+        severityText:
           type: string
-        scheme:
+        spanId:
           type: string
-        scrapeInterval:
+        statusCode:
           type: string
-        scrapeTimeout:
+        timestamp:
+          format: date-time
           type: string
-        secretName:
+        traceId:
           type: string
-        targets:
-          items:
-            type: string
+        value:
           nullable: true
-          type: array
-        tokenUrl:
-          type: string
-        username:
-          type: string
+          type: number
       type: object
     CollectorfleettypesRestoreVersionRequest:
       properties:
         version:
+          type: integer
+      type: object
+    CollectorfleettypesRollout:
+      properties:
+        applied:
+          type: integer
+        failed:
+          type: integer
+        stopped:
+          type: boolean
+        total:
+          type: integer
+        waiting:
           type: integer
       type: object
     CollectorfleettypesSampleMetricPoint:
@@ -3685,6 +3795,14 @@ components:
         value:
           format: double
           type: number
+      type: object
+    CollectorfleettypesSampleRule:
+      properties:
+        percent:
+          format: double
+          type: number
+        where:
+          type: string
       type: object
     CollectorfleettypesSettingsChange:
       properties:
@@ -3745,6 +3863,84 @@ components:
         saved:
           type: boolean
       type: object
+    CollectorfleettypesSignalVolume:
+      properties:
+        failed:
+          format: double
+          type: number
+        received:
+          format: double
+          type: number
+        refused:
+          format: double
+          type: number
+        sent:
+          format: double
+          type: number
+        signal:
+          type: string
+      type: object
+    CollectorfleettypesSourceSpec:
+      properties:
+        authKind:
+          type: string
+        caFile:
+          type: string
+        certFile:
+          type: string
+        channels:
+          items:
+            type: string
+          type: array
+        clientId:
+          type: string
+        excludeNamespaces:
+          items:
+            type: string
+          type: array
+        excludePaths:
+          items:
+            type: string
+          type: array
+        fromStart:
+          type: boolean
+        keyFile:
+          type: string
+        labels:
+          additionalProperties:
+            type: string
+          type: object
+        lineStart:
+          type: string
+        metricsPath:
+          type: string
+        namespaces:
+          items:
+            type: string
+          type: array
+        paths:
+          items:
+            type: string
+          type: array
+        scheme:
+          type: string
+        scrapeInterval:
+          type: string
+        scrapeTimeout:
+          type: string
+        secretName:
+          type: string
+        targets:
+          items:
+            type: string
+          type: array
+        tls:
+          type: boolean
+        tokenUrl:
+          type: string
+        username:
+          type: string
+      type: object
     CollectorfleettypesSourceStatusResponse:
       properties:
         checkedAt:
@@ -3775,6 +3971,65 @@ components:
         window:
           type: string
       type: object
+    CollectorfleettypesSourceVolume:
+      properties:
+        errors:
+          format: double
+          type: number
+        kind:
+          type: string
+        name:
+          type: string
+        received:
+          format: double
+          type: number
+        refused:
+          format: double
+          type: number
+        signal:
+          type: string
+        sourceId:
+          type: string
+      type: object
+    CollectorfleettypesStepField:
+      properties:
+        from:
+          type: string
+        ifExists:
+          enum:
+          - replace
+          - keep
+          - only
+          type: string
+        to:
+          type: string
+        value:
+          type: string
+        valueType:
+          enum:
+          - string
+          - number
+          - bool
+          type: string
+      type: object
+    CollectorfleettypesStepValue:
+      properties:
+        from:
+          items:
+            type: string
+          nullable: true
+          type: array
+        to:
+          type: string
+      type: object
+    CollectorfleettypesStepVolume:
+      properties:
+        dropped:
+          format: double
+          type: number
+        step:
+          type: integer
+      type: object
     CollectorfleettypesTargetScrapeStatus:
       properties:
         cluster:
@@ -3796,135 +4051,6 @@ components:
         up:
           nullable: true
           type: boolean
-      type: object
-    CollectorfleettypesTracePreviewRequest:
-      properties:
-        clusterIds:
-          items:
-            type: string
-          type: array
-        filter:
-          type: string
-        limit:
-          type: integer
-        pipeline:
-          $ref: '#/components/schemas/CollectorfleettypesPreviewTarget'
-        rules:
-          items:
-            $ref: '#/components/schemas/CollectorfleettypesTraceProcessingRule'
-          nullable: true
-          type: array
-        service:
-          type: string
-        spans:
-          items:
-            $ref: '#/components/schemas/CollectorfleettypesTraceSampleSpan'
-          type: array
-        window:
-          type: string
-      type: object
-    CollectorfleettypesTracePreviewResponse:
-      properties:
-        afterCount:
-          type: integer
-        beforeCount:
-          type: integer
-        diffs:
-          items:
-            $ref: '#/components/schemas/CollectorfleettypesTraceSpanDiff'
-          nullable: true
-          type: array
-        droppedCount:
-          type: integer
-        error:
-          type: string
-        generatedYaml:
-          type: string
-        notes:
-          items:
-            type: string
-          type: array
-        reductionPercent:
-          format: double
-          type: number
-        sampleSource:
-          type: string
-      type: object
-    CollectorfleettypesTraceProcessingRule:
-      properties:
-        attribute:
-          type: string
-        attributeMatch:
-          type: string
-        attributeMax:
-          nullable: true
-          type: number
-        attributeMin:
-          nullable: true
-          type: number
-        keepErrors:
-          type: boolean
-        key:
-          type: string
-        minDurationMs:
-          format: double
-          type: number
-        nameMatch:
-          type: string
-        samplePercent:
-          format: double
-          type: number
-        service:
-          type: string
-        target:
-          type: string
-        type:
-          type: string
-        value:
-          type: string
-      type: object
-    CollectorfleettypesTraceSampleSpan:
-      properties:
-        attributes:
-          additionalProperties: {}
-          type: object
-        durationMs:
-          format: double
-          type: number
-        kind:
-          type: string
-        name:
-          type: string
-        resource:
-          additionalProperties:
-            type: string
-          type: object
-        serviceName:
-          type: string
-        spanId:
-          type: string
-        statusCode:
-          type: string
-        timestamp:
-          format: date-time
-          type: string
-        traceId:
-          type: string
-      type: object
-    CollectorfleettypesTraceSpanDiff:
-      properties:
-        after:
-          $ref: '#/components/schemas/CollectorfleettypesTraceSampleSpan'
-        before:
-          $ref: '#/components/schemas/CollectorfleettypesTraceSampleSpan'
-        dropped:
-          type: boolean
-        older:
-          type: boolean
-        steps:
-          items:
-            $ref: '#/components/schemas/CollectorfleettypesPreviewStep'
-          type: array
       type: object
     CollectorfleettypesUpdatableCluster:
       properties:
@@ -3949,19 +4075,14 @@ components:
           type: string
         enabled:
           type: boolean
-        logRules:
-          items:
-            $ref: '#/components/schemas/CollectorfleettypesLogProcessingRule'
-          type: array
-        metricRules:
-          items:
-            $ref: '#/components/schemas/CollectorfleettypesMetricProcessingRule'
-          type: array
+        filter:
+          type: string
         name:
           type: string
-        traceRules:
+        steps:
           items:
-            $ref: '#/components/schemas/CollectorfleettypesTraceProcessingRule'
+            $ref: '#/components/schemas/CollectorfleettypesPipelineStep'
+          nullable: true
           type: array
       type: object
     CollectorfleettypesUpdatableSecret:
@@ -3982,7 +4103,31 @@ components:
         name:
           type: string
         spec:
-          $ref: '#/components/schemas/CollectorfleettypesPrometheusSourceSpec'
+          $ref: '#/components/schemas/CollectorfleettypesSourceSpec'
+      type: object
+    CollectorfleettypesUsagePoint:
+      properties:
+        at:
+          format: date-time
+          type: string
+        value:
+          format: double
+          type: number
+      type: object
+    CollectorfleettypesVersionChange:
+      properties:
+        action:
+          type: string
+        after:
+          $ref: '#/components/schemas/CollectorfleettypesPipelineSpec'
+        before:
+          $ref: '#/components/schemas/CollectorfleettypesPipelineSpec'
+        kind:
+          type: string
+        name:
+          type: string
+        signal:
+          type: string
       type: object
     CommonJSONRef:
       properties:
@@ -17020,9 +17165,18 @@ paths:
     post:
       deprecated: false
       description: Builds a merged collector YAML for the cluster's enabled sources,
-        saves a new version, and pushes it over OpAMP.
+        saves a new version, and pushes it over OpAMP. With a revision, only when
+        the saved settings are still the reviewed ones.
       operationId: ApplyCollectorClusterConfig
       parameters:
+      - description: The revision of the changes that were reviewed. Nothing is applied
+          when the saved settings differ from it.
+        in: query
+        name: revision
+        schema:
+          description: The revision of the changes that were reviewed. Nothing is
+            applied when the saved settings differ from it.
+          type: string
       - in: path
         name: id
         required: true
@@ -17067,6 +17221,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/RenderErrorResponse'
           description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Conflict
         "500":
           content:
             application/json:
@@ -17076,6 +17236,77 @@ paths:
       security:
       - tokenizer: []
       summary: Apply cluster collector configuration
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/clusters/{id}/changes:
+    get:
+      deprecated: false
+      description: Lists what is different between the newest version and another
+        one, or the saved settings that are not applied yet. YAML is omitted for viewers.
+      operationId: GetCollectorClusterChanges
+      parameters:
+      - description: Version to compare the newest one with. The saved settings when
+          empty.
+        in: query
+        name: version
+        schema:
+          description: Version to compare the newest one with. The saved settings
+            when empty.
+          type: integer
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesClusterChanges'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Compare config versions of a cluster
       tags:
       - collectors
       x-signoz-stability: alpha
@@ -17638,15 +17869,15 @@ paths:
   /api/v1/collectors/preview/logs:
     post:
       deprecated: false
-      description: Read-only simulation of drop, sampling and redaction rules against
-        live or provided logs, with their effect on all logs of the time range. YAML
+      description: Runs the steps on stored or given data without changing it. Returns
+        what each step does to the amount of data, and samples before and after. YAML
         is omitted for viewers.
-      operationId: PreviewCollectorLogRules
+      operationId: PreviewCollectorLogPipeline
       requestBody:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/CollectorfleettypesLogPreviewRequest'
+              $ref: '#/components/schemas/CollectorfleettypesPreviewRequest'
       responses:
         "200":
           content:
@@ -17654,7 +17885,7 @@ paths:
               schema:
                 properties:
                   data:
-                    $ref: '#/components/schemas/CollectorfleettypesLogPreviewResponse'
+                    $ref: '#/components/schemas/CollectorfleettypesPreviewResponse'
                   status:
                     type: string
                 required:
@@ -17680,6 +17911,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/RenderErrorResponse'
           description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
         "500":
           content:
             application/json:
@@ -17688,21 +17925,22 @@ paths:
           description: Internal Server Error
       security:
       - tokenizer: []
-      summary: Preview log processing rules against sample logs
+      summary: Preview a log pipeline
       tags:
       - collectors
       x-signoz-stability: alpha
   /api/v1/collectors/preview/metrics:
     post:
       deprecated: false
-      description: Read-only simulation of drop/keep/label rules against live or provided
-        metric samples. YAML is omitted for viewers.
-      operationId: PreviewCollectorMetricRules
+      description: Runs the steps on stored or given data without changing it. Returns
+        what each step does to the amount of data, and samples before and after. YAML
+        is omitted for viewers.
+      operationId: PreviewCollectorMetricPipeline
       requestBody:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/CollectorfleettypesMetricPreviewRequest'
+              $ref: '#/components/schemas/CollectorfleettypesPreviewRequest'
       responses:
         "200":
           content:
@@ -17710,7 +17948,7 @@ paths:
               schema:
                 properties:
                   data:
-                    $ref: '#/components/schemas/CollectorfleettypesMetricPreviewResponse'
+                    $ref: '#/components/schemas/CollectorfleettypesPreviewResponse'
                   status:
                     type: string
                 required:
@@ -17736,6 +17974,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/RenderErrorResponse'
           description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
         "500":
           content:
             application/json:
@@ -17744,21 +17988,22 @@ paths:
           description: Internal Server Error
       security:
       - tokenizer: []
-      summary: Preview metric processing rules against sample series
+      summary: Preview a metric pipeline
       tags:
       - collectors
       x-signoz-stability: alpha
   /api/v1/collectors/preview/traces:
     post:
       deprecated: false
-      description: Read-only simulation of span filter, attribute, redaction, and
-        tail sampling rules against live or provided spans. YAML is omitted for viewers.
-      operationId: PreviewCollectorTraceRules
+      description: Runs the steps on stored or given data without changing it. Returns
+        what each step does to the amount of data, and samples before and after. YAML
+        is omitted for viewers.
+      operationId: PreviewCollectorTracePipeline
       requestBody:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/CollectorfleettypesTracePreviewRequest'
+              $ref: '#/components/schemas/CollectorfleettypesPreviewRequest'
       responses:
         "200":
           content:
@@ -17766,7 +18011,7 @@ paths:
               schema:
                 properties:
                   data:
-                    $ref: '#/components/schemas/CollectorfleettypesTracePreviewResponse'
+                    $ref: '#/components/schemas/CollectorfleettypesPreviewResponse'
                   status:
                     type: string
                 required:
@@ -17792,6 +18037,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/RenderErrorResponse'
           description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
         "500":
           content:
             application/json:
@@ -17800,7 +18051,7 @@ paths:
           description: Internal Server Error
       security:
       - tokenizer: []
-      summary: Preview trace processing rules against sample spans
+      summary: Preview a trace pipeline
       tags:
       - collectors
       x-signoz-stability: alpha
@@ -18583,6 +18834,88 @@ paths:
       security:
       - tokenizer: []
       summary: Preview collector source YAML
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/telemetry:
+    get:
+      deprecated: false
+      description: Returns how much data the collectors received, dropped and sent
+        in a time range, and what CPU, memory and disk they use. The numbers are metrics
+        of the collectors themselves.
+      operationId: GetCollectorTelemetry
+      parameters:
+      - description: How far back to look.
+        in: query
+        name: window
+        schema:
+          default: 15m
+          description: How far back to look.
+          enum:
+          - 15m
+          - 1h
+          - 6h
+          type: string
+      - description: ID of a cluster. All clusters when empty.
+        in: query
+        name: cluster
+        schema:
+          description: ID of a cluster. All clusters when empty.
+          type: string
+      - description: UID of a collector. All collectors when empty.
+        in: query
+        name: collector
+        schema:
+          description: UID of a collector. All collectors when empty.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesCollectorTelemetry'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Show the work of the collectors
       tags:
       - collectors
       x-signoz-stability: alpha

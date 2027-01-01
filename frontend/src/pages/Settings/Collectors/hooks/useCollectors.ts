@@ -11,8 +11,12 @@ import {
 	CollectorPipeline,
 	CollectorSecret,
 	CollectorSource,
+	ClusterChanges,
+	CollectorTelemetry,
 	getCluster,
+	getClusterChanges,
 	getSourceStatus,
+	getTelemetry,
 	listClusters,
 	listClusterVersions,
 	listPipelines,
@@ -77,6 +81,31 @@ export function useSourceStatus(
 		[ROOT_KEY, 'status', id, window, cluster],
 		() => getSourceStatus(id, window, cluster),
 		{ enabled, refetchInterval: SOURCE_STATUS_REFRESH_MS },
+	);
+}
+
+export function useTelemetry(
+	window: SourceStatusWindow,
+	scope: { cluster?: string; collector?: string } = {},
+	enabled = true,
+): UseQueryResult<CollectorTelemetry> {
+	return useQuery(
+		[ROOT_KEY, 'telemetry', window, scope.cluster, scope.collector],
+		() => getTelemetry(window, scope),
+		{
+			enabled,
+			keepPreviousData: true,
+			refetchInterval: SOURCE_STATUS_REFRESH_MS,
+		},
+	);
+}
+
+export function useClusterChanges(
+	id: string,
+	version?: number,
+): UseQueryResult<ClusterChanges> {
+	return useQuery([ROOT_KEY, 'clusters', id, 'changes', version], () =>
+		getClusterChanges(id, version),
 	);
 }
 

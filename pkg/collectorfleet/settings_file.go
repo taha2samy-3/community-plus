@@ -69,15 +69,13 @@ func (s *service) currentSettings(ctx context.Context, orgID valuer.UUID, signal
 		// A pipeline whose clusters were all deleted runs nowhere.
 		enabled := view.Enabled && (view.AllClusters || len(view.ClusterIDs) > 0)
 		file.Pipelines = append(file.Pipelines, collectorfleettypes.SettingsPipeline{
-			Signal:      view.Signal,
-			Name:        view.Name,
-			Description: view.Description,
-			Enabled:     &enabled,
-			AllClusters: view.AllClusters,
-			Clusters:    clusterNames(view.ClusterIDs, names),
-			LogRules:    view.LogRules,
-			MetricRules: view.MetricRules,
-			TraceRules:  view.TraceRules,
+			Signal:       view.Signal,
+			Name:         view.Name,
+			Description:  view.Description,
+			Enabled:      &enabled,
+			AllClusters:  view.AllClusters,
+			Clusters:     clusterNames(view.ClusterIDs, names),
+			PipelineSpec: view.PipelineSpec,
 		})
 	}
 	if signal == "" {
@@ -148,8 +146,8 @@ func clusterNames(ids []string, names map[string]string) []string {
 	return out
 }
 
-func decodeSourceSpec(source collectorfleettypes.CollectorSource) (collectorfleettypes.PrometheusSourceSpec, error) {
-	var spec collectorfleettypes.PrometheusSourceSpec
+func decodeSourceSpec(source collectorfleettypes.CollectorSource) (collectorfleettypes.SourceSpec, error) {
+	var spec collectorfleettypes.SourceSpec
 	if err := json.Unmarshal([]byte(source.Spec), &spec); err != nil {
 		return spec, errors.WrapInternalf(err, errors.CodeInternal, "failed to decode source spec for %q", source.Name)
 	}
@@ -504,6 +502,9 @@ func (i *settingsImport) sources(ctx context.Context) error {
 		source, exists := existing[name]
 		change := collectorfleettypes.SettingsChange{Kind: collectorfleettypes.SettingsKindSource, Name: name}
 		if exists {
+			if source.Kind != collectorfleettypes.SourceKindOf(want.Kind) {
+				return errors.NewInvalidInputf(errors.CodeInvalidInput, "source %q exists already with the kind %s, so delete it or use another name", name, source.Kind)
+			}
 			current, err := decodeSourceSpec(source)
 			if err != nil {
 				return err
@@ -522,7 +523,7 @@ func (i *settingsImport) sources(ctx context.Context) error {
 				Identifiable:  types.Identifiable{ID: valuer.GenerateUUID()},
 				TimeAuditable: i.audit,
 				OrgID:         i.orgID,
-				Kind:          collectorfleettypes.SourceKindPrometheus,
+				Kind:          collectorfleettypes.SourceKindOf(want.Kind),
 				Name:          name,
 			}
 		}
@@ -565,13 +566,11 @@ func (i *settingsImport) pipelines(ctx context.Context) error {
 		}
 		clusterIDs := i.clusterIDsOf(want.Clusters)
 		update := collectorfleettypes.UpdatablePipeline{
-			Name:        want.Name,
-			Description: want.Description,
-			Enabled:     enabled,
-			LogRules:    want.LogRules,
-			MetricRules: want.MetricRules,
-			TraceRules:  want.TraceRules,
-			AllClusters: want.AllClusters,
+			Name:         want.Name,
+			Description:  want.Description,
+			Enabled:      enabled,
+			PipelineSpec: want.PipelineSpec,
+			AllClusters:  want.AllClusters,
 		}
 		for _, id := range clusterIDs {
 			update.ClusterIDs = append(update.ClusterIDs, id.StringValue())
