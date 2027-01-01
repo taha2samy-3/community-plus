@@ -148,17 +148,17 @@ func TestPreviewTracesRules_AllRulesTailSampleAndLiveFetch(t *testing.T) {
 	assert.InDelta(t, 50.0, resp.ReductionPercent, 0.1)
 
 	assert.True(t, resp.Diffs[0].Dropped)
-	assert.Equal(t, "matched drop_span rule", resp.Diffs[0].Reason)
+	assert.Equal(t, []collectorfleettypes.PreviewStep{{Rule: 1, Text: "matches the drop rule", Dropped: true}}, resp.Diffs[0].Steps)
 
 	require.NotNil(t, resp.Diffs[1].After)
-	assert.Equal(t, "kept: trace with an error", resp.Diffs[1].Reason)
+	assert.Contains(t, resp.Diffs[1].Steps, collectorfleettypes.PreviewStep{Rule: 6, Text: "kept: trace with an error"})
 	assert.Equal(t, "[REDACTED]", resp.Diffs[1].After.Attributes["user.email"])
 	assert.Equal(t, "1", resp.Diffs[1].After.Attributes["new"])
 	assert.Equal(t, "prod$1", resp.Diffs[1].After.Attributes["env"])
 	_, hasDrop := resp.Diffs[1].After.Attributes["drop_me"]
 	assert.False(t, hasDrop)
 
-	assert.Equal(t, "kept: slow trace (>= 500 ms)", resp.Diffs[2].Reason)
+	assert.Contains(t, resp.Diffs[2].Steps, collectorfleettypes.PreviewStep{Rule: 6, Text: "kept: slow trace (>= 500 ms)"})
 	assert.True(t, resp.Diffs[3].Dropped)
 	assert.Contains(t, resp.GeneratedYAML, "tail_sampling")
 	assert.Contains(t, resp.GeneratedYAML, "prod$$1")
@@ -292,4 +292,84 @@ func TestPreview_OnlyReadsTheChosenClusters(t *testing.T) {
 	require.Error(t, metrics(unknown))
 	require.Error(t, traces(unknown))
 	require.Error(t, logs(unknown))
+}
+
+func TestPreview_RunsTheSavedPipelinesInTheirOrder(t *testing.T) {
+	ctx := t.Context()
+	svc, _, org, _ := newTestFleet(t)
+	fleet := svc.(*service)
+	eu, err := svc.CreateCluster(ctx, org, &collectorfleettypes.PostableCluster{Name: "eu"})
+	require.NoError(t, err)
+	us, err := svc.CreateCluster(ctx, org, &collectorfleettypes.PostableCluster{Name: "us"})
+	require.NoError(t, err)
+	create := func(name string, enabled bool, clusterID string, rules ...collectorfleettypes.LogProcessingRule) string {
+		req := collectorfleettypes.UpdatablePipeline{Name: name, Enabled: enabled, LogRules: rules, AllClusters: clusterID == ""}
+		if clusterID != "" {
+			req.ClusterIDs = []string{clusterID}
+		}
+		created, err := svc.CreatePipeline(ctx, org, "u", &collectorfleettypes.PostablePipeline{Signal: "logs", UpdatablePipeline: req})
+		require.NoError(t, err)
+		return created.ID.StringValue()
+	}
+	dropA := collectorfleettypes.LogProcessingRule{Type: collectorfleettypes.LogRuleDrop, Service: "a"}
+	parse := create("Read fields", true, "", collectorfleettypes.LogProcessingRule{Type: collectorfleettypes.LogRuleParseRegex, Pattern: `status=(?P<status>\d+)`})
+	clean := create("Clean logs", true, eu.ID.StringValue(), dropA)
+	create("Off", false, "", collectorfleettypes.LogProcessingRule{Type: collectorfleettypes.LogRuleDrop, BodyMatch: "."})
+
+	log := func(cluster, service, body string) collectorfleettypes.LogSample {
+		return collectorfleettypes.LogSample{ServiceName: service, Body: body, Resource: map[string]string{"k8s.cluster.name": cluster, "service.name": service}}
+	}
+	preview := func(target collectorfleettypes.PreviewTarget, rules []collectorfleettypes.LogProcessingRule, logs ...collectorfleettypes.LogSample) *collectorfleettypes.LogPreviewResponse {
+		resp, err := svc.PreviewLogsRules(ctx, org, &collectorfleettypes.LogPreviewRequest{Pipeline: &target, Logs: logs, Rules: rules})
+		require.NoError(t, err)
+		return resp
+	}
+
+	ok := []collectorfleettypes.LogProcessingRule{{Type: collectorfleettypes.LogRuleDrop, AttributeCondition: collectorfleettypes.AttributeCondition{Attribute: "status", AttributeMatch: "^200$"}}}
+	resp := preview(collectorfleettypes.PreviewTarget{Name: "New"}, ok, log("eu", "b", "status=200"), log("eu", "a", "status=500"), log("us", "a", "status=500"))
+	read := collectorfleettypes.PreviewStep{PipelineID: parse, Pipeline: "Read fields", Rule: 1, Text: "read status"}
+	assert.Equal(t, []collectorfleettypes.PreviewStep{read, {Pipeline: "New", Rule: 1, Text: "matches the drop rule", Dropped: true}}, resp.Diffs[0].Steps)
+	assert.Equal(t, []collectorfleettypes.PreviewStep{read, {PipelineID: clean, Pipeline: "Clean logs", Rule: 1, Text: "matches the drop rule", Dropped: true}}, resp.Diffs[1].Steps)
+	assert.Equal(t, []collectorfleettypes.PreviewStep{read}, resp.Diffs[2].Steps, "the other cluster does not run the pipeline that drops it")
+
+	dropB := []collectorfleettypes.LogProcessingRule{{Type: collectorfleettypes.LogRuleDrop, Service: "b"}}
+	resp = preview(collectorfleettypes.PreviewTarget{ID: clean, Name: "Clean logs"}, dropB, log("eu", "a", "x"), log("eu", "b", "x"))
+	assert.False(t, resp.Diffs[0].Dropped, "the edited rules replace the saved ones")
+	assert.True(t, resp.Diffs[1].Dropped)
+
+	now := time.Now().UTC()
+	version, err := svc.ApplyClusterConfig(ctx, org, "admin", eu.ID)
+	require.NoError(t, err)
+	latest, err := fleet.store.GetLatestConfigVersion(ctx, eu.ID)
+	require.NoError(t, err)
+	require.Equal(t, version.Version, latest.Version)
+	require.NoError(t, fleet.store.UpsertInstance(ctx, InstanceHeartbeat{
+		ClusterID: eu.ID, InstanceUID: "one", State: collectorfleettypes.StateConnected, HasHealth: true,
+		ConfigHash: latest.DeliveryHash(), ConfigState: collectorfleettypes.VersionStateApplied, SeenAt: now,
+	}))
+	svc.SetQuerier(&queriertest.MockQuerier{
+		QueryRangeFunc: func(_ context.Context, _ valuer.UUID, req *qbtypes.QueryRangeRequest) (*qbtypes.QueryRangeResponse, error) {
+			spec := req.CompositeQuery.Queries[0].Spec.(qbtypes.QueryBuilderQuery[qbtypes.LogAggregation])
+			if spec.Filter.Expression != "resource.service.name = 'a'" {
+				return &qbtypes.QueryRangeResponse{}, nil
+			}
+			return &qbtypes.QueryRangeResponse{Data: qbtypes.QueryData{Results: []any{&qbtypes.RawData{Rows: []*qbtypes.RawRow{{
+				Timestamp: now.Add(-48 * time.Hour),
+				Data:      map[string]any{"body": "old", "resources_string": map[string]string{"service.name": "a", "k8s.cluster.name": "eu"}},
+			}}}}}}, nil
+		},
+	})
+	older := func(clusterID string) *collectorfleettypes.LogPreviewResponse {
+		resp, err := svc.PreviewLogsRules(ctx, org, &collectorfleettypes.LogPreviewRequest{Pipeline: &collectorfleettypes.PreviewTarget{ID: clean, Name: "Clean logs"}, ClusterIDs: []string{clusterID}, Rules: dropB})
+		require.NoError(t, err)
+		return resp
+	}
+	resp, err = svc.PreviewLogsRules(ctx, org, &collectorfleettypes.LogPreviewRequest{Pipeline: &collectorfleettypes.PreviewTarget{ID: clean, Name: "Clean logs"}, Rules: dropB})
+	require.NoError(t, err)
+	require.Len(t, resp.Diffs, 1)
+	assert.True(t, resp.Diffs[0].Older)
+	assert.False(t, resp.Diffs[0].Dropped, "the edit brings them back")
+	assert.Zero(t, resp.BeforeCount)
+	assert.Contains(t, resp.Notes, `Rule 1 of "Clean logs" already runs and drops some logs, so no new ones arrive. Older ones are shown instead.`)
+	assert.Empty(t, older(us.ID.StringValue()).Diffs, "the rule does not run there")
 }

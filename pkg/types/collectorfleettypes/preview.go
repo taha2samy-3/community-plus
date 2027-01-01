@@ -57,11 +57,13 @@ type MetricProcessingRule struct {
 }
 
 type MetricPreviewRequest struct {
-	Window      string `json:"window,omitempty"`
-	Limit       int    `json:"limit,omitempty"`
-	MetricName  string `json:"metricName,omitempty"`
-	JobName     string `json:"jobName,omitempty"`
-	ClusterName string `json:"clusterName,omitempty"`
+	// Pipeline adds the other saved pipelines to the preview. Without it only Rules run.
+	Pipeline    *PreviewTarget `json:"pipeline,omitempty"`
+	Window      string         `json:"window,omitempty"`
+	Limit       int            `json:"limit,omitempty"`
+	MetricName  string         `json:"metricName,omitempty"`
+	JobName     string         `json:"jobName,omitempty"`
+	ClusterName string         `json:"clusterName,omitempty"`
 	// ClusterIDs limits the samples to these clusters. All when it is empty.
 	ClusterIDs []string               `json:"clusterIds,omitempty"`
 	Samples    []MetricSample         `json:"samples,omitempty"`
@@ -72,7 +74,7 @@ type MetricSampleDiff struct {
 	Before  MetricSample  `json:"before"`
 	After   *MetricSample `json:"after,omitempty"`
 	Dropped bool          `json:"dropped"`
-	Changes []string      `json:"changes,omitempty"`
+	Steps   []PreviewStep `json:"steps,omitempty"`
 }
 
 type MetricPreviewResponse struct {
@@ -116,10 +118,12 @@ type TraceProcessingRule struct {
 }
 
 type TracePreviewRequest struct {
-	Window  string `json:"window,omitempty"`
-	Limit   int    `json:"limit,omitempty"`
-	Service string `json:"service,omitempty"`
-	Filter  string `json:"filter,omitempty"`
+	// Pipeline adds the other saved pipelines to the preview. Without it only Rules run.
+	Pipeline *PreviewTarget `json:"pipeline,omitempty"`
+	Window   string         `json:"window,omitempty"`
+	Limit    int            `json:"limit,omitempty"`
+	Service  string         `json:"service,omitempty"`
+	Filter   string         `json:"filter,omitempty"`
 	// ClusterIDs limits the samples to these clusters. All when it is empty.
 	ClusterIDs []string              `json:"clusterIds,omitempty"`
 	Spans      []TraceSampleSpan     `json:"spans,omitempty"`
@@ -146,8 +150,9 @@ type TraceSpanDiff struct {
 	Before  TraceSampleSpan  `json:"before"`
 	After   *TraceSampleSpan `json:"after,omitempty"`
 	Dropped bool             `json:"dropped"`
-	Reason  string           `json:"reason,omitempty"`
-	Changes []string         `json:"changes,omitempty"`
+	Steps   []PreviewStep    `json:"steps,omitempty"`
+	// Older samples are from before the time range, because rules that already run drop new ones.
+	Older bool `json:"older,omitempty"`
 }
 
 type TracePreviewResponse struct {
@@ -255,7 +260,7 @@ func compileMetricRules(rules []MetricProcessingRule) ([]compiledMetricRule, err
 
 // restoreClusterLabels does what a collector does after the rules: it sets the labels of
 // its cluster again. Only those that the sample had are known to come from there.
-func restoreClusterLabels(before MetricSample, after *MetricSample, clusters []CollectorCluster) []string {
+func restoreClusterLabels(before MetricSample, after *MetricSample, clusters []CollectorCluster) []PreviewStep {
 	index := slices.IndexFunc(clusters, func(c CollectorCluster) bool { return c.Name == before.Labels[clusterNameAttribute] })
 	if index < 0 {
 		return nil
@@ -265,7 +270,7 @@ func restoreClusterLabels(before MetricSample, after *MetricSample, clusters []C
 		labels = map[string]string{}
 	}
 	labels[clusterNameAttribute] = clusters[index].Name
-	var changes []string
+	var changes []PreviewStep
 	for _, key := range slices.Sorted(maps.Keys(labels)) {
 		if _, ok := before.Labels[key]; !ok || after.Labels[key] == labels[key] {
 			continue
@@ -274,14 +279,14 @@ func restoreClusterLabels(before MetricSample, after *MetricSample, clusters []C
 			after.Labels = map[string]string{}
 		}
 		after.Labels[key] = labels[key]
-		changes = append(changes, fmt.Sprintf("%s stays, it is a label of the cluster", key))
+		changes = append(changes, PreviewStep{Text: key + " stays, it is a label of the cluster"})
 	}
 	return changes
 }
 
 // SimulateMetricsPreview needs the clusters to keep their labels, as collectors do.
-func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule, sampleSource string, clusters ...CollectorCluster) (*MetricPreviewResponse, error) {
-	compiled, err := compileMetricRules(rules)
+func SimulateMetricsPreview(samples []MetricSample, pipelines []PreviewPipeline[MetricProcessingRule], sampleSource string, clusters ...CollectorCluster) (*MetricPreviewResponse, error) {
+	plan, rules, err := planRules(pipelines, compileMetricRules)
 	if err != nil {
 		return nil, err
 	}
@@ -300,20 +305,21 @@ func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule
 
 		cur := cloneMetricSample(s)
 		dropped := false
-		var changes []string
+		var changes []PreviewStep
 
-		for _, cr := range compiled {
+		for _, p := range planIn(plan, s.Labels[clusterNameAttribute]) {
+			cr := p.compiled
 			r := cr.rule
 			switch r.Type {
 			case MetricRuleDropMetric:
 				if cr.nameRe.MatchString(cur.Name) {
 					dropped = true
-					changes = append(changes, fmt.Sprintf("dropped by drop_metric(%s)", r.Match))
+					changes = append(changes, p.drop("matches the drop rule"))
 				}
 			case MetricRuleKeepMetric:
 				if !cr.nameRe.MatchString(cur.Name) {
 					dropped = true
-					changes = append(changes, fmt.Sprintf("dropped by keep_metric(%s)", r.Match))
+					changes = append(changes, p.drop("does not match the keep rule"))
 				}
 			case MetricRuleDropLabel:
 				if cr.nameRe != nil && !cr.nameRe.MatchString(cur.Name) {
@@ -321,11 +327,11 @@ func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule
 				}
 				if _, ok := cur.Labels[r.Label]; ok {
 					if cr.nameRe != nil && isResourceLabel(r.Label) {
-						changes = append(changes, fmt.Sprintf("%s stays, it belongs to the resource", r.Label))
+						changes = append(changes, p.step("%s stays, it belongs to the resource", r.Label))
 						continue
 					}
 					delete(cur.Labels, r.Label)
-					changes = append(changes, fmt.Sprintf("removed label %s", r.Label))
+					changes = append(changes, p.step("removed label %s", r.Label))
 				}
 			case MetricRuleKeepLabel:
 				var removed []string
@@ -337,7 +343,7 @@ func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule
 				}
 				if len(removed) > 0 {
 					sort.Strings(removed)
-					changes = append(changes, fmt.Sprintf("dropped labels %s", strings.Join(removed, ", ")))
+					changes = append(changes, p.step("dropped labels %s", strings.Join(removed, ", ")))
 				}
 			case MetricRuleRenameLabel:
 				if cr.nameRe != nil && !cr.nameRe.MatchString(cur.Name) {
@@ -345,7 +351,7 @@ func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule
 				}
 				if val, ok := cur.Labels[r.Label]; ok {
 					if cr.nameRe != nil && isResourceLabel(r.Label) {
-						changes = append(changes, fmt.Sprintf("%s stays, it belongs to the resource", r.Label))
+						changes = append(changes, p.step("%s stays, it belongs to the resource", r.Label))
 						continue
 					}
 					delete(cur.Labels, r.Label)
@@ -353,7 +359,7 @@ func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule
 						cur.Labels = map[string]string{}
 					}
 					cur.Labels[r.Target] = val
-					changes = append(changes, fmt.Sprintf("renamed %s -> %s", r.Label, r.Target))
+					changes = append(changes, p.step("renamed %s -> %s", r.Label, r.Target))
 				}
 			case MetricRuleSetLabel:
 				if cr.nameRe != nil && !cr.nameRe.MatchString(cur.Name) {
@@ -364,7 +370,7 @@ func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule
 				}
 				if prev, ok := cur.Labels[r.Label]; !ok || prev != r.Value {
 					cur.Labels[r.Label] = r.Value
-					changes = append(changes, fmt.Sprintf("set %s=%q", r.Label, r.Value))
+					changes = append(changes, p.step("set %s=%q", r.Label, r.Value))
 				}
 			}
 			if dropped {
@@ -383,15 +389,15 @@ func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule
 			diffs = append(diffs, MetricSampleDiff{
 				Before:  beforeCopy,
 				Dropped: true,
-				Changes: changes,
+				Steps:   changes,
 			})
 		} else {
 			afterSeries[metricSeriesKey(cur)] = struct{}{}
 			afterPtr := cur
 			diffs = append(diffs, MetricSampleDiff{
-				Before:  beforeCopy,
-				After:   &afterPtr,
-				Changes: changes,
+				Before: beforeCopy,
+				After:  &afterPtr,
+				Steps:  changes,
 			})
 		}
 	}
@@ -619,25 +625,32 @@ func spanMatches(span TraceSampleSpan, cr compiledTraceRule) bool {
 	return cr.rule.AttributeCondition.matches(cr.attrRe, span.Attributes, span.Resource)
 }
 
-func SimulateTracesPreview(spans []TraceSampleSpan, rules []TraceProcessingRule, sampleSource string) (*TracePreviewResponse, error) {
-	compiled, err := compileTraceRules(rules)
+// SimulateTracesPreview runs the rules of the pipelines in their order, as collectors do.
+func SimulateTracesPreview(spans []TraceSampleSpan, pipelines []PreviewPipeline[TraceProcessingRule], sampleSource string) (*TracePreviewResponse, error) {
+	plan, rules, err := planRules(pipelines, compileTraceRules)
 	if err != nil {
 		return nil, err
 	}
-	if len(spans) > MaxPreviewSamples {
-		spans = spans[:MaxPreviewSamples]
-	}
-
 	diffs := make([]TraceSpanDiff, len(spans))
+	inCluster := map[string][]*TraceSpanDiff{}
 	for i, span := range spans {
 		after := cloneTraceSpan(span)
 		diffs[i] = TraceSpanDiff{Before: cloneTraceSpan(span), After: &after}
+		cluster := span.Resource[clusterNameAttribute]
+		inCluster[cluster] = append(inCluster[cluster], &diffs[i])
 	}
-	before, hasTailSample := splitAtSample(rules)
-	applySpanRules(diffs, compiled[:before])
-	if hasTailSample {
-		sampleTraces(diffs, rules)
-		applySpanRules(diffs, compiled[before:])
+	hasTailSample := false
+	for cluster, members := range inCluster {
+		own := planIn(plan, cluster)
+		split := slices.IndexFunc(own, isTailSample)
+		if split < 0 {
+			applySpanRules(members, own)
+			continue
+		}
+		hasTailSample = true
+		applySpanRules(members, own[:split])
+		sampleTraces(members, own)
+		applySpanRules(members, own[split:])
 	}
 	droppedCount := 0
 	for _, diff := range diffs {
@@ -645,34 +658,31 @@ func SimulateTracesPreview(spans []TraceSampleSpan, rules []TraceProcessingRule,
 			droppedCount++
 		}
 	}
-
-	reduction := 0.0
-	if len(spans) > 0 {
-		reduction = math.Round((float64(droppedCount)/float64(len(spans)))*1000) / 10
-	}
-
 	yamlStr, err := processorsYAML(TraceRuleProcessors(rules))
 	if err != nil {
 		return nil, err
 	}
 	var notes []string
-	if hasTailSample {
+	if _, sampled := splitAtSample(rules); sampled || hasTailSample {
 		notes = append(notes, "All spans of a trace must reach the same collector, so run one collector in each cluster.")
 		if sampleSource == SampleSourceLive {
 			notes = append(notes, "A trace may have more spans than this sample, so a collector can keep traces that are dropped here.")
 		}
 	}
-
 	return &TracePreviewResponse{
 		SampleSource:     sampleSource,
 		BeforeCount:      len(spans),
 		AfterCount:       len(spans) - droppedCount,
 		DroppedCount:     droppedCount,
-		ReductionPercent: reduction,
+		ReductionPercent: percentOf(int64(droppedCount), int64(len(spans))),
 		Diffs:            diffs,
 		GeneratedYAML:    yamlStr,
 		Notes:            notes,
 	}, nil
+}
+
+func isTailSample(p plannedRule[compiledTraceRule]) bool {
+	return p.compiled.rule.Type == TraceRuleTailSample
 }
 
 // splitAtSample returns how many rules run before the traces are sampled, and whether a rule
@@ -686,95 +696,76 @@ func splitAtSample(rules []TraceProcessingRule) (int, bool) {
 }
 
 // applySpanRules runs the rules that look at one span at a time on the spans that are left.
-func applySpanRules(diffs []TraceSpanDiff, rules []compiledTraceRule) {
-	for i := range diffs {
-		diff := &diffs[i]
-		if diff.Dropped {
-			continue
-		}
-		cur := *diff.After
-		dropped := false
-		reason := diff.Reason
-		changes := diff.Changes
-
-		for _, cr := range rules {
-			r := cr.rule
-			switch r.Type {
-			case TraceRuleDropSpan:
-				if spanMatches(cur, cr) {
-					dropped = true
-					reason = "matched drop_span rule"
-				}
-			case TraceRuleKeepSpan:
-				if !spanMatches(cur, cr) {
-					dropped = true
-					reason = "excluded by keep_span rule"
-				}
-			case TraceRuleSetAttribute:
-				if !spanMatches(cur, cr) {
-					continue
-				}
-				if cur.Attributes == nil {
-					cur.Attributes = map[string]any{}
-				}
-				cur.Attributes[r.Key] = r.Value
-				changes = append(changes, fmt.Sprintf("set %s=%q", r.Key, r.Value))
-			case TraceRuleRemoveAttribute:
-				if !spanMatches(cur, cr) {
-					continue
-				}
-				if _, ok := cur.Attributes[r.Key]; ok {
-					delete(cur.Attributes, r.Key)
-					changes = append(changes, fmt.Sprintf("removed %s", r.Key))
-				}
-			case TraceRuleRenameAttribute:
-				if !spanMatches(cur, cr) {
-					continue
-				}
-				if val, ok := cur.Attributes[r.Key]; ok {
-					delete(cur.Attributes, r.Key)
-					if cur.Attributes == nil {
-						cur.Attributes = map[string]any{}
-					}
-					cur.Attributes[r.Target] = val
-					changes = append(changes, fmt.Sprintf("renamed %s -> %s", r.Key, r.Target))
-				}
-			case TraceRuleRedactAttribute:
-				if !spanMatches(cur, cr) {
-					continue
-				}
-				if _, ok := cur.Attributes[r.Key]; ok {
-					cur.Attributes[r.Key] = "[REDACTED]"
-					changes = append(changes, fmt.Sprintf("redacted %s", r.Key))
-				}
-			}
-			if dropped {
+func applySpanRules(diffs []*TraceSpanDiff, plan []plannedRule[compiledTraceRule]) {
+	for _, diff := range diffs {
+		for _, p := range plan {
+			if diff.Dropped {
 				break
 			}
+			matches := spanMatches(*diff.After, p.compiled)
+			switch p.compiled.rule.Type {
+			case TraceRuleDropSpan:
+				if matches {
+					diff.drop(p.drop("matches the drop rule"))
+				}
+			case TraceRuleKeepSpan:
+				if !matches {
+					diff.drop(p.drop("does not match the keep rule"))
+				}
+			default:
+				if !matches {
+					continue
+				}
+				if change := editSpan(diff.After, p.compiled.rule); change != "" {
+					diff.Steps = append(diff.Steps, p.step("%s", change))
+				}
+			}
 		}
-
-		if len(cur.Attributes) == 0 {
-			cur.Attributes = nil
+		if diff.After != nil && len(diff.After.Attributes) == 0 {
+			diff.After.Attributes = nil
 		}
-		diff.Dropped, diff.Reason = dropped, reason
-		if dropped {
-			diff.After, diff.Changes = nil, nil
-			continue
-		}
-		diff.After, diff.Changes = &cur, changes
 	}
+}
+
+func (d *TraceSpanDiff) drop(step PreviewStep) {
+	d.Dropped, d.After, d.Steps = true, nil, append(d.Steps, step)
+}
+
+// editSpan returns what it changed.
+func editSpan(span *TraceSampleSpan, r TraceProcessingRule) string {
+	value, exists := span.Attributes[r.Key]
+	switch r.Type {
+	case TraceRuleSetAttribute:
+		if span.Attributes == nil {
+			span.Attributes = map[string]any{}
+		}
+		span.Attributes[r.Key] = r.Value
+		return fmt.Sprintf("set %s=%q", r.Key, r.Value)
+	case TraceRuleRemoveAttribute:
+		if exists {
+			delete(span.Attributes, r.Key)
+			return "removed " + r.Key
+		}
+	case TraceRuleRenameAttribute:
+		if exists && r.Key != r.Target {
+			delete(span.Attributes, r.Key)
+			span.Attributes[r.Target] = value
+			return fmt.Sprintf("renamed %s -> %s", r.Key, r.Target)
+		}
+	case TraceRuleRedactAttribute:
+		if exists {
+			span.Attributes[r.Key] = "[REDACTED]"
+			return "redacted " + r.Key
+		}
+	}
+	return ""
 }
 
 // sampleTraces applies the tail_sample rules to the spans that are left. Like the
 // tail_sampling processor, it keeps or drops whole traces, and one match is enough.
-func sampleTraces(diffs []TraceSpanDiff, rules []TraceProcessingRule) {
-	var policies []TraceProcessingRule
-	for _, r := range rules {
-		if r.Type == TraceRuleTailSample {
-			policies = append(policies, r)
-		}
-	}
-	traces := map[string][]int{}
+func sampleTraces(diffs []*TraceSpanDiff, plan []plannedRule[compiledTraceRule]) {
+	policies := slices.DeleteFunc(slices.Clone(plan), func(p plannedRule[compiledTraceRule]) bool { return !isTailSample(p) })
+	traces := map[string][]*TraceSpanDiff{}
 	for i, diff := range diffs {
 		if diff.Dropped {
 			continue
@@ -783,25 +774,25 @@ func sampleTraces(diffs []TraceSpanDiff, rules []TraceProcessingRule) {
 		if diff.After.TraceID == "" {
 			key = fmt.Sprintf("span:%d", i)
 		}
-		traces[key] = append(traces[key], i)
+		traces[key] = append(traces[key], diff)
 	}
 	for _, members := range traces {
 		spans := make([]TraceSampleSpan, len(members))
 		for i, member := range members {
-			spans[i] = *diffs[member].After
+			spans[i] = *member.After
 		}
-		reason, kept := sampleTrace(spans, policies)
+		step := sampleTrace(spans, policies)
 		for _, member := range members {
-			diffs[member].Reason = reason
-			if !kept {
-				diffs[member].Dropped = true
-				diffs[member].After, diffs[member].Changes = nil, nil
+			if step.Dropped {
+				member.drop(step)
+			} else {
+				member.Steps = append(member.Steps, step)
 			}
 		}
 	}
 }
 
-func sampleTrace(spans []TraceSampleSpan, policies []TraceProcessingRule) (string, bool) {
+func sampleTrace(spans []TraceSampleSpan, policies []plannedRule[compiledTraceRule]) PreviewStep {
 	hasError := false
 	start, end := spans[0].Timestamp, spans[0].Timestamp
 	for _, span := range spans {
@@ -815,16 +806,17 @@ func sampleTrace(spans []TraceSampleSpan, policies []TraceProcessingRule) (strin
 	}
 	durationMs := float64(end.Sub(start)) / float64(time.Millisecond)
 	for _, p := range policies {
+		r := p.compiled.rule
 		switch {
-		case p.KeepErrors && hasError:
-			return "kept: trace with an error", true
-		case p.MinDurationMs > 0 && durationMs >= float64(latencyThresholdMs(p)):
-			return fmt.Sprintf("kept: slow trace (>= %d ms)", latencyThresholdMs(p)), true
-		case p.SamplePercent > 0 && inTraceSample(spans[0].TraceID, p.SamplePercent):
-			return fmt.Sprintf("kept: sampled (%g%%)", p.SamplePercent), true
+		case r.KeepErrors && hasError:
+			return p.step("kept: trace with an error")
+		case r.MinDurationMs > 0 && durationMs >= float64(latencyThresholdMs(r)):
+			return p.step("kept: slow trace (>= %d ms)", latencyThresholdMs(r))
+		case r.SamplePercent > 0 && inTraceSample(spans[0].TraceID, r.SamplePercent):
+			return p.step("kept: sampled (%g%%)", r.SamplePercent)
 		}
 	}
-	return "dropped by tail_sample", false
+	return policies[0].drop("the trace is not in the sample")
 }
 
 // latencyThresholdMs rounds up, because collectors only take whole milliseconds.
@@ -847,19 +839,36 @@ func spanCondition(r TraceProcessingRule, prefix string) string {
 	return strings.Join(parts, " and ")
 }
 
-// TraceRuleProcessors returns the collector processors that do what the rules say, in the
-// order in which they must run.
+// DroppedFilter finds stored spans that a drop rule would drop. Empty for other rules.
+func (r TraceProcessingRule) DroppedFilter() string {
+	if r.Type != TraceRuleDropSpan {
+		return ""
+	}
+	var parts []string
+	if r.Service != "" {
+		parts = append(parts, "resource.service.name = "+QuoteFilterValue(r.Service))
+	}
+	if r.NameMatch != "" {
+		parts = append(parts, "name REGEXP "+quoteFilterRegex(r.NameMatch))
+	}
+	if attribute := r.filter(); attribute != "" {
+		parts = append(parts, attribute)
+	}
+	return strings.Join(parts, " AND ")
+}
+
+// TraceRuleProcessors returns the collector processors that run the rules in their order.
 func TraceRuleProcessors(rules []TraceProcessingRule) []NamedProcessor {
 	before, hasTailSample := splitAtSample(rules)
-	processors := spanRuleProcessors(rules[:before], "")
-	if !hasTailSample {
-		return processors
+	processors := spanRuleProcessors(rules[:before])
+	if hasTailSample {
+		processors = append(processors, NamedProcessor{
+			Name:   "tail_sampling",
+			Config: map[string]any{"policies": tailSamplePolicies(rules)},
+		})
+		processors = append(processors, spanRuleProcessors(slices.DeleteFunc(slices.Clone(rules[before:]), func(r TraceProcessingRule) bool { return r.Type == TraceRuleTailSample }))...)
 	}
-	processors = append(processors, NamedProcessor{
-		Name:   "tail_sampling",
-		Config: map[string]any{"policies": tailSamplePolicies(rules)},
-	})
-	return append(processors, spanRuleProcessors(rules[before:], "_sampled")...)
+	return numberProcessors(processors)
 }
 
 func tailSamplePolicies(rules []TraceProcessingRule) []map[string]any {
@@ -893,47 +902,52 @@ func tailSamplePolicies(rules []TraceProcessingRule) []map[string]any {
 	return policies
 }
 
-// spanRuleProcessors leaves out tail_sample rules.
-func spanRuleProcessors(rules []TraceProcessingRule, suffix string) []NamedProcessor {
-	var filterConds []string
-	var statements []string
-
-	edit := func(statement string, conditions ...string) {
-		conditions = slices.DeleteFunc(conditions, func(c string) bool { return c == "" })
-		if len(conditions) > 0 {
-			statement += " where " + strings.Join(conditions, " and ")
-		}
-		statements = append(statements, EscapeCollectorDollar(statement))
-	}
-	for _, r := range rules {
-		attribute := fmt.Sprintf("span.attributes[%q]", r.Key)
-		scope := spanCondition(r, "span.")
-		switch r.Type {
-		case TraceRuleDropSpan, TraceRuleKeepSpan:
-			expr := EscapeCollectorDollar(spanCondition(r, ""))
-			if r.Type == TraceRuleKeepSpan {
-				expr = "not (" + expr + ")"
-			}
-			filterConds = append(filterConds, expr)
-		case TraceRuleSetAttribute:
-			edit(fmt.Sprintf("set(%s, %q)", attribute, r.Value), scope)
-		case TraceRuleRemoveAttribute:
-			edit(fmt.Sprintf("delete_key(span.attributes, %q)", r.Key), scope)
-		case TraceRuleRenameAttribute:
-			if r.Key == r.Target {
+func spanRuleProcessors(rules []TraceProcessingRule) []NamedProcessor {
+	var processors []NamedProcessor
+	drops := func(r TraceProcessingRule) bool { return r.Type == TraceRuleDropSpan || r.Type == TraceRuleKeepSpan }
+	for _, run := range inRuns(rules, func(r TraceProcessingRule) string { return fmt.Sprint(drops(r)) }) {
+		var lines []string
+		for _, r := range run {
+			if !drops(r) {
+				lines = append(lines, spanEdits(r)...)
 				continue
 			}
-			edit(fmt.Sprintf("set(span.attributes[%q], %s)", r.Target, attribute), attribute+" != nil", scope)
-			edit(fmt.Sprintf("delete_key(span.attributes, %q)", r.Key), scope)
-		case TraceRuleRedactAttribute:
-			edit(fmt.Sprintf("set(%s, %q)", attribute, "[REDACTED]"), attribute+" != nil", scope)
+			condition := EscapeCollectorDollar(spanCondition(r, ""))
+			if r.Type == TraceRuleKeepSpan {
+				condition = "not (" + condition + ")"
+			}
+			lines = append(lines, condition)
+		}
+		if drops(run[0]) {
+			processors = append(processors, filterProcessor("filter/traces", "traces", "span", lines)...)
+		} else {
+			processors = append(processors, transformProcessor("transform/traces", "trace_statements", lines)...)
 		}
 	}
+	return processors
+}
 
-	return append(
-		filterProcessor("filter/traces"+suffix, "traces", "span", filterConds),
-		transformProcessor("transform/traces"+suffix, "trace_statements", statements)...,
-	)
+func spanEdits(r TraceProcessingRule) []string {
+	attribute := fmt.Sprintf("span.attributes[%q]", r.Key)
+	exists := attribute + " != nil"
+	remove := fmt.Sprintf("delete_key(span.attributes, %q)", r.Key)
+	scope := spanCondition(r, "span.")
+	switch r.Type {
+	case TraceRuleSetAttribute:
+		return []string{ruleStatement(fmt.Sprintf("set(%s, %q)", attribute, r.Value), scope)}
+	case TraceRuleRemoveAttribute:
+		return []string{ruleStatement(remove, scope)}
+	case TraceRuleRedactAttribute:
+		return []string{ruleStatement(fmt.Sprintf("set(%s, %q)", attribute, "[REDACTED]"), exists, scope)}
+	case TraceRuleRenameAttribute:
+		if r.Key != r.Target {
+			return []string{
+				ruleStatement(fmt.Sprintf("set(span.attributes[%q], %s)", r.Target, attribute), exists, scope),
+				ruleStatement(remove, scope),
+			}
+		}
+	}
+	return nil
 }
 
 func cloneMetricSample(s MetricSample) MetricSample {

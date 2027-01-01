@@ -18,8 +18,18 @@ func (s *service) PreviewLogsRules(ctx context.Context, orgID valuer.UUID, req *
 		return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "request body is required")
 	}
 	limit := collectorfleettypes.NormalizePreviewLimit(req.Limit)
+	plan, err := planPreview(ctx, s, orgID, previewRequest[collectorfleettypes.LogProcessingRule]{
+		signal: collectorfleettypes.PipelineSignalLogs, target: req.Pipeline, clusterIDs: req.ClusterIDs, draft: req.Rules,
+		saved: func(p collectorfleettypes.GettablePipeline) []collectorfleettypes.LogProcessingRule {
+			return p.LogRules
+		},
+		dropped: collectorfleettypes.LogProcessingRule.DroppedFilter,
+	})
+	if err != nil {
+		return nil, err
+	}
 	if len(req.Logs) > 0 {
-		return collectorfleettypes.SimulateLogsPreview(req.Logs[:min(len(req.Logs), limit)], req.Rules, collectorfleettypes.SampleSourceProvided)
+		return collectorfleettypes.SimulateLogsPreview(req.Logs[:min(len(req.Logs), limit)], plan.pipelines, collectorfleettypes.SampleSourceProvided)
 	}
 	_, duration, err := collectorfleettypes.ParseStatusWindow(req.Window)
 	if err != nil {
@@ -27,7 +37,7 @@ func (s *service) PreviewLogsRules(ctx context.Context, orgID valuer.UUID, req *
 	}
 
 	simulate := func(logs []collectorfleettypes.LogSample, failure string) (*collectorfleettypes.LogPreviewResponse, error) {
-		resp, err := collectorfleettypes.SimulateLogsPreview(logs, req.Rules, collectorfleettypes.SampleSourceLive)
+		resp, err := collectorfleettypes.SimulateLogsPreview(logs, plan.pipelines, collectorfleettypes.SampleSourceLive)
 		if err != nil {
 			return nil, err
 		}
@@ -59,6 +69,21 @@ func (s *service) PreviewLogsRules(ctx context.Context, orgID valuer.UUID, req *
 	resp, err := simulate(logs, "")
 	if err != nil {
 		return nil, err
+	}
+	older, notes := olderSamples(plan, "logs", len(logs) == 0, func(dropped string) ([]collectorfleettypes.LogSample, error) {
+		past := query
+		past.start, past.end = query.end.Add(-olderSampleRange), query.start
+		past.base = past.filter(dropped).Expression
+		return past.newest(ctx, olderSampleLimit)
+	})
+	resp.Notes = append(resp.Notes, notes...)
+	past, err := simulate(older, "")
+	if err != nil {
+		return nil, err
+	}
+	for _, diff := range past.Diffs {
+		diff.Older = true
+		resp.Diffs = append(resp.Diffs, diff)
 	}
 	if resp.Effect, err = query.effect(ctx, req.Rules); err != nil {
 		resp.Notes = append(resp.Notes, "The effect on all logs could not be counted: "+err.Error())
@@ -166,12 +191,42 @@ func toLogSample(row *qbtypes.RawRow) collectorfleettypes.LogSample {
 	return log
 }
 
-// effect counts the logs of the time range that the rules drop. Nil when no rule drops logs.
+// effectSamples is how many of the newest logs stand for all when queries cannot count them.
+const effectSamples = 1000
+
+// effect tells how many logs of the time range the rules drop. Nil when no rule drops logs.
 func (l logQuery) effect(ctx context.Context, rules []collectorfleettypes.LogProcessingRule) (*collectorfleettypes.LogEffect, error) {
 	parts := collectorfleettypes.LogKeptQueries(rules)
 	if len(parts) == 0 {
 		return nil, nil
 	}
+	if collectorfleettypes.LogRulesCountable(rules) {
+		total, kept, err := l.count(ctx, parts)
+		if err != nil {
+			return nil, err
+		}
+		return collectorfleettypes.NewLogEffect(total, kept), nil
+	}
+	logs, err := l.newest(ctx, effectSamples)
+	if err != nil {
+		return nil, err
+	}
+	sample, err := collectorfleettypes.SimulateLogsPreview(logs, collectorfleettypes.DraftPipeline(rules), collectorfleettypes.SampleSourceLive)
+	if err != nil {
+		return nil, err
+	}
+	total, _, err := l.count(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	share := float64(sample.AfterCount) / float64(max(sample.BeforeCount, 1))
+	effect := collectorfleettypes.NewLogEffect(total, float64(total)*share)
+	effect.EstimatedFrom = sample.BeforeCount
+	return effect, nil
+}
+
+// count returns all logs of the time range, and how many of them the parts add up to.
+func (l logQuery) count(ctx context.Context, parts []collectorfleettypes.LogKeptQuery) (int64, float64, error) {
 	count := func(name, filter string) qbtypes.QueryBuilderQuery[qbtypes.LogAggregation] {
 		return qbtypes.QueryBuilderQuery[qbtypes.LogAggregation]{
 			Name:         name,
@@ -188,7 +243,7 @@ func (l logQuery) effect(ctx context.Context, rules []collectorfleettypes.LogPro
 	}
 	results, err := l.run(ctx, qbtypes.RequestTypeScalar, specs...)
 	if err != nil {
-		return nil, err
+		return 0, 0, err
 	}
 	var total, kept float64
 	for _, result := range results {
@@ -210,5 +265,5 @@ func (l logQuery) effect(ctx context.Context, rules []collectorfleettypes.LogPro
 			}
 		}
 	}
-	return collectorfleettypes.NewLogEffect(int64(total), kept), nil
+	return int64(total), kept, nil
 }

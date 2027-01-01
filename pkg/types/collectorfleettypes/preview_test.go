@@ -49,7 +49,7 @@ func TestMetricRuleProcessors(t *testing.T) {
 }
 
 func TestMetricRules_KeepLabelRejectsMatch(t *testing.T) {
-	_, err := SimulateMetricsPreview(nil, []MetricProcessingRule{{Type: MetricRuleKeepLabel, Label: "env", Match: "http"}}, SampleSourceProvided)
+	_, err := SimulateMetricsPreview(nil, DraftPipeline([]MetricProcessingRule{{Type: MetricRuleKeepLabel, Label: "env", Match: "http"}}), SampleSourceProvided)
 	assert.Error(t, err)
 }
 
@@ -61,10 +61,10 @@ func TestTailSample_DecidesForWholeTraces(t *testing.T) {
 		{TraceID: "slow", SpanID: "3", StatusCode: "OK", DurationMs: 300, Timestamp: start},
 		{TraceID: "slow", SpanID: "4", StatusCode: "OK", DurationMs: 300, Timestamp: start.Add(300 * time.Millisecond)},
 		{TraceID: "fast", SpanID: "5", StatusCode: "OK", DurationMs: 1, Timestamp: start},
-	}, []TraceProcessingRule{
+	}, DraftPipeline([]TraceProcessingRule{
 		{Type: TraceRuleTailSample, KeepErrors: true},
 		{Type: TraceRuleTailSample, MinDurationMs: 500},
-	}, SampleSourceProvided)
+	}), SampleSourceProvided)
 	require.NoError(t, err)
 	var dropped []bool
 	for _, diff := range resp.Diffs {
@@ -73,7 +73,7 @@ func TestTailSample_DecidesForWholeTraces(t *testing.T) {
 	assert.Equal(t, []bool{false, false, false, false, true}, dropped)
 	assert.Equal(t, 1, resp.DroppedCount)
 
-	_, err = SimulateTracesPreview(nil, []TraceProcessingRule{{Type: TraceRuleTailSample}}, SampleSourceProvided)
+	_, err = SimulateTracesPreview(nil, DraftPipeline([]TraceProcessingRule{{Type: TraceRuleTailSample}}), SampleSourceProvided)
 	assert.Error(t, err)
 }
 
@@ -110,7 +110,7 @@ func TestTraceSample_ChoosesTheSameTracesAsTheCollector(t *testing.T) {
 
 func TestTailSample_RoundsTheDurationUp(t *testing.T) {
 	rules := []TraceProcessingRule{{Type: TraceRuleTailSample, MinDurationMs: 1.5}}
-	resp, err := SimulateTracesPreview([]TraceSampleSpan{{TraceID: "a", DurationMs: 1.6}, {TraceID: "b", DurationMs: 2}}, rules, SampleSourceProvided)
+	resp, err := SimulateTracesPreview([]TraceSampleSpan{{TraceID: "a", DurationMs: 1.6}, {TraceID: "b", DurationMs: 2}}, DraftPipeline(rules), SampleSourceProvided)
 	require.NoError(t, err)
 	assert.True(t, resp.Diffs[0].Dropped)
 	assert.False(t, resp.Diffs[1].Dropped)
@@ -130,7 +130,7 @@ func TestMetricRules_WithANameLeaveTheResourceAlone(t *testing.T) {
 		{"service.name", "", map[string]string{"path": "/"}},
 		{"path", "^http_", map[string]string{"service.name": "pay"}},
 	} {
-		resp, err := SimulateMetricsPreview(samples, rule(tc.label, tc.match), SampleSourceProvided)
+		resp, err := SimulateMetricsPreview(samples, DraftPipeline(rule(tc.label, tc.match)), SampleSourceProvided)
 		require.NoError(t, err)
 		assert.Equal(t, tc.left, resp.Diffs[0].After.Labels)
 	}
@@ -149,11 +149,11 @@ func TestTailSample_RunsWhereItStands(t *testing.T) {
 		kept       int
 		processors []string
 	}{
-		"drop first":   {[]TraceProcessingRule{drop, sample, redact}, 0, []string{"filter/traces", "tail_sampling", "transform/traces_sampled"}},
-		"sample first": {[]TraceProcessingRule{redact, sample, drop}, 1, []string{"transform/traces", "tail_sampling", "filter/traces_sampled"}},
+		"drop first":   {[]TraceProcessingRule{drop, sample, redact}, 0, []string{"filter/traces", "tail_sampling", "transform/traces"}},
+		"sample first": {[]TraceProcessingRule{redact, sample, drop}, 1, []string{"transform/traces", "tail_sampling", "filter/traces"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			resp, err := SimulateTracesPreview(spans, tc.rules, SampleSourceProvided)
+			resp, err := SimulateTracesPreview(spans, DraftPipeline(tc.rules), SampleSourceProvided)
 			require.NoError(t, err)
 			assert.Equal(t, tc.kept, resp.AfterCount)
 			if tc.kept > 0 {
@@ -179,7 +179,7 @@ func TestMetricsPreview_KeepsTheLabelsOfTheCluster(t *testing.T) {
 		{Name: "up", Labels: map[string]string{"k8s.cluster.name": "prod", "env": "live", "pod": "a"}},
 		{Name: "up", Labels: map[string]string{"k8s.cluster.name": "elsewhere", "env": "live", "pod": "a"}},
 	}
-	resp, err := SimulateMetricsPreview(samples, []MetricProcessingRule{{Type: MetricRuleKeepLabel, Label: "^pod$"}}, SampleSourceProvided, clusters...)
+	resp, err := SimulateMetricsPreview(samples, DraftPipeline([]MetricProcessingRule{{Type: MetricRuleKeepLabel, Label: "^pod$"}}), SampleSourceProvided, clusters...)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"k8s.cluster.name": "prod", "env": "live", "pod": "a"}, resp.Diffs[0].After.Labels)
 	assert.Equal(t, map[string]string{"pod": "a"}, resp.Diffs[1].After.Labels)
@@ -187,7 +187,7 @@ func TestMetricsPreview_KeepsTheLabelsOfTheCluster(t *testing.T) {
 
 func TestTailSample_SlowTraceLimit(t *testing.T) {
 	for ms, ok := range map[float64]bool{maxSlowTraceMs: true, maxSlowTraceMs + 1: false, 1e300: false} {
-		_, err := SimulateTracesPreview(nil, []TraceProcessingRule{{Type: TraceRuleTailSample, MinDurationMs: ms}}, SampleSourceProvided)
+		_, err := SimulateTracesPreview(nil, DraftPipeline([]TraceProcessingRule{{Type: TraceRuleTailSample, MinDurationMs: ms}}), SampleSourceProvided)
 		assert.Equal(t, ok, err == nil, ms)
 	}
 }
