@@ -29,6 +29,18 @@ from fixtures.logs import Logs
             [{"type": "keep_log", "service": "pay"}, {"type": "drop_log", "belowSeverity": "ERROR"}],
             {"refused"},
         ),
+        (
+            [{"type": "set_attribute", "key": "noise", "value": "yes", "bodyMatch": "^GET"}, {"type": "drop_log", "attribute": "noise"}],
+            {"cache miss", "it's paid", "refused"},
+        ),
+        (
+            [{"type": "drop_log", "attribute": "noise"}, {"type": "set_attribute", "key": "noise", "value": "yes", "bodyMatch": "^GET"}],
+            {"cache miss", "GET /health", "it's paid", "refused"},
+        ),
+        (
+            [{"type": "parse_regex", "pattern": "^(?P<verb>[A-Z]+) /"}, {"type": "drop_log", "attribute": "verb", "attributeMatch": "^GET$"}],
+            {"cache miss", "it's paid", "refused"},
+        ),
     ],
 )
 def test_effect_on_all_logs_matches_the_samples(

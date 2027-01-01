@@ -26,12 +26,28 @@ func (s *service) PreviewMetricsRules(ctx context.Context, orgID valuer.UUID, re
 		return nil, err
 	}
 
+	plan, err := planPreview(ctx, s, orgID, previewRequest[collectorfleettypes.MetricProcessingRule]{
+		signal: collectorfleettypes.PipelineSignalMetrics, target: req.Pipeline, clusterIDs: req.ClusterIDs, draft: req.Rules,
+		saved: func(r collectorfleettypes.ClusterRules) []collectorfleettypes.MetricProcessingRule {
+			return r.Metrics
+		},
+		dropped: func(r collectorfleettypes.MetricProcessingRule) string {
+			if r.Type == collectorfleettypes.MetricRuleDropMetric {
+				return r.Match
+			}
+			return ""
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+
 	if len(req.Samples) > 0 {
 		samples := req.Samples
 		if len(samples) > limit {
 			samples = samples[:limit]
 		}
-		return collectorfleettypes.SimulateMetricsPreview(samples, req.Rules, collectorfleettypes.SampleSourceProvided, clusters...)
+		return collectorfleettypes.SimulateMetricsPreview(samples, plan.pipelines, collectorfleettypes.SampleSourceProvided, clusters...)
 	}
 
 	_, duration, err := collectorfleettypes.ParseStatusWindow(req.Window)
@@ -48,7 +64,7 @@ func (s *service) PreviewMetricsRules(ctx context.Context, orgID valuer.UUID, re
 	q := s.querier
 	s.mu.RUnlock()
 	if q == nil {
-		resp, err := collectorfleettypes.SimulateMetricsPreview(nil, req.Rules, collectorfleettypes.SampleSourceLive)
+		resp, err := collectorfleettypes.SimulateMetricsPreview(nil, plan.pipelines, collectorfleettypes.SampleSourceLive)
 		if err != nil {
 			return nil, err
 		}
@@ -87,7 +103,7 @@ func (s *service) PreviewMetricsRules(ctx context.Context, orgID valuer.UUID, re
 	now := s.now()
 	series, err := runPromQuery(ctx, q, orgID, uint64(now.Add(-duration).UnixMilli()), uint64(now.UnixMilli()), "{"+strings.Join(matchers, ",")+"}")
 	if err != nil {
-		resp, simErr := collectorfleettypes.SimulateMetricsPreview(nil, req.Rules, collectorfleettypes.SampleSourceLive)
+		resp, simErr := collectorfleettypes.SimulateMetricsPreview(nil, plan.pipelines, collectorfleettypes.SampleSourceLive)
 		if simErr != nil {
 			return nil, simErr
 		}
@@ -127,11 +143,13 @@ func (s *service) PreviewMetricsRules(ctx context.Context, orgID valuer.UUID, re
 			break
 		}
 	}
-	resp, err := collectorfleettypes.SimulateMetricsPreview(samples, req.Rules, collectorfleettypes.SampleSourceLive, slices.Concat(clusters, delivered)...)
+	resp, err := collectorfleettypes.SimulateMetricsPreview(samples, plan.pipelines, collectorfleettypes.SampleSourceLive, slices.Concat(clusters, delivered)...)
 	if err != nil {
 		return nil, err
 	}
 	resp.Notes = append(resp.Notes, clusterNotes(clusterNote)...)
+	_, notes := olderSamples(plan, "metrics", len(samples) == 0, now, func(string, time.Time, time.Time) ([]collectorfleettypes.MetricSample, error) { return nil, nil })
+	resp.Notes = append(resp.Notes, notes...)
 	return resp, nil
 }
 
@@ -183,14 +201,19 @@ func (s *service) inClusters(ctx context.Context, orgID valuer.UUID, ids []strin
 	if err != nil {
 		return "", nil, err
 	}
-	for i, name := range names {
-		names[i] = collectorfleettypes.QuoteFilterValue(name)
-	}
-	chosen := "resource.k8s.cluster.name IN (" + strings.Join(names, ", ") + ")"
+	chosen := clusterFilter(names)
 	if filter != "" {
 		chosen = filter + " AND " + chosen
 	}
 	return chosen, clusterNotes(note), nil
+}
+
+func clusterFilter(names []string) string {
+	quoted := make([]string, len(names))
+	for i, name := range names {
+		quoted[i] = collectorfleettypes.QuoteFilterValue(name)
+	}
+	return "resource.k8s.cluster.name IN (" + strings.Join(quoted, ", ") + ")"
 }
 
 func clusterNotes(note string) []string {
@@ -205,13 +228,18 @@ func (s *service) PreviewTracesRules(ctx context.Context, orgID valuer.UUID, req
 		return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "request body is required")
 	}
 	limit := collectorfleettypes.NormalizePreviewLimit(req.Limit)
-
+	plan, err := planPreview(ctx, s, orgID, previewRequest[collectorfleettypes.TraceProcessingRule]{
+		signal: collectorfleettypes.PipelineSignalTraces, target: req.Pipeline, clusterIDs: req.ClusterIDs, draft: req.Rules,
+		saved: func(r collectorfleettypes.ClusterRules) []collectorfleettypes.TraceProcessingRule {
+			return r.Traces
+		},
+		dropped: collectorfleettypes.TraceProcessingRule.DroppedFilter,
+	})
+	if err != nil {
+		return nil, err
+	}
 	if len(req.Spans) > 0 {
-		spans := req.Spans
-		if len(spans) > limit {
-			spans = spans[:limit]
-		}
-		return collectorfleettypes.SimulateTracesPreview(spans, req.Rules, collectorfleettypes.SampleSourceProvided)
+		return collectorfleettypes.SimulateTracesPreview(req.Spans[:min(len(req.Spans), limit)], plan.pipelines, collectorfleettypes.SampleSourceProvided)
 	}
 
 	_, duration, err := collectorfleettypes.ParseStatusWindow(req.Window)
@@ -223,17 +251,24 @@ func (s *service) PreviewTracesRules(ctx context.Context, orgID valuer.UUID, req
 			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "variable expansion syntax (${...}) is not allowed")
 		}
 	}
+	simulate := func(spans []collectorfleettypes.TraceSampleSpan, failure string) (*collectorfleettypes.TracePreviewResponse, error) {
+		resp, err := collectorfleettypes.SimulateTracesPreview(spans, plan.pipelines, collectorfleettypes.SampleSourceLive)
+		if err != nil {
+			return nil, err
+		}
+		resp.Error = failure
+		return resp, nil
+	}
 
 	s.mu.RLock()
 	q := s.querier
 	s.mu.RUnlock()
 	if q == nil {
-		resp, err := collectorfleettypes.SimulateTracesPreview(nil, req.Rules, collectorfleettypes.SampleSourceLive)
-		if err != nil {
-			return nil, err
-		}
-		resp.Error = "traces querier is not configured"
-		return resp, nil
+		return simulate(nil, "traces querier is not configured")
+	}
+	// Invalid rules must not reach the database.
+	if _, err := simulate(nil, ""); err != nil {
+		return nil, err
 	}
 
 	now := s.now()
@@ -241,41 +276,57 @@ func (s *service) PreviewTracesRules(ctx context.Context, orgID valuer.UUID, req
 	if err != nil {
 		return nil, err
 	}
-
-	res, err := q.QueryRange(ctx, orgID, &qbtypes.QueryRangeRequest{
-		SchemaVersion: "v1",
-		Start:         uint64(now.Add(-duration).UnixMilli()),
-		End:           uint64(now.UnixMilli()),
-		RequestType:   qbtypes.RequestTypeRaw,
-		NoCache:       true,
-		CompositeQuery: qbtypes.CompositeQuery{
-			Queries: []qbtypes.QueryEnvelope{{
-				Type: qbtypes.QueryTypeBuilder,
-				Spec: qbtypes.QueryBuilderQuery[qbtypes.TraceAggregation]{
-					Name:   "A",
-					Signal: telemetrytypes.SignalTraces,
-					Filter: &qbtypes.Filter{Expression: filter},
-					// Without selected fields, a span comes with its IDs and all attributes.
-					Limit: limit,
-				},
-			}},
-		},
-	})
-	if err != nil {
-		resp, simErr := collectorfleettypes.SimulateTracesPreview(nil, req.Rules, collectorfleettypes.SampleSourceLive)
-		if simErr != nil {
-			return nil, simErr
+	fetch := func(filter string, start, end time.Time, limit int) ([]collectorfleettypes.TraceSampleSpan, error) {
+		res, err := q.QueryRange(ctx, orgID, &qbtypes.QueryRangeRequest{
+			SchemaVersion: "v1",
+			Start:         uint64(start.UnixMilli()),
+			End:           uint64(end.UnixMilli()),
+			RequestType:   qbtypes.RequestTypeRaw,
+			NoCache:       true,
+			CompositeQuery: qbtypes.CompositeQuery{
+				Queries: []qbtypes.QueryEnvelope{{
+					Type: qbtypes.QueryTypeBuilder,
+					Spec: qbtypes.QueryBuilderQuery[qbtypes.TraceAggregation]{
+						Name:   "A",
+						Signal: telemetrytypes.SignalTraces,
+						Filter: &qbtypes.Filter{Expression: filter},
+						// Without selected fields, a span comes with its IDs and all attributes.
+						Limit: limit,
+					},
+				}},
+			},
+		})
+		if err != nil {
+			return nil, err
 		}
-		resp.Error = err.Error()
-		return resp, nil
+		return extractRawSpans(res, limit), nil
 	}
 
-	spans := extractRawSpans(res, limit)
-	resp, err := collectorfleettypes.SimulateTracesPreview(spans, req.Rules, collectorfleettypes.SampleSourceLive)
+	start := now.Add(-duration)
+	spans, err := fetch(filter, start, now, limit)
+	if err != nil {
+		return simulate(nil, err.Error())
+	}
+	resp, err := simulate(spans, "")
 	if err != nil {
 		return nil, err
 	}
 	resp.Notes = append(resp.Notes, notes...)
+	older, notes := olderSamples(plan, "spans", len(spans) == 0, start, func(dropped string, from, to time.Time) ([]collectorfleettypes.TraceSampleSpan, error) {
+		if filter != "" {
+			dropped = filter + " AND " + dropped
+		}
+		return fetch(dropped, from, to, olderSampleLimit)
+	})
+	resp.Notes = append(resp.Notes, notes...)
+	past, err := simulate(older, "")
+	if err != nil {
+		return nil, err
+	}
+	for _, diff := range past.Diffs {
+		diff.Older = true
+		resp.Diffs = append(resp.Diffs, diff)
+	}
 	return resp, nil
 }
 

@@ -1,12 +1,14 @@
 package collectorfleettypes
 
 import (
+	"encoding/json"
 	"fmt"
 	"hash/fnv"
 	"maps"
 	"math"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,12 +21,20 @@ const (
 	LogRuleSample          = "sample_log"
 	LogRuleHideData        = "hide_data"
 	LogRuleRedactAttribute = "redact_attribute"
+	LogRuleParseJSON       = "parse_json"
+	LogRuleParseRegex      = "parse_regex"
+	LogRuleSetAttribute    = "set_attribute"
+	LogRuleRenameAttribute = "rename_attribute"
+	LogRuleRemoveAttribute = "remove_attribute"
 
 	LogDataEmail  = "email"
 	LogDataCard   = "card"
 	LogDataIPv4   = "ipv4"
 	LogDataSecret = "secret"
 	LogDataCustom = "custom"
+
+	// Text that can be a JSON object. Parsing anything else would only log errors.
+	logJSONPattern = `^\s*\{`
 
 	// The mask of the redaction processor.
 	logDataMask = "****"
@@ -79,15 +89,20 @@ type LogProcessingRule struct {
 	SamplePercent float64 `json:"samplePercent,omitempty"`
 	Data          string  `json:"data,omitempty"`
 	Pattern       string  `json:"pattern,omitempty"`
-	Key           string  `json:"key,omitempty"`
+	// Key is the attribute that changes. Parse rules read it, or the body when it is empty.
+	Key    string `json:"key,omitempty"`
+	Target string `json:"target,omitempty"`
+	Value  string `json:"value,omitempty"`
 	AttributeCondition
 }
 
 type LogPreviewRequest struct {
-	Window  string `json:"window,omitempty"`
-	Limit   int    `json:"limit,omitempty"`
-	Service string `json:"service,omitempty"`
-	Filter  string `json:"filter,omitempty"`
+	// Pipeline adds the other saved pipelines to the preview. Without it only Rules run.
+	Pipeline *PreviewTarget `json:"pipeline,omitempty"`
+	Window   string         `json:"window,omitempty"`
+	Limit    int            `json:"limit,omitempty"`
+	Service  string         `json:"service,omitempty"`
+	Filter   string         `json:"filter,omitempty"`
 	// ClusterIDs limits the samples to these clusters. All when it is empty.
 	ClusterIDs []string            `json:"clusterIds,omitempty"`
 	Logs       []LogSample         `json:"logs,omitempty"`
@@ -100,11 +115,12 @@ func (r LogPreviewRequest) FilterExpression() string {
 }
 
 type LogSampleDiff struct {
-	Before  LogSample  `json:"before"`
-	After   *LogSample `json:"after,omitempty"`
-	Dropped bool       `json:"dropped"`
-	Reason  string     `json:"reason,omitempty"`
-	Changes []string   `json:"changes,omitempty"`
+	Before  LogSample     `json:"before"`
+	After   *LogSample    `json:"after,omitempty"`
+	Dropped bool          `json:"dropped"`
+	Steps   []PreviewStep `json:"steps,omitempty"`
+	// Older samples are from before the time range, because rules that already run drop new ones.
+	Older bool `json:"older,omitempty"`
 }
 
 // LogEffect counts all logs of the time range, not only the samples.
@@ -112,6 +128,8 @@ type LogEffect struct {
 	Total            int64   `json:"total"`
 	Dropped          int64   `json:"dropped"`
 	ReductionPercent float64 `json:"reductionPercent"`
+	// Estimated from this many of the newest logs. 0 when all logs were counted.
+	EstimatedFrom int `json:"estimatedFrom,omitempty"`
 }
 
 type LogPreviewResponse struct {
@@ -144,7 +162,7 @@ func compileLogRules(rules []LogProcessingRule) ([]compiledLogRule, error) {
 		invalid := func(format string, args ...any) error {
 			return errors.NewInvalidInputf(errors.CodeInvalidInput, "rule %d (%s): %s", i+1, r.Type, fmt.Sprintf(format, args...))
 		}
-		if slices.ContainsFunc([]string{r.Type, r.Service, r.BodyMatch, r.BelowSeverity, r.Data, r.Pattern, r.Key}, containsExpansion) {
+		if slices.ContainsFunc([]string{r.Type, r.Service, r.BodyMatch, r.BelowSeverity, r.Data, r.Pattern, r.Key, r.Target, r.Value}, containsExpansion) {
 			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "rule %d: variable expansion syntax (${...}) is not allowed", i+1)
 		}
 		compiled := compiledLogRule{rule: r}
@@ -203,10 +221,24 @@ func compileLogRules(rules []LogProcessingRule) ([]compiledLogRule, error) {
 			if r.Data == LogDataSecret {
 				compiled.keyRe = regexp.MustCompile(logSecretKeyPattern)
 			}
-		case LogRuleRedactAttribute:
+		case LogRuleRedactAttribute, LogRuleSetAttribute, LogRuleRemoveAttribute:
 			if strings.TrimSpace(r.Key) == "" {
 				return nil, invalid("key is required")
 			}
+		case LogRuleRenameAttribute:
+			if strings.TrimSpace(r.Key) == "" || strings.TrimSpace(r.Target) == "" {
+				return nil, invalid("key and target are required")
+			}
+		case LogRuleParseJSON:
+		case LogRuleParseRegex:
+			re, err := regexp.Compile(r.Pattern)
+			if err != nil {
+				return nil, invalid("invalid regex: %v", err)
+			}
+			if !slices.ContainsFunc(re.SubexpNames(), func(name string) bool { return name != "" }) {
+				return nil, invalid("name the parts to read, such as (?P<status>[0-9]+)")
+			}
+			compiled.dataRe = []*regexp.Regexp{re}
 		default:
 			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "rule %d: unsupported log rule type %q", i+1, r.Type)
 		}
@@ -229,25 +261,19 @@ func (c compiledLogRule) matches(log LogSample) bool {
 	return r.BelowSeverity == "" || log.SeverityNumber > 0 && log.SeverityNumber < logSeverities[r.BelowSeverity]
 }
 
-// SimulateLogsPreview runs the rules in the order of LogRuleProcessors, which is not the order
-// of the list: logs are dropped and sampled by their original content, then data is hidden.
-func SimulateLogsPreview(logs []LogSample, rules []LogProcessingRule, sampleSource string) (*LogPreviewResponse, error) {
-	compiled, err := compileLogRules(rules)
+// SimulateLogsPreview runs the rules of the pipelines in their order, as collectors do.
+func SimulateLogsPreview(logs []LogSample, pipelines []PreviewPipeline[LogProcessingRule], sampleSource string) (*LogPreviewResponse, error) {
+	plan, rules, err := planRules(pipelines, compileLogRules)
 	if err != nil {
 		return nil, err
 	}
-	if len(logs) > MaxPreviewSamples {
-		logs = logs[:MaxPreviewSamples]
-	}
 	resp := &LogPreviewResponse{SampleSource: sampleSource, BeforeCount: len(logs), Diffs: make([]LogSampleDiff, 0, len(logs))}
+	skipped := false
 	for i, log := range logs {
-		diff := LogSampleDiff{Before: log}
-		diff.Reason, diff.Dropped = dropLog(log, compiled, i)
+		diff, sampledBefore := runLogRules(log, planIn(plan, log.Resource[clusterNameAttribute]), i)
+		skipped = skipped || sampledBefore
 		if diff.Dropped {
 			resp.DroppedCount++
-		} else {
-			after, changes := hideLogData(log, compiled)
-			diff.After, diff.Changes = &after, changes
 		}
 		resp.Diffs = append(resp.Diffs, diff)
 	}
@@ -257,7 +283,10 @@ func SimulateLogsPreview(logs []LogSample, rules []LogProcessingRule, sampleSour
 		return nil, err
 	}
 	if slices.ContainsFunc(rules, func(r LogProcessingRule) bool { return r.Type == LogRuleSample }) {
-		resp.Notes = append(resp.Notes, "A sample is random, so collectors keep other logs than the ones shown here. The first sample rule that matches a log decides.")
+		resp.Notes = append(resp.Notes, "A sample is random, so collectors keep other logs than the ones shown here. When sample rules follow each other, the first one that matches a log decides.")
+	}
+	if skipped {
+		resp.Notes = append(resp.Notes, "Sample rules that already run are not applied again, because the stored logs are what they kept.")
 	}
 	if slices.ContainsFunc(rules, func(r LogProcessingRule) bool { return r.BelowSeverity != "" }) {
 		resp.Notes = append(resp.Notes, "Logs without a severity number are not chosen by severity.")
@@ -265,77 +294,188 @@ func SimulateLogsPreview(logs []LogSample, rules []LogProcessingRule, sampleSour
 	return resp, nil
 }
 
-func dropLog(log LogSample, rules []compiledLogRule, index int) (string, bool) {
-	for _, c := range rules {
-		switch {
-		case c.rule.Type == LogRuleDrop && c.matches(log):
-			return "matches a drop rule", true
-		case c.rule.Type == LogRuleKeep && !c.matches(log):
-			return "does not match a keep rule", true
-		}
-	}
-	for _, c := range rules {
-		if c.rule.Type != LogRuleSample || !c.matches(log) {
-			continue
-		}
-		h := fnv.New64a()
-		_, _ = fmt.Fprintf(h, "%d/%d/%s", index, log.Timestamp.UnixNano(), log.Body)
-		if float64(h.Sum64()%10000)/100 >= c.rule.SamplePercent {
-			return fmt.Sprintf("not in the sample of %g%%", c.rule.SamplePercent), true
-		}
-		return fmt.Sprintf("in the sample of %g%%", c.rule.SamplePercent), false
-	}
-	return "", false
-}
-
-func hideLogData(log LogSample, rules []compiledLogRule) (LogSample, []string) {
-	var changes []string
+// runLogRules also tells whether it left out a sample rule whose result is what is stored.
+func runLogRules(log LogSample, plan []plannedRule[compiledLogRule], index int) (LogSampleDiff, bool) {
+	diff := LogSampleDiff{Before: log}
 	log.Attributes, log.Resource = maps.Clone(log.Attributes), maps.Clone(log.Resource)
-	for _, c := range rules {
-		if c.rule.Type != LogRuleRedactAttribute || !c.matches(log) {
-			continue
-		}
-		if _, ok := log.Attributes[c.rule.Key]; ok {
-			log.Attributes[c.rule.Key] = "[REDACTED]"
-			changes = append(changes, "redacted "+c.rule.Key)
-		}
+	if log.Attributes == nil {
+		log.Attributes = map[string]any{}
 	}
-	for _, c := range rules {
-		if c.rule.Type != LogRuleHideData {
-			continue
+	cluster := log.Resource[clusterNameAttribute]
+	sampled, skipped := false, false
+	for position, p := range plan {
+		c := p.compiled
+		if c.rule.Type != LogRuleSample {
+			sampled = false
 		}
-		hide := func(key, text string) string {
-			if key != "" && c.keyRe != nil && c.keyRe.MatchString(key) {
-				return logDataMask
+		matches := c.matches(log)
+		switch c.rule.Type {
+		case LogRuleDrop:
+			if matches {
+				diff.Steps, diff.Dropped = append(diff.Steps, p.drop("matches the drop rule")), true
 			}
-			for _, re := range c.dataRe {
-				text = re.ReplaceAllLiteralString(text, logDataMask)
+		case LogRuleKeep:
+			if !matches {
+				diff.Steps, diff.Dropped = append(diff.Steps, p.drop("does not match the keep rule")), true
 			}
-			return text
-		}
-		if body := hide("", log.Body); body != log.Body {
-			log.Body = body
-			changes = append(changes, fmt.Sprintf("hid %s in the text", c.rule.Data))
-		}
-		for _, key := range slices.Sorted(maps.Keys(log.Attributes)) {
-			value := attributeText(log.Attributes[key])
-			if hidden := hide(key, value); hidden != value {
-				log.Attributes[key] = hidden
-				changes = append(changes, fmt.Sprintf("hid %s in %s", c.rule.Data, key))
-			}
-		}
-		for _, key := range slices.Sorted(maps.Keys(log.Resource)) {
-			if key == clusterNameAttribute {
+		case LogRuleSample:
+			if sampled || !matches {
 				continue
 			}
-			value := log.Resource[key]
-			if hidden := hide(key, value); hidden != value {
-				log.Resource[key] = hidden
-				changes = append(changes, fmt.Sprintf("hid %s in %s", c.rule.Data, key))
+			sampled = true
+			if p.done != nil && p.done(cluster) {
+				skipped = true
+				continue
+			}
+			h := fnv.New64a()
+			_, _ = fmt.Fprintf(h, "%d/%d/%d/%s", position, index, log.Timestamp.UnixNano(), log.Body)
+			if float64(h.Sum64()%10000)/100 >= c.rule.SamplePercent {
+				diff.Steps, diff.Dropped = append(diff.Steps, p.drop("not in the sample of %g%%", c.rule.SamplePercent)), true
+			} else {
+				diff.Steps = append(diff.Steps, p.step("in the sample of %g%%", c.rule.SamplePercent))
+			}
+		default:
+			if matches {
+				for _, change := range c.edit(&log) {
+					diff.Steps = append(diff.Steps, p.step("%s", change))
+				}
 			}
 		}
+		if diff.Dropped {
+			return diff, skipped
+		}
 	}
-	return log, changes
+	diff.After = &log
+	return diff, skipped
+}
+
+// edit changes the log as the processor of the rule does, and returns what it changed.
+func (c compiledLogRule) edit(log *LogSample) []string {
+	r := c.rule
+	value, exists := log.Attributes[r.Key]
+	switch r.Type {
+	case LogRuleHideData:
+		return c.hide(log)
+	case LogRuleRedactAttribute:
+		if exists {
+			log.Attributes[r.Key] = "[REDACTED]"
+			return []string{"redacted " + r.Key}
+		}
+	case LogRuleSetAttribute:
+		log.Attributes[r.Key] = r.Value
+		return []string{fmt.Sprintf("set %s=%q", r.Key, r.Value)}
+	case LogRuleRemoveAttribute:
+		if exists {
+			delete(log.Attributes, r.Key)
+			return []string{"removed " + r.Key}
+		}
+	case LogRuleRenameAttribute:
+		if exists && r.Key != r.Target {
+			delete(log.Attributes, r.Key)
+			log.Attributes[r.Target] = value
+			return []string{fmt.Sprintf("renamed %s -> %s", r.Key, r.Target)}
+		}
+	case LogRuleParseJSON, LogRuleParseRegex:
+		text := log.Body
+		if r.Key != "" {
+			var ok bool
+			if text, ok = value.(string); !ok {
+				return nil
+			}
+		}
+		read := c.parse(text)
+		if len(read) == 0 {
+			return nil
+		}
+		maps.Copy(log.Attributes, read)
+		return []string{"read " + strings.Join(slices.Sorted(maps.Keys(read)), ", ")}
+	}
+	return nil
+}
+
+var logJSONRe = regexp.MustCompile(logJSONPattern)
+
+func (c compiledLogRule) parse(text string) map[string]any {
+	read := map[string]any{}
+	if c.rule.Type == LogRuleParseJSON {
+		var object map[string]any
+		if logJSONRe.MatchString(text) && json.Unmarshal([]byte(text), &object) == nil {
+			flattenInto(read, "", object)
+		}
+		return read
+	}
+	re := c.dataRe[0]
+	match := re.FindStringSubmatch(text)
+	if match == nil {
+		return read
+	}
+	for i, name := range re.SubexpNames() {
+		if name != "" {
+			read[name] = match[i]
+		}
+	}
+	return read
+}
+
+// flattenInto names nested values as the flatten function of collectors does.
+func flattenInto(out map[string]any, prefix string, value any) {
+	join := func(key string) string {
+		if prefix == "" {
+			return key
+		}
+		return prefix + "." + key
+	}
+	switch value := value.(type) {
+	case map[string]any:
+		for key, child := range value {
+			flattenInto(out, join(key), child)
+		}
+	case []any:
+		for i, child := range value {
+			flattenInto(out, join(strconv.Itoa(i)), child)
+		}
+	case nil:
+	default:
+		out[prefix] = value
+	}
+}
+
+func (c compiledLogRule) hide(log *LogSample) []string {
+	var changes []string
+	hide := func(key, text string) string {
+		if key != "" && c.keyRe != nil && c.keyRe.MatchString(key) {
+			return logDataMask
+		}
+		for _, re := range c.dataRe {
+			text = re.ReplaceAllLiteralString(text, logDataMask)
+		}
+		return text
+	}
+	if body := hide("", log.Body); body != log.Body {
+		log.Body = body
+		changes = append(changes, fmt.Sprintf("hid %s in the text", c.rule.Data))
+	}
+	for _, key := range slices.Sorted(maps.Keys(log.Attributes)) {
+		value := attributeText(log.Attributes[key])
+		if hidden := hide(key, value); hidden != value {
+			log.Attributes[key] = hidden
+			changes = append(changes, fmt.Sprintf("hid %s in %s", c.rule.Data, key))
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(log.Resource)) {
+		if key == clusterNameAttribute {
+			continue
+		}
+		value := log.Resource[key]
+		if hidden := hide(key, value); hidden != value {
+			log.Resource[key] = hidden
+			if key == "service.name" {
+				log.ServiceName = hidden
+			}
+			changes = append(changes, fmt.Sprintf("hid %s in %s", c.rule.Data, key))
+		}
+	}
+	return changes
 }
 
 func percentOf(part, total int64) float64 {
@@ -363,81 +503,177 @@ func logCondition(r LogProcessingRule, prefix string) string {
 	return strings.Join(parts, " and ")
 }
 
-// LogRuleProcessors returns the collector processors that do what the rules say, in the order
-// in which they must run.
-func LogRuleProcessors(rules []LogProcessingRule) []NamedProcessor {
-	var drops, samples, redactions, values, keys []string
-	where := func(statement string, conditions ...string) string {
-		conditions = slices.DeleteFunc(conditions, func(c string) bool { return c == "" })
-		if len(conditions) > 0 {
-			statement += " where " + strings.Join(conditions, " and ")
-		}
-		return EscapeCollectorDollar(statement)
+// logRuleKind groups the rules that one processor can run.
+func logRuleKind(r LogProcessingRule) string {
+	switch r.Type {
+	case LogRuleDrop, LogRuleKeep:
+		return LogRuleDrop
+	case LogRuleSample, LogRuleHideData:
+		return r.Type
+	default:
+		return "edit"
 	}
-	for _, r := range rules {
-		scope := logCondition(r, "log.")
-		switch r.Type {
-		case LogRuleDrop:
-			drops = append(drops, EscapeCollectorDollar(logCondition(r, "")))
-		case LogRuleKeep:
-			drops = append(drops, EscapeCollectorDollar("not ("+logCondition(r, "")+")"))
-		case LogRuleSample:
-			percent := `log.cache["percent"]`
-			samples = append(samples, where(fmt.Sprintf("set(%s, Double(%q))", percent, fmt.Sprint(r.SamplePercent)), percent+" == nil", scope))
-		case LogRuleRedactAttribute:
-			attribute := fmt.Sprintf("log.attributes[%q]", r.Key)
-			redactions = append(redactions, where(fmt.Sprintf("set(%s, %q)", attribute, "[REDACTED]"), attribute+" != nil", scope))
-		case LogRuleHideData:
-			patterns := logDataPatterns[r.Data]
-			if r.Data == LogDataCustom {
-				patterns = []string{r.Pattern}
-			}
-			for _, pattern := range patterns {
-				values = append(values, EscapeCollectorDollar(pattern))
-			}
-			if r.Data == LogDataSecret && len(keys) == 0 {
-				keys = append(keys, EscapeCollectorDollar(logSecretKeyPattern))
-			}
-		}
-	}
+}
 
-	processors := filterProcessor("filter/logs", "logs", "log_record", drops)
-	if len(samples) > 0 {
-		// The sampler can only read its percentage and its random number from attributes. Those
-		// that a log already has are put aside, because they would change the decision.
-		// The rules are decided before that, on the log as it came.
-		mark := append([]string{`delete_key(log.cache, "percent")`}, samples...)
-		var unmark []string
-		for _, key := range logSampleKeys {
-			attribute := fmt.Sprintf("log.attributes[%q]", key)
-			saved := fmt.Sprintf("log.attributes[%q]", logSampleSaved+key)
-			remove := fmt.Sprintf("delete_key(log.attributes, %q)", key)
-			mark = append(mark, fmt.Sprintf("set(%s, %s) where %[2]s != nil", saved, attribute), remove)
-			unmark = append(unmark, remove,
-				fmt.Sprintf("set(%s, %s) where %[2]s != nil", attribute, saved),
-				fmt.Sprintf("delete_key(log.attributes, %q)", logSampleSaved+key))
-		}
-		mark = append(mark, fmt.Sprintf("set(log.attributes[%q], UUID())", logSampleID))
-		mark = append(mark, fmt.Sprintf(`set(log.attributes[%q], log.cache["percent"]) where log.cache["percent"] != nil`, logSamplePercent))
-		processors = append(processors, transformProcessor("transform/logs_sample", "log_statements", mark)...)
-		processors = append(processors, NamedProcessor{Name: "probabilistic_sampler/logs", Config: map[string]any{
-			"sampling_percentage": 100,
-			"attribute_source":    "record",
-			"from_attribute":      logSampleID,
-			"sampling_priority":   logSamplePercent,
-			"fail_closed":         false,
-		}})
-		redactions = append(unmark, redactions...)
+// LogRuleProcessors returns the collector processors that run the rules in their order.
+func LogRuleProcessors(rules []LogProcessingRule) []NamedProcessor {
+	var processors []NamedProcessor
+	var statements []string
+	flush := func() {
+		processors = append(processors, transformProcessor("transform/logs", "log_statements", statements)...)
+		statements = nil
 	}
-	processors = append(processors, transformProcessor("transform/logs", "log_statements", redactions)...)
-	if len(values) > 0 {
-		config := map[string]any{"allow_all_keys": true, "blocked_values": values, "redact_all_types": true, "summary": "silent"}
-		if len(keys) > 0 {
-			config["blocked_key_patterns"] = keys
+	for _, run := range inRuns(rules, logRuleKind) {
+		switch logRuleKind(run[0]) {
+		case LogRuleDrop:
+			flush()
+			conditions := make([]string, len(run))
+			for i, r := range run {
+				conditions[i] = EscapeCollectorDollar(logCondition(r, ""))
+				if r.Type == LogRuleKeep {
+					conditions[i] = "not (" + conditions[i] + ")"
+				}
+			}
+			processors = append(processors, filterProcessor("filter/logs", "logs", "log_record", conditions)...)
+		case LogRuleSample:
+			flush()
+			var sampler []NamedProcessor
+			sampler, statements = logSampler(run)
+			processors = append(processors, sampler...)
+		case LogRuleHideData:
+			flush()
+			processors = append(processors, logRedaction(run))
+		default:
+			for _, r := range run {
+				statements = append(statements, logEdits(r)...)
+			}
 		}
-		processors = append(processors, NamedProcessor{Name: "redaction/logs", Config: config})
 	}
-	return processors
+	flush()
+	return numberProcessors(processors)
+}
+
+func logEdits(r LogProcessingRule) []string {
+	scope := logCondition(r, "log.")
+	attribute := fmt.Sprintf("log.attributes[%q]", r.Key)
+	exists := attribute + " != nil"
+	remove := fmt.Sprintf("delete_key(log.attributes, %q)", r.Key)
+	source := attribute
+	if r.Key == "" {
+		source = "log.body"
+	}
+	// The condition is part of the first statement only, because what was read can change it.
+	read := func(text, pattern string) []string {
+		return []string{
+			`delete_matching_keys(log.cache, ".*")`,
+			ruleStatement(fmt.Sprintf(`merge_maps(log.cache, %s, "upsert")`, text),
+				fmt.Sprintf("IsString(%s)", source), fmt.Sprintf("IsMatch(%s, %q)", source, pattern), scope),
+			"flatten(log.cache)",
+			`merge_maps(log.attributes, log.cache, "upsert")`,
+		}
+	}
+	switch r.Type {
+	case LogRuleRedactAttribute:
+		return []string{ruleStatement(fmt.Sprintf("set(%s, %q)", attribute, "[REDACTED]"), exists, scope)}
+	case LogRuleSetAttribute:
+		return []string{ruleStatement(fmt.Sprintf("set(%s, %q)", attribute, r.Value), scope)}
+	case LogRuleRemoveAttribute:
+		return []string{ruleStatement(remove, scope)}
+	case LogRuleRenameAttribute:
+		if r.Key == r.Target {
+			return nil
+		}
+		// The cache carries the value, because the condition can be on the attribute itself.
+		return []string{
+			`delete_matching_keys(log.cache, ".*")`,
+			ruleStatement(fmt.Sprintf(`set(log.cache["value"], %s)`, attribute), exists, scope),
+			ruleStatement(remove, `log.cache["value"] != nil`),
+			ruleStatement(fmt.Sprintf(`set(log.attributes[%q], log.cache["value"])`, r.Target), `log.cache["value"] != nil`),
+		}
+	case LogRuleParseJSON:
+		return read(fmt.Sprintf("ParseJSON(%s)", source), logJSONPattern)
+	case LogRuleParseRegex:
+		return read(fmt.Sprintf("ExtractPatterns(%s, %q)", source, r.Pattern), r.Pattern)
+	}
+	return nil
+}
+
+// logSampler also returns the statements that must run after it. The sampler can only read its
+// percentage and its random number from attributes. Those that a log already has are put aside,
+// because they would change the decision.
+func logSampler(rules []LogProcessingRule) ([]NamedProcessor, []string) {
+	// The rules are decided before that, on the log as it came.
+	percent := `log.cache["percent"]`
+	mark := []string{`delete_key(log.cache, "percent")`}
+	for _, r := range rules {
+		mark = append(mark, ruleStatement(fmt.Sprintf("set(%s, Double(%q))", percent, fmt.Sprint(r.SamplePercent)), percent+" == nil", logCondition(r, "log.")))
+	}
+	var unmark []string
+	for _, key := range logSampleKeys {
+		attribute := fmt.Sprintf("log.attributes[%q]", key)
+		saved := fmt.Sprintf("log.attributes[%q]", logSampleSaved+key)
+		remove := fmt.Sprintf("delete_key(log.attributes, %q)", key)
+		mark = append(mark, fmt.Sprintf("set(%s, %s) where %[2]s != nil", saved, attribute), remove)
+		unmark = append(unmark, remove,
+			fmt.Sprintf("set(%s, %s) where %[2]s != nil", attribute, saved),
+			fmt.Sprintf("delete_key(log.attributes, %q)", logSampleSaved+key))
+	}
+	mark = append(mark, fmt.Sprintf("set(log.attributes[%q], UUID())", logSampleID))
+	mark = append(mark, fmt.Sprintf("set(log.attributes[%q], %s) where %[2]s != nil", logSamplePercent, percent))
+	return append(transformProcessor("transform/logs_sample", "log_statements", mark), NamedProcessor{Name: "probabilistic_sampler/logs", Config: map[string]any{
+		"sampling_percentage": 100,
+		"attribute_source":    "record",
+		"from_attribute":      logSampleID,
+		"sampling_priority":   logSamplePercent,
+		"fail_closed":         false,
+	}}), unmark
+}
+
+func logRedaction(rules []LogProcessingRule) NamedProcessor {
+	var values []string
+	config := map[string]any{"allow_all_keys": true, "redact_all_types": true, "summary": "silent"}
+	for _, r := range rules {
+		patterns := logDataPatterns[r.Data]
+		if r.Data == LogDataCustom {
+			patterns = []string{r.Pattern}
+		}
+		for _, pattern := range patterns {
+			values = append(values, EscapeCollectorDollar(pattern))
+		}
+		if r.Data == LogDataSecret {
+			config["blocked_key_patterns"] = []string{EscapeCollectorDollar(logSecretKeyPattern)}
+		}
+	}
+	config["blocked_values"] = values
+	return NamedProcessor{Name: "redaction/logs", Config: config}
+}
+
+// LogRulesCountable tells whether queries on stored logs can count what the rules drop. They
+// cannot when a rule looks at what an earlier one changed, or when logs are sampled twice.
+func LogRulesCountable(rules []LogProcessingRule) bool {
+	hidden, parsed, samples := false, false, 0
+	changed := map[string]bool{}
+	for _, run := range inRuns(rules, logRuleKind) {
+		for _, r := range run {
+			switch r.Type {
+			case LogRuleDrop, LogRuleKeep, LogRuleSample:
+				if hidden && (r.Service != "" || r.BodyMatch != "" || r.Attribute != "") ||
+					r.Attribute != "" && (parsed || changed[r.Attribute]) {
+					return false
+				}
+			case LogRuleHideData:
+				hidden = true
+			case LogRuleParseJSON, LogRuleParseRegex:
+				parsed = true
+			default:
+				changed[r.Key], changed[r.Target] = true, true
+			}
+		}
+		if run[0].Type == LogRuleSample {
+			samples++
+		}
+	}
+	return samples <= 1
 }
 
 // LogKeptQuery counts some of the logs that are left: Percent of those that match Filter. A
@@ -490,6 +726,14 @@ func LogKeptQueries(rules []LogProcessingRule) []LogKeptQuery {
 	}
 	count("", 100)
 	return queries
+}
+
+// DroppedFilter finds stored logs that a drop rule would drop. Empty for other rules.
+func (r LogProcessingRule) DroppedFilter() string {
+	if r.Type != LogRuleDrop {
+		return ""
+	}
+	return logFilter(r)
 }
 
 func logFilter(r LogProcessingRule) string {

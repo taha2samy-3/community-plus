@@ -6,6 +6,7 @@ import {
 	LogProcessingRule,
 	LogSample,
 	previewLogsRules,
+	PreviewTarget,
 } from 'api/collectors';
 
 import { STATUS_WINDOWS } from '../../constants';
@@ -18,6 +19,7 @@ interface LogsPreviewProps {
 	rules: LogProcessingRule[];
 	/** Undefined for all clusters. */
 	clusters?: CollectorCluster[];
+	pipeline: PreviewTarget;
 }
 
 function formatLog({ body, attributes }: LogSample): string {
@@ -31,16 +33,25 @@ function summarize(
 	{ effect, diffs, beforeCount, droppedCount }: LogPreviewResponse,
 	window: string,
 ): string {
-	const changed = diffs.filter(({ changes }) => changes?.length).length;
-	const newest = `Of the newest ${beforeCount} logs, ${droppedCount} are dropped and ${changed} changed.`;
+	const changed = diffs.filter(
+		({ steps, dropped, older }) => !older && !dropped && steps?.length,
+	).length;
+	const newest = `Of the newest ${beforeCount} logs, ${droppedCount} dropped and ${changed} changed.`;
 	if (!effect) {
 		return newest;
 	}
 	const left = effect.total - effect.dropped;
-	return `${formatSampleCount(effect.total)} logs of the last ${window} become ${formatSampleCount(left)} (${effect.reductionPercent}% fewer). ${newest}`;
+	const how = effect.estimatedFrom
+		? ` This pipeline alone, estimated from the newest ${effect.estimatedFrom}.`
+		: ' This pipeline alone.';
+	return `${formatSampleCount(effect.total)} logs of the last ${window} become ${formatSampleCount(left)} (${effect.reductionPercent}% fewer).${how} ${newest}`;
 }
 
-function LogsPreview({ rules, clusters }: LogsPreviewProps): JSX.Element {
+function LogsPreview({
+	rules,
+	clusters,
+	pipeline,
+}: LogsPreviewProps): JSX.Element {
 	const [window, setWindow] = useState(STATUS_WINDOWS[0]);
 	const [service, setService] = useState('');
 	const [filter, setFilter] = useState('');
@@ -48,6 +59,7 @@ function LogsPreview({ rules, clusters }: LogsPreviewProps): JSX.Element {
 		window,
 		service: service.trim() || undefined,
 		filter: filter.trim() || undefined,
+		pipeline,
 		clusterIds: clusters?.map(({ id }) => id),
 		rules,
 	});
@@ -87,15 +99,17 @@ function LogsPreview({ rules, clusters }: LogsPreviewProps): JSX.Element {
 						result.effect?.reductionPercent ?? result.reductionPercent
 					}
 					notes={result.notes}
-					rows={result.diffs.map(({ before, after, dropped, reason, changes }) => ({
+					rows={result.diffs.map(({ before, after, dropped, steps, older }) => ({
 						before: [before.serviceName, before.severity, formatLog(before)]
 							.filter(Boolean)
 							.join(' '),
 						after: after ? formatLog(after) : '-',
 						dropped,
-						note: [reason, ...(changes ?? [])].filter(Boolean).join(', '),
+						steps: steps ?? [],
+						older,
 					}))}
 					yaml={result.generatedYaml}
+					target={pipeline.name ?? ''}
 				/>
 			)}
 		</>

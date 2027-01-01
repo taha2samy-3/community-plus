@@ -43,7 +43,7 @@ function PipelinesTab(): JSX.Element {
 						color="primary"
 						textOverflow="wrap"
 					>
-						Split and edit log fields in Logs → Pipelines
+						Pipelines in SigNoz, for every log
 					</Typography>
 				</AppLink>
 			</div>

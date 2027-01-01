@@ -1,6 +1,7 @@
 package collectorfleettypes
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
@@ -39,7 +40,7 @@ func TestCompileLogRules(t *testing.T) {
 }
 
 func TestHideLogData(t *testing.T) {
-	rules, err := compileLogRules([]LogProcessingRule{{Type: LogRuleHideData, Data: LogDataSecret}, {Type: LogRuleHideData, Data: LogDataCard}})
+	rules, _, err := planRules(DraftPipeline([]LogProcessingRule{{Type: LogRuleHideData, Data: LogDataSecret}, {Type: LogRuleHideData, Data: LogDataCard}}), compileLogRules)
 	require.NoError(t, err)
 	log := LogSample{Attributes: map[string]any{"card": 4111111111111111.0, "count": 7.0}, Resource: map[string]string{"db.password": "x", "k8s.cluster.name": "token=a"}}
 	for _, key := range []string{"token", "refresh_token", "client_secret", "clientSecret", "http.request.header.x-api-key", "user.password", "Authorization", "aws_secret_access_key"} {
@@ -48,7 +49,11 @@ func TestHideLogData(t *testing.T) {
 	for _, key := range []string{"input_tokens", "tokenizer", "author", "monkey"} {
 		log.Attributes[key] = "kept"
 	}
-	after, _ := hideLogData(log, rules)
+	hide := func(log LogSample) LogSample {
+		diff, _ := runLogRules(log, rules, 0)
+		return *diff.After
+	}
+	after := hide(log)
 	for key, value := range after.Attributes {
 		if log.Attributes[key] == "kept" || key == "count" {
 			assert.Equal(t, log.Attributes[key], value, key)
@@ -69,8 +74,7 @@ func TestHideLogData(t *testing.T) {
 		`Authorization: Basic dXNlcjpwYXNz`:   "****",
 		`used 5 tokens: fine`:                 `used 5 tokens: fine`,
 	} {
-		after, _ := hideLogData(LogSample{Body: text}, rules)
-		assert.Equal(t, want, after.Body)
+		assert.Equal(t, want, hide(LogSample{Body: text}).Body)
 	}
 }
 
@@ -83,8 +87,7 @@ func TestSimulateLogsPreview(t *testing.T) {
 		log("pay", 0, "no severity", nil),
 		log("web", 9, "GET /health", nil),
 		log("pay", 9, "paid by a@b.com with 4111 1111 1111 1111", map[string]any{"password": "hunter2", "ip": "10.0.0.7", "n": 1.0, "plan": "gold"}),
-	}, []LogProcessingRule{
-		// Dropping looks at the original text, whatever the order of the rules.
+	}, DraftPipeline([]LogProcessingRule{
 		{Type: LogRuleHideData, Data: LogDataEmail},
 		{Type: LogRuleHideData, Data: LogDataCard},
 		{Type: LogRuleHideData, Data: LogDataSecret},
@@ -92,7 +95,7 @@ func TestSimulateLogsPreview(t *testing.T) {
 		{Type: LogRuleRedactAttribute, Key: "plan", Service: "pay"},
 		{Type: LogRuleDrop, BelowSeverity: "INFO"},
 		{Type: LogRuleDrop, Service: "web", BodyMatch: "/health$"},
-	}, SampleSourceProvided)
+	}), SampleSourceProvided)
 	require.NoError(t, err)
 
 	assert.Equal(t, 2, resp.DroppedCount)
@@ -154,4 +157,68 @@ func TestLogKeptQueries(t *testing.T) {
 	assert.Equal(t, []LogKeptQuery{{Percent: 10}}, LogKeptQueries([]LogProcessingRule{
 		{Type: LogRuleSample, SamplePercent: 10}, {Type: LogRuleSample, SamplePercent: 50},
 	}), "the first sample rule takes every log")
+}
+
+func TestLogRules_RunInTheirOrder(t *testing.T) {
+	logs := []LogSample{
+		{Body: "GET /health status=200 a@b.com"},
+		{Body: `{"status":500,"user":{"mail":"a@b.com"},"tags":["x"]}`},
+	}
+	parse := LogProcessingRule{Type: LogRuleParseRegex, Pattern: `status=(?P<status>\d+)`}
+	json := LogProcessingRule{Type: LogRuleParseJSON}
+	dropOK := LogProcessingRule{Type: LogRuleDrop, AttributeCondition: AttributeCondition{Attribute: "status", AttributeMatch: "^200$"}}
+	hide := LogProcessingRule{Type: LogRuleHideData, Data: LogDataEmail}
+	dropMail := LogProcessingRule{Type: LogRuleDrop, BodyMatch: "a@b"}
+	for name, tc := range map[string]struct {
+		rules      []LogProcessingRule
+		dropped    []bool
+		processors []string
+		countable  bool
+	}{
+		"read, drop, hide": {[]LogProcessingRule{json, parse, dropOK, hide}, []bool{true, false}, []string{"transform/logs", "filter/logs", "redaction/logs"}, false},
+		"drop before read": {[]LogProcessingRule{dropOK, json, parse}, []bool{false, false}, []string{"filter/logs", "transform/logs"}, true},
+		"hide before drop": {[]LogProcessingRule{hide, dropMail}, []bool{false, false}, []string{"redaction/logs", "filter/logs"}, false},
+		"drop twice":       {[]LogProcessingRule{dropMail, hide, {Type: LogRuleDrop, BelowSeverity: "INFO"}}, []bool{true, true}, []string{"filter/logs", "redaction/logs", "filter/logs_2"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			resp, err := SimulateLogsPreview(logs, DraftPipeline(tc.rules), SampleSourceProvided)
+			require.NoError(t, err)
+			assert.Equal(t, tc.dropped, []bool{resp.Diffs[0].Dropped, resp.Diffs[1].Dropped})
+			var names []string
+			for _, processor := range LogRuleProcessors(tc.rules) {
+				names = append(names, processor.Name)
+			}
+			assert.Equal(t, tc.processors, names)
+			assert.Equal(t, tc.countable, LogRulesCountable(tc.rules))
+		})
+	}
+
+	resp, err := SimulateLogsPreview(logs[1:], DraftPipeline([]LogProcessingRule{json,
+		{Type: LogRuleRenameAttribute, Key: "user.mail", Target: "mail"}, {Type: LogRuleRemoveAttribute, Key: "tags.0"}, {Type: LogRuleSetAttribute, Key: "k", Value: "v"}}), SampleSourceProvided)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"status": 500.0, "mail": "a@b.com", "k": "v"}, resp.Diffs[0].After.Attributes)
+	assert.Equal(t, PreviewStep{Rule: 1, Text: "read status, tags.0, user.mail"}, resp.Diffs[0].Steps[0])
+
+	_, err = compileLogRules([]LogProcessingRule{{Type: LogRuleParseRegex, Pattern: `(\d+)`}})
+	assert.ErrorContains(t, err, "name the parts")
+}
+
+func TestLogRules_SampleOnceForEachGroup(t *testing.T) {
+	logs := make([]LogSample, 4000)
+	for i := range logs {
+		logs[i] = LogSample{Body: strconv.Itoa(i), Resource: map[string]string{clusterNameAttribute: "eu"}}
+	}
+	sample := func(percent float64) LogProcessingRule {
+		return LogProcessingRule{Type: LogRuleSample, SamplePercent: percent}
+	}
+	kept := func(pipelines []PreviewPipeline[LogProcessingRule]) float64 {
+		resp, err := SimulateLogsPreview(logs, pipelines, SampleSourceProvided)
+		require.NoError(t, err)
+		return float64(resp.AfterCount) / float64(len(logs))
+	}
+	assert.InDelta(t, 0.5, kept(DraftPipeline([]LogProcessingRule{sample(50), sample(10)})), 0.05)
+	assert.InDelta(t, 0.25, kept(DraftPipeline([]LogProcessingRule{sample(50), {Type: LogRuleSetAttribute, Key: "a"}, sample(50)})), 0.05)
+	running := DraftPipeline([]LogProcessingRule{sample(50)})
+	running[0].Done = func(cluster string, _ LogProcessingRule) bool { return cluster == "eu" }
+	assert.InDelta(t, 1, kept(running), 0, "the stored logs are the sample")
 }

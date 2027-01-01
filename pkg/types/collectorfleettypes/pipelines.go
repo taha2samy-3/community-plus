@@ -208,6 +208,48 @@ func SnapshotPipelines(pipelines []CollectorPipeline, clusterID valuer.UUID) map
 	return snapshot
 }
 
+// VersionPipeline is a pipeline as a config version has it.
+type VersionPipeline struct {
+	ID     string `json:"id"`
+	Signal string `json:"signal"`
+	Name   string `json:"name"`
+	Rules  string `json:"rules"`
+}
+
+func NewVersionPipelines(pipelines []CollectorPipeline, clusterID valuer.UUID) []VersionPipeline {
+	out := []VersionPipeline{}
+	for _, p := range pipelines {
+		if p.RunsIn(clusterID) {
+			out = append(out, VersionPipeline{ID: p.ID.StringValue(), Signal: p.Signal, Name: p.Name, Rules: p.Rules})
+		}
+	}
+	return out
+}
+
+func (p VersionPipeline) ClusterRules() (ClusterRules, error) {
+	var rules ClusterRules
+	err := CollectorPipeline{Signal: p.Signal, Name: p.Name, Rules: p.Rules}.addRules(&rules)
+	return rules, err
+}
+
+// RunningPipelines are the pipelines of the version that the collectors run. Versions from
+// before the rules were stored only have those that did not change since.
+func (r PipelineRollout) RunningPipelines() []VersionPipeline {
+	if r.Running == nil {
+		return nil
+	}
+	if r.Running.PipelineRules != nil {
+		return r.Running.PipelineRules
+	}
+	var out []VersionPipeline
+	for _, p := range r.Pipelines {
+		if _, revision, ok := snapshotEntry(r.Running, p.ID); ok && revision == p.Revision() {
+			out = append(out, VersionPipeline{ID: p.ID.StringValue(), Signal: p.Signal, Name: p.Name, Rules: p.Rules})
+		}
+	}
+	return out
+}
+
 func snapshotEntry(version *CollectorConfigVersion, id valuer.UUID) (int, string, bool) {
 	if version == nil {
 		return 0, "", false

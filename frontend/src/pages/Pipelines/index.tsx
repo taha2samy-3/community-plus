@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from 'react-query';
 import * as Sentry from '@sentry/react';
@@ -11,6 +11,7 @@ import PipelinePage from 'container/PipelinePage/Layouts/Pipeline';
 import { useNotifications } from 'hooks/useNotifications';
 import ErrorBoundaryFallback from 'pages/ErrorBoundaryFallback/ErrorBoundaryFallback';
 import SignalPipelines from 'pages/Settings/Collectors/components/PipelinesTab/SignalPipelines';
+import Text from 'pages/Settings/Collectors/components/Text';
 import { SuccessResponse } from 'types/api';
 import { Pipeline } from 'types/api/pipeline/def';
 
@@ -34,6 +35,7 @@ const pipelineRefetchInterval = (
 function Pipelines(): JSX.Element {
 	const { t } = useTranslation('common');
 	const { notifications } = useNotifications();
+	const [isEditing, setIsEditing] = useState(false);
 	const {
 		isLoading,
 		data: pipelineData,
@@ -53,18 +55,25 @@ function Pipelines(): JSX.Element {
 				key: 'pipelines',
 				label: `Pipelines`,
 				children: (
-					<PipelinePage
-						refetchPipelineLists={refetchPipelineLists}
-						pipelineData={pipelineData?.payload as Pipeline}
-					/>
-				),
-			},
-			{
-				key: 'collector-rules',
-				label: `Drop & Hide`,
-				children: (
-					<div className="pipeline-tabs-rules">
-						<SignalPipelines signal="logs" />
+					<div className="pipeline-tabs-list">
+						<SignalPipelines signal="logs" onEditingChange={setIsEditing} />
+						<section
+							className="pipeline-tabs-signoz"
+							hidden={isEditing}
+							data-testid="signoz-pipelines"
+						>
+							<Text strong color="main">
+								In SigNoz
+							</Text>
+							<Text>
+								These run next, on every log that reaches SigNoz. Changes start when you
+								save them.
+							</Text>
+							<PipelinePage
+								refetchPipelineLists={refetchPipelineLists}
+								pipelineData={pipelineData?.payload as Pipeline}
+							/>
+						</section>
 					</div>
 				),
 			},
@@ -76,7 +85,7 @@ function Pipelines(): JSX.Element {
 				),
 			},
 		],
-		[pipelineData?.payload, refetchPipelineLists],
+		[isEditing, pipelineData?.payload, refetchPipelineLists],
 	);
 
 	useEffect(() => {

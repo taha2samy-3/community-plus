@@ -33,13 +33,22 @@ import styles from '../../Collectors.module.scss';
 
 interface SignalPipelinesProps {
 	signal: PipelineSignal;
+	/** Lets a page hide what is beside the list while a pipeline is open. */
+	onEditingChange?: (isEditing: boolean) => void;
 }
 
 /** The saved rules of one signal, and what became of them in each cluster. */
-function SignalPipelines({ signal }: SignalPipelinesProps): JSX.Element {
+function SignalPipelines({
+	signal,
+	onEditingChange,
+}: SignalPipelinesProps): JSX.Element {
 	const { user } = useAppContext();
 	const isAdmin = user.role === USER_ROLES.ADMIN;
 	const [editing, setEditing] = useState<CollectorPipeline | 'new' | null>(null);
+	const edit = (next: CollectorPipeline | 'new' | null): void => {
+		setEditing(next);
+		onEditingChange?.(next !== null);
+	};
 	const [deleting, setDeleting] = useState<CollectorPipeline | null>(null);
 	const { data: clusters, error: clustersError } = useClusters();
 	const { data: pipelines, error: pipelinesError } = usePipelines(signal);
@@ -71,7 +80,7 @@ function SignalPipelines({ signal }: SignalPipelinesProps): JSX.Element {
 				pipeline={editing === 'new' ? null : editing}
 				clusters={clusters}
 				isAdmin={isAdmin}
-				onClose={(): void => setEditing(null)}
+				onClose={(): void => edit(null)}
 			/>
 		);
 	}
@@ -88,7 +97,7 @@ function SignalPipelines({ signal }: SignalPipelinesProps): JSX.Element {
 			color="primary"
 			size="sm"
 			prefix={isAdmin ? <Plus size={14} /> : undefined}
-			onClick={(): void => setEditing('new')}
+			onClick={(): void => edit('new')}
 			testId="add-pipeline"
 		>
 			{isAdmin ? 'Add pipeline' : 'Try rules'}
@@ -114,10 +123,15 @@ function SignalPipelines({ signal }: SignalPipelinesProps): JSX.Element {
 				</Text>
 			)}
 			{signal === 'logs' && (
-				<Text>
-					These rules run in the collectors of your clusters, before logs are sent.
-					Logs that reach SigNoz without these collectors are not changed.
-				</Text>
+				<div className={styles.section}>
+					<Text strong color="main">
+						In your clusters
+					</Text>
+					<Text>
+						These run first, in your collectors, before logs are sent. Changes start
+						when you apply them to a cluster.
+					</Text>
+				</div>
 			)}
 			{pipelines.length === 0 ? (
 				<EmptyState
@@ -161,7 +175,7 @@ function SignalPipelines({ signal }: SignalPipelinesProps): JSX.Element {
 										isAdmin={isAdmin}
 										isMoving={isMoving}
 										onMove={(by): void => move(index, by)}
-										onOpen={(): void => setEditing(pipeline)}
+										onOpen={(): void => edit(pipeline)}
 										onDelete={(): void => setDeleting(pipeline)}
 									/>
 								))}

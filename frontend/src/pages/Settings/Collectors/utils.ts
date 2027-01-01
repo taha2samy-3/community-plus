@@ -405,7 +405,16 @@ export function toTraceRule(
 }
 
 export function toLogRule(draft: RuleDraft<LogRuleType>): LogProcessingRule {
-	const { service, bodyMatch, belowSeverity, data, pattern, key } = draft.values;
+	const {
+		service,
+		bodyMatch,
+		belowSeverity,
+		data,
+		pattern,
+		key,
+		target,
+		value,
+	} = draft.values;
 	const rule = {
 		type: draft.type,
 		service,
@@ -422,10 +431,11 @@ export function toLogRule(draft: RuleDraft<LogRuleType>): LogProcessingRule {
 				data,
 				pattern: data === 'custom' ? pattern : undefined,
 			};
-		case 'redact_attribute':
-			return { ...rule, key };
-		default:
+		case 'drop_log':
+		case 'keep_log':
 			return rule;
+		default:
+			return { ...rule, key, target, value, pattern };
 	}
 }
 

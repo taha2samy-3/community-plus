@@ -14,8 +14,7 @@ Both run in a collector, but they answer different questions, often for differen
 | Place | Contains | Status |
 |---|---|---|
 | **Settings → Collectors** | Sources, Clusters, Secrets | In progress |
-| **Logs → Pipelines** | Parsing and editing logs | Exists, stays where it is |
-| **Logs → Pipelines → Drop & Hide** | Dropping, sampling and hiding data in logs in the collectors, with templates, a preview and the effect on all logs | Exists, also in **Settings → Collectors → Pipelines** |
+| **Logs → Pipelines** | One page for what changes logs. First the pipelines in your clusters: parse, edit, drop, sample and hide, in the order you set, with a preview of each step. Below them the pipelines in SigNoz, for every log that arrives | Exists, the first part also in **Settings → Collectors → Pipelines** |
 | **Metrics → Pipelines**, **Traces → Pipelines** | Dropping and editing metrics and spans in the collectors, with a preview and the result in each cluster | Exists, also in **Settings → Collectors → Pipelines** |
 | **Metrics → Volume Control** | Reducing the volume of metrics | UI page exists; its Community backend (`pkg/modules/metricreductionrule`) returns an enterprise-only error |
 
@@ -158,7 +157,7 @@ Later source types: host metrics, Kubernetes, PostgreSQL, MySQL, Redis, logs (se
 | Keep a share of traces | `probabilistic_sampler` |
 | Keep errors and slow traces, and a share of the rest | `tail_sampling` |
 
-Rules have an order that can be changed by dragging, and each rule can be paused.
+Rules run from top to bottom, in an order that can be changed, and each rule can be paused.
 
 `tail_sampling` needs all spans of a trace in one collector. Offer it only for clusters with one collector, until routing by trace ID exists.
 

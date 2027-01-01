@@ -280,9 +280,20 @@ describe('SignalPipelines', () => {
 					before: log,
 					after: { ...log, body: 'paid by ****' },
 					dropped: false,
-					changes: ['hid email in the text'],
+					steps: [{ pipeline: 'first', rule: 3, text: 'hid email in the text' }],
 				},
-				{ before: log, dropped: true, reason: 'not in the sample of 10%' },
+				{
+					before: log,
+					dropped: true,
+					steps: [
+						{
+							pipeline: 'Keep errors and 10% of the rest',
+							rule: 1,
+							text: 'not in the sample of 10%',
+							dropped: true,
+						},
+					],
+				},
 			],
 		});
 		render(<SignalPipelines signal="logs" />, undefined, {
@@ -297,11 +308,19 @@ describe('SignalPipelines', () => {
 		await user.click(screen.getByTestId('preview-run'));
 
 		expect(await screen.findByTestId('preview-summary')).toHaveTextContent(
-			'12,000 logs of the last 15m become 3,000 (75% fewer). Of the newest 2 logs, 1 are dropped and 1 changed.',
+			'12,000 logs of the last 15m become 3,000 (75% fewer). This pipeline alone. Of the newest 2 logs, 1 dropped and 1 changed.',
 		);
 		expect(screen.getByText('paid by ****')).toBeInTheDocument();
+		expect(
+			screen.getAllByRole('listitem').map((e) => e.textContent),
+		).toStrictEqual(
+			expect.arrayContaining([
+				'first, rule 3: hid email in the text',
+				'Rule 1: not in the sample of 10%',
+			]),
+		);
 
-		await user.click(screen.getAllByLabelText('Remove rule')[1]);
+		await user.click(screen.getByLabelText('Remove rule 2'));
 		await user.click(screen.getByTestId('collectors-form-submit'));
 		await waitFor(() =>
 			expect(api.createPipeline.mock.calls[0][0]).toMatchObject({
@@ -312,6 +331,35 @@ describe('SignalPipelines', () => {
 				],
 			}),
 		);
+	});
+
+	it('runs the rules in the order that the user sets', async () => {
+		const first = { type: 'drop_log' as const, bodyMatch: 'health' };
+		const second = { type: 'remove_attribute' as const, attribute: 'token' };
+		api.listPipelines.mockResolvedValue([
+			{ ...pipeline, signal: 'logs', logRules: [first, second] },
+		]);
+		const onEditingChange = jest.fn();
+		render(
+			<SignalPipelines signal="logs" onEditingChange={onEditingChange} />,
+			undefined,
+			{ role: USER_ROLES.ADMIN },
+		);
+
+		await user.click(await screen.findByTestId('pipeline-open-no-pods'));
+		expect(onEditingChange).toHaveBeenLastCalledWith(true);
+		await user.click(screen.getByLabelText('Move rule 1 up'));
+		await user.click(screen.getByLabelText('Move rule 2 up'));
+		await user.click(screen.getByTestId('preview-run'));
+
+		await waitFor(() =>
+			expect(api.previewLogsRules.mock.calls[0][0]).toMatchObject({
+				pipeline: { id: 'p1', name: 'no-pods' },
+				rules: [second, first],
+			}),
+		);
+		await user.click(screen.getByText('Cancel'));
+		expect(onEditingChange).toHaveBeenLastCalledWith(false);
 	});
 
 	it('lets a viewer look and try, but not change', async () => {

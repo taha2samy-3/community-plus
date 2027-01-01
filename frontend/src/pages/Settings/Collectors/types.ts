@@ -99,6 +99,8 @@ export interface UseRuleDraftsReturn<TType extends string> {
 	add: (type: TType) => void;
 	change: (rule: RuleDraft<TType>) => void;
 	remove: (id: number) => void;
+	/** Swaps the rule with the one `by` places further. */
+	move: (index: number, by: number) => void;
 	replace: (rules: Omit<RuleDraft<TType>, 'id'>[]) => void;
 }
 
