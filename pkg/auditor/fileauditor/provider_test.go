@@ -19,10 +19,11 @@ import (
 	"github.com/SigNoz/signoz/pkg/valuer"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/collector/pdata/plog"
 	oteltrace "go.opentelemetry.io/otel/trace"
 )
 
-func TestFileAuditor_WritesNDJSON(t *testing.T) {
+func TestFileAuditor_WritesOTLPJSONLines(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit", "events.jsonl")
 	cfg := auditor.Config{
 		Provider:      "file",
@@ -68,11 +69,30 @@ func TestFileAuditor_WritesNDJSON(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 	require.Len(t, lines, 1)
 
-	var rec fileRecord
-	require.NoError(t, json.Unmarshal([]byte(lines[0]), &rec))
-	assert.Equal(t, "signoz.audit.delete", rec.EventName)
-	assert.Equal(t, "INFO", rec.SeverityText)
-	assert.Equal(t, "ops@example.com", rec.Attributes["signoz.principal.email"])
-	assert.Equal(t, "rule", rec.Resource["signoz.resource.kind"])
-	assert.Equal(t, "r1", rec.Resource["signoz.resource.id"])
+	var raw map[string]any
+	require.NoError(t, json.Unmarshal([]byte(lines[0]), &raw))
+	require.Contains(t, raw, "resourceLogs")
+
+	var unmarshaler plog.JSONUnmarshaler
+	logs, err := unmarshaler.UnmarshalLogs([]byte(lines[0]))
+	require.NoError(t, err)
+	require.Equal(t, 1, logs.LogRecordCount())
+
+	rl := logs.ResourceLogs().At(0)
+	svcName, ok := rl.Resource().Attributes().Get("service.name")
+	require.True(t, ok)
+	assert.Equal(t, "signoz", svcName.Str())
+	resKind, ok := rl.Resource().Attributes().Get("signoz.resource.kind")
+	require.True(t, ok)
+	assert.Equal(t, "rule", resKind.Str())
+
+	sl := rl.ScopeLogs().At(0)
+	assert.Equal(t, "signoz.audit", sl.Scope().Name())
+
+	lr := sl.LogRecords().At(0)
+	assert.Equal(t, "signoz.audit.delete", lr.EventName())
+	assert.Equal(t, "INFO", lr.SeverityText())
+	email, ok := lr.Attributes().Get("signoz.principal.email")
+	require.True(t, ok)
+	assert.Equal(t, "ops@example.com", email.Str())
 }

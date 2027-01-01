@@ -2,11 +2,9 @@ package fileauditor
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"sync"
-	"time"
 
 	"github.com/SigNoz/signoz/pkg/auditor"
 	"github.com/SigNoz/signoz/pkg/auditor/auditorserver"
@@ -14,9 +12,12 @@ import (
 	"github.com/SigNoz/signoz/pkg/factory"
 	"github.com/SigNoz/signoz/pkg/types/audittypes"
 	"github.com/SigNoz/signoz/pkg/version"
-	"go.opentelemetry.io/collector/pdata/pcommon"
 	"go.opentelemetry.io/collector/pdata/plog"
-	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
+)
+
+const (
+	serviceName    = "signoz"
+	auditScopeName = "signoz.audit"
 )
 
 type provider struct {
@@ -28,24 +29,12 @@ type provider struct {
 	file *os.File
 }
 
-type fileRecord struct {
-	Timestamp      string         `json:"timestamp"`
-	EventName      string         `json:"event_name"`
-	SeverityText   string         `json:"severity_text"`
-	SeverityNumber int32          `json:"severity_number"`
-	TraceID        string         `json:"trace_id,omitempty"`
-	SpanID         string         `json:"span_id,omitempty"`
-	Body           string         `json:"body"`
-	Attributes     map[string]any `json:"attributes"`
-	Resource       map[string]any `json:"resource"`
-}
-
-// NewFactory returns a provider factory that appends NDJSON audit events to a local file.
+// NewFactory returns a provider factory that appends OTLP JSON audit batches to a local file.
 func NewFactory() factory.ProviderFactory[auditor.Auditor, auditor.Config] {
 	return factory.NewProviderFactory(factory.MustNewName("file"), New)
 }
 
-// New constructs a file-backed auditor writing one JSON object per line.
+// New constructs a file-backed auditor writing one OTLP JSON batch per line.
 func New(_ context.Context, providerSettings factory.ProviderSettings, config auditor.Config) (auditor.Auditor, error) {
 	if config.File.Path == "" {
 		return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "auditor::file::path must be set")
@@ -111,58 +100,20 @@ func (p *provider) export(_ context.Context, events []audittypes.AuditEvent) err
 		return nil
 	}
 
-	var buf []byte
-	for _, event := range events {
-		ts := event.Timestamp
-		if ts.IsZero() {
-			ts = time.Now().UTC()
-		}
-
-		lr := plog.NewLogRecord()
-		event.ToLogRecord(lr)
-
-		resAttrs := pcommon.NewMap()
-		resAttrs.PutStr(string(semconv.ServiceNameKey), "signoz")
-		if p.serviceVersion != "" {
-			resAttrs.PutStr(string(semconv.ServiceVersionKey), p.serviceVersion)
-		}
-		if event.ResourceAttributes.Resource != nil {
-			event.ResourceAttributes.Put(event.PrincipalAttributes.PrincipalOrgID, resAttrs)
-		}
-
-		traceID := ""
-		if event.TraceID.IsValid() {
-			traceID = event.TraceID.String()
-		}
-		spanID := ""
-		if event.SpanID.IsValid() {
-			spanID = event.SpanID.String()
-		}
-
-		line, err := json.Marshal(fileRecord{
-			Timestamp:      ts.UTC().Format(time.RFC3339Nano),
-			EventName:      event.EventName.String(),
-			SeverityText:   lr.SeverityText(),
-			SeverityNumber: int32(lr.SeverityNumber()),
-			TraceID:        traceID,
-			SpanID:         spanID,
-			Body:           event.Body,
-			Attributes:     lr.Attributes().AsRaw(),
-			Resource:       resAttrs.AsRaw(),
-		})
-		if err != nil {
-			return errors.WrapInternalf(err, auditor.ErrCodeAuditExportFailed, "failed to marshal audit record")
-		}
-		buf = append(buf, line...)
-		buf = append(buf, '\n')
+	logs := audittypes.NewPLogsFromAuditEvents(events, serviceName, p.serviceVersion, auditScopeName)
+	var marshaler plog.JSONMarshaler
+	line, err := marshaler.MarshalLogs(logs)
+	if err != nil {
+		return errors.WrapInternalf(err, auditor.ErrCodeAuditExportFailed, "failed to marshal OTLP JSON audit batch")
 	}
+	line = append(line, '\n')
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.file == nil {
 		return errors.NewInternalf(auditor.ErrCodeAuditExportFailed, "audit log file is closed")
 	}
-	if _, err := p.file.Write(buf); err != nil {
+	if _, err := p.file.Write(line); err != nil {
 		return errors.WrapInternalf(err, auditor.ErrCodeAuditExportFailed, "failed to write audit records")
 	}
 	return nil
