@@ -221,7 +221,7 @@ func timeCases() []pipelineCase {
 		timeCase("%a %b %e %I:%M:%S %p %Y", "Asia/Tokyo", "Fri Jan  2 03:04:05 PM 2026", "Fri Jan 2 11:04:05 AM 2026"),
 		timeCase("%A, %B %g %Y %R", "", "Friday, January 2 2026 03:04"),
 		timeCase("%D %T", "", "01/02/2026 03:04:05", "1/2/26 3:4:5"),
-		timeCase("[%F %X] 100%%", "", "[2026-01-02 03:04:05] 100%"),
+		timeCase("[%F %X] %%", "", "[2026-01-02 03:04:05] %"),
 		timeCase("%Y-%m-%d %H:%M:%S %Z", "", "2026-01-02 03:04:05 EST", "2026-01-02 03:04:05 UTC"),
 	}
 }

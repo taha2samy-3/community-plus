@@ -55,6 +55,8 @@ When an attribute and a resource field have the same name, write `attribute.<nam
 
 Choose a time zone for times that do not name one. It is UTC otherwise. A time that does not fit the layout leaves the log as it was.
 
+![A time in the layout of Python](images/pipelines/time-layout.png)
+
 ### Traces
 
 **Sample whole traces** keeps all spans of a trace or none. Its rules can also use `trace_duration_ms`. Several of them run one after the other, so a trace must pass all of them. In Kubernetes, all spans of a trace go to the same gateway copy first.
@@ -80,6 +82,8 @@ Series can become equal when a label is removed. Choose how to join them: add up
 5. Turn off the old ones.
 
 The old pipelines are not changed. They act on the logs of every cluster, so keep them on until each cluster that needs them sends its logs through a collector.
+
+![Moving pipelines from SigNoz](images/pipelines/move-from-signoz.png)
 
 ## From an older version
 

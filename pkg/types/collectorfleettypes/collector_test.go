@@ -33,6 +33,13 @@ import (
 
 const collectorCasePort = 14400
 
+func TestPipelineCases_Compile(t *testing.T) {
+	for _, tc := range pipelineCases {
+		_, err := compilePipeline(tc.signal, "case", tc.spec)
+		require.NoError(t, err, tc.name)
+	}
+}
+
 // TestPreview_MatchesTheCollector sends the same data through a real collector. It needs Docker
 // and SIGNOZ_TEST_COLLECTOR_IMAGE.
 func TestPreview_MatchesTheCollector(t *testing.T) {
