@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
+	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 )
 
@@ -275,14 +276,15 @@ func TestSend(t *testing.T) {
 		status int
 		err    string
 	}{
-		{name: "CountsOnlyItsOwnRecords", counts: []string{"500", "504", "510"}, status: http.StatusOK},
-		{name: "LostRecords", counts: []string{"500", "504"}, status: http.StatusOK, err: "only 4 of 10 records were stored"},
+		{name: "CountsOnlyItsOwnRecords", counts: []string{"0", "4", "10"}, status: http.StatusOK},
+		{name: "LostRecords", counts: []string{"0", "4"}, status: http.StatusOK, err: "only 4 of 10 records were stored"},
 		{name: "FailedBatch", counts: []string{"0"}, status: http.StatusServiceUnavailable, err: "1 of 1 batches failed"},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			counts := testCase.counts
-			s := fakeClickHouse(t, func(string) (int, string) {
+			s := fakeClickHouse(t, func(sql string) (int, string) {
+				assert.Contains(t, sql, "distributed_logs_v2 WHERE startsWith(trace_id, '0000002a')")
 				count := counts[0]
 				if len(counts) > 1 {
 					counts = counts[1:]
@@ -293,7 +295,7 @@ func TestSend(t *testing.T) {
 				rw.WriteHeader(testCase.status)
 			}))
 			defer collector.Close()
-			s.otlp, s.patience = collector.URL, 300*time.Millisecond
+			s.otlp, s.patience, s.run = collector.URL, 300*time.Millisecond, 42
 
 			result, err := s.send("/v1/logs", "logs", batches)
 
@@ -335,4 +337,21 @@ func TestStoredSeed(t *testing.T) {
 
 func TestLogs_NoRecords(t *testing.T) {
 	assert.Empty(t, newSeeder().logs(0))
+}
+
+func TestSeed_MarksItsRecords(t *testing.T) {
+	s := newSeeder()
+	s.run = 42
+	spans, small, large := s.traces(3)
+	for _, resource := range spans[0].message.(*tracepb.TracesData).ResourceSpans {
+		for _, span := range resource.ScopeSpans[0].Spans {
+			assert.Equal(t, []byte{0, 0, 0, 42}, span.TraceId[:4])
+		}
+	}
+	assert.True(t, strings.HasPrefix(small, "0000002a"))
+	assert.True(t, strings.HasPrefix(large, "0000002a"))
+	for _, resource := range s.logs(10)[0].message.(*logspb.LogsData).ResourceLogs {
+		assert.Equal(t, []byte{0, 0, 0, 42}, resource.ScopeLogs[0].LogRecords[0].TraceId[:4])
+	}
+	assert.Contains(t, s.metrics(1)[0].message.(*metricspb.MetricsData).ResourceMetrics[0].Resource.String(), "bench-0000002a")
 }

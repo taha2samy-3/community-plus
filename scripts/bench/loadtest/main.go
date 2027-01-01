@@ -39,7 +39,9 @@ type manifest struct {
 	SmallTraceID string `json:"smallTraceId"`
 	LargeTraceID string `json:"largeTraceId"`
 	// Size is the requested number of traces, logs and pods.
-	Size      [3]int            `json:"size"`
+	Size [3]int `json:"size"`
+	// Run marks the records of the seed.
+	Run       uint32            `json:"run"`
 	Ingestion map[string]ingest `json:"ingestion"`
 }
 

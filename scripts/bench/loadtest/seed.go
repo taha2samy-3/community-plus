@@ -56,7 +56,9 @@ var (
 )
 
 type seeder struct {
-	rng        *rand.Rand
+	rng *rand.Rand
+	// run marks the records of this seed.
+	run        uint32
 	start, end time.Time
 	otlp       string
 	clickhouse string
@@ -86,6 +88,7 @@ func seed(args []string) error {
 	end := time.Now().Add(-5 * time.Minute).Truncate(time.Minute)
 	s := &seeder{
 		rng:        rand.New(rand.NewSource(1)),
+		run:        rand.Uint32(),
 		start:      end.Add(-window),
 		end:        end,
 		otlp:       *otlp,
@@ -100,7 +103,7 @@ func seed(args []string) error {
 	if err := s.checkEmpty(); err != nil {
 		return err
 	}
-	m := manifest{Size: size, StartMs: s.start.UnixMilli(), EndMs: end.UnixMilli(), Ingestion: map[string]ingest{}}
+	m := manifest{Size: size, Run: s.run, StartMs: s.start.UnixMilli(), EndMs: end.UnixMilli(), Ingestion: map[string]ingest{}}
 
 	spanBatches, small, large := s.traces(*traces)
 	m.SmallTraceID, m.LargeTraceID = small, large
@@ -113,7 +116,7 @@ func seed(args []string) error {
 		{"logs", "/v1/logs", s.logs(*logs)},
 		{"metrics", "/v1/metrics", s.metrics(*pods)},
 	} {
-		result, err := s.send(signal.path, tables[signal.name], signal.batches)
+		result, err := s.send(signal.path, signal.name, signal.batches)
 		if err != nil {
 			return fmt.Errorf("%s: %w", signal.name, err)
 		}
@@ -149,8 +152,8 @@ func (s *seeder) isStored(path string, size [3]int) bool {
 	if json.Unmarshal(raw, &m) != nil || m.Size != size {
 		return false
 	}
-	for signal, table := range tables {
-		stored, err := s.count(table)
+	for signal := range tables {
+		stored, err := s.count(signal, m.Run)
 		if err != nil || stored < m.Ingestion[signal].Sent {
 			return false
 		}
@@ -159,15 +162,15 @@ func (s *seeder) isStored(path string, size [3]int) bool {
 }
 
 // checkEmpty keeps the data of one seed apart from any other, which the queries of the
-// benchmark and the count of stored records cannot.
+// benchmark cannot.
 func (s *seeder) checkEmpty() error {
 	for _, signal := range []string{"traces", "logs"} {
-		stored, err := s.count(tables[signal])
+		text, err := s.query("SELECT count() FROM " + tables[signal])
 		if err != nil {
 			return err
 		}
-		if stored > 0 {
-			return fmt.Errorf("the storage already has %d rows of %s from another seed; remove it first: docker compose -f scripts/bench/stack/compose.yaml down -v", stored, signal)
+		if text != "0" {
+			return fmt.Errorf("the storage already has %s rows of %s from another seed; remove it first: docker compose -f scripts/bench/stack/compose.yaml down -v", text, signal)
 		}
 	}
 	return nil
@@ -175,14 +178,10 @@ func (s *seeder) checkEmpty() error {
 
 // send posts the batches and waits until ClickHouse has stored all records. It fails
 // when records are missing, because the results would describe other data.
-func (s *seeder) send(path, table string, batches []batch) (ingest, error) {
+func (s *seeder) send(path, signal string, batches []batch) (ingest, error) {
 	var result ingest
 	var failed atomic.Int64
 	queue := make(chan batch)
-	before, err := s.count(table)
-	if err != nil {
-		return result, err
-	}
 	started := time.Now()
 
 	var wg sync.WaitGroup
@@ -211,11 +210,11 @@ func (s *seeder) send(path, table string, batches []batch) (ingest, error) {
 
 	lastGrowth := time.Now()
 	for result.Stored < result.Sent && time.Since(lastGrowth) < s.patience {
-		stored, err := s.count(table)
+		stored, err := s.count(signal, s.run)
 		if err != nil {
 			return result, err
 		}
-		if stored -= before; stored > result.Stored {
+		if stored > result.Stored {
 			result.Stored, lastGrowth = stored, time.Now()
 			continue
 		}
@@ -261,8 +260,13 @@ func (s *seeder) post(path string, message proto.Message) error {
 	return err
 }
 
-func (s *seeder) count(table string) (int64, error) {
-	text, err := s.query("SELECT count() FROM " + table)
+// count returns the stored records of one seed. Others can arrive at the same time.
+func (s *seeder) count(signal string, run uint32) (int64, error) {
+	own := fmt.Sprintf("startsWith(trace_id, '%08x')", run)
+	if signal == "metrics" {
+		own = fmt.Sprintf("env = '%s'", environment(run))
+	}
+	text, err := s.query("SELECT count() FROM " + tables[signal] + " WHERE " + own)
 	if err != nil {
 		return 0, err
 	}
@@ -326,7 +330,7 @@ func (s *seeder) traces(n int) (batches []batch, small, large string) {
 		for _, service := range services {
 			if spans := byService[service]; len(spans) > 0 {
 				data.ResourceSpans = append(data.ResourceSpans, &tracepb.ResourceSpans{
-					Resource:   resource(service, 0),
+					Resource:   s.resource(service, 0),
 					ScopeSpans: []*tracepb.ScopeSpans{{Scope: scope(), Spans: spans}},
 				})
 			}
@@ -354,7 +358,7 @@ func (s *seeder) traces(n int) (batches []batch, small, large string) {
 
 // trace emits a call tree with the given number of spans and returns its ID.
 func (s *seeder) trace(size int, add func(string, *tracepb.Span)) string {
-	traceID := s.id(16)
+	traceID := s.traceID()
 	type node struct {
 		id      []byte
 		service int
@@ -453,7 +457,7 @@ func (s *seeder) logs(n int) (batches []batch) {
 				SeverityText:         level.text,
 				SeverityNumber:       level.number,
 				Body:                 &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: body}},
-				TraceId:              s.id(16),
+				TraceId:              s.traceID(),
 				SpanId:               s.id(8),
 				Attributes: []*commonpb.KeyValue{
 					str("http.route", routes[s.rng.Intn(len(routes))]),
@@ -466,7 +470,7 @@ func (s *seeder) logs(n int) (batches []batch) {
 		for _, service := range services {
 			if records := byService[service]; len(records) > 0 {
 				data.ResourceLogs = append(data.ResourceLogs, &logspb.ResourceLogs{
-					Resource:  resource(service, s.rng.Intn(5)),
+					Resource:  s.resource(service, s.rng.Intn(5)),
 					ScopeLogs: []*logspb.ScopeLogs{{Scope: scope(), LogRecords: records}},
 				})
 			}
@@ -511,7 +515,7 @@ func (s *seeder) metrics(pods int) (batches []batch) {
 		}
 
 		batches = append(batches, batch{&metricspb.MetricsData{ResourceMetrics: []*metricspb.ResourceMetrics{{
-			Resource: resource(service, pod),
+			Resource: s.resource(service, pod),
 			ScopeMetrics: []*metricspb.ScopeMetrics{{Scope: scope(), Metrics: []*metricspb.Metric{
 				{
 					Name: "bench.cpu.utilization",
@@ -540,10 +544,20 @@ func (s *seeder) id(size int) []byte {
 	return raw[:size]
 }
 
-func resource(service string, pod int) *resourcepb.Resource {
+func (s *seeder) traceID() []byte {
+	id := s.id(16)
+	binary.BigEndian.PutUint32(id, s.run)
+	return id
+}
+
+func environment(run uint32) string {
+	return fmt.Sprintf("bench-%08x", run)
+}
+
+func (s *seeder) resource(service string, pod int) *resourcepb.Resource {
 	return &resourcepb.Resource{Attributes: []*commonpb.KeyValue{
 		str("service.name", service),
-		str("deployment.environment", "bench"),
+		str("deployment.environment", environment(s.run)),
 		str("k8s.pod.name", service+"-"+strconv.Itoa(pod)),
 		str("k8s.namespace.name", "shop"),
 	}}
