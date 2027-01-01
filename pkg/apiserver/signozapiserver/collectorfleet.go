@@ -1,10 +1,13 @@
 package signozapiserver
 
 import (
+	"encoding/json"
 	"net/http"
 
 	"github.com/SigNoz/signoz/pkg/collectorfleet"
+	"github.com/SigNoz/signoz/pkg/errors"
 	"github.com/SigNoz/signoz/pkg/http/handler"
+	"github.com/SigNoz/signoz/pkg/querybuilder"
 	"github.com/SigNoz/signoz/pkg/types/authtypes"
 	"github.com/SigNoz/signoz/pkg/types/collectorfleettypes"
 	"github.com/SigNoz/signoz/pkg/types/coretypes"
@@ -431,7 +434,7 @@ func (provider *provider) addCollectorFleetRoutes(router *mux.Router) error {
 	}
 
 	if err := router.Handle("/api/v1/collectors/preview/metrics", handler.New(
-		provider.authzMiddleware.ViewAccess(provider.withCollectorYAMLVisibility(provider.collectorFleetHandler.PreviewMetricsRules)),
+		provider.authzMiddleware.CheckResources(provider.withCollectorYAMLVisibility(provider.collectorFleetHandler.PreviewMetricsRules), authtypes.SigNozAdminRoleName, authtypes.SigNozEditorRoleName, authtypes.SigNozViewerRoleName),
 		handler.OpenAPIDef{
 			ID:                  "PreviewCollectorMetricRules",
 			Tags:                []string{"collectors"},
@@ -445,12 +448,13 @@ func (provider *provider) addCollectorFleetRoutes(router *mux.Router) error {
 			ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusForbidden},
 			SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
 		},
+		previewAuthorization(querybuilder.PromQLResources),
 	)).Methods(http.MethodPost).GetError(); err != nil {
 		return err
 	}
 
 	if err := router.Handle("/api/v1/collectors/preview/logs", handler.New(
-		provider.authzMiddleware.ViewAccess(provider.withCollectorYAMLVisibility(provider.collectorFleetHandler.PreviewLogsRules)),
+		provider.authzMiddleware.CheckResources(provider.withCollectorYAMLVisibility(provider.collectorFleetHandler.PreviewLogsRules), authtypes.SigNozAdminRoleName, authtypes.SigNozEditorRoleName, authtypes.SigNozViewerRoleName),
 		handler.OpenAPIDef{
 			ID:                  "PreviewCollectorLogRules",
 			Tags:                []string{"collectors"},
@@ -464,12 +468,13 @@ func (provider *provider) addCollectorFleetRoutes(router *mux.Router) error {
 			ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusForbidden},
 			SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
 		},
+		previewAuthorization(logPreviewResources),
 	)).Methods(http.MethodPost).GetError(); err != nil {
 		return err
 	}
 
 	if err := router.Handle("/api/v1/collectors/preview/traces", handler.New(
-		provider.authzMiddleware.ViewAccess(provider.withCollectorYAMLVisibility(provider.collectorFleetHandler.PreviewTracesRules)),
+		provider.authzMiddleware.CheckResources(provider.withCollectorYAMLVisibility(provider.collectorFleetHandler.PreviewTracesRules), authtypes.SigNozAdminRoleName, authtypes.SigNozEditorRoleName, authtypes.SigNozViewerRoleName),
 		handler.OpenAPIDef{
 			ID:                  "PreviewCollectorTraceRules",
 			Tags:                []string{"collectors"},
@@ -483,6 +488,7 @@ func (provider *provider) addCollectorFleetRoutes(router *mux.Router) error {
 			ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusForbidden},
 			SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
 		},
+		previewAuthorization(tracePreviewResources),
 	)).Methods(http.MethodPost).GetError(); err != nil {
 		return err
 	}
@@ -558,4 +564,30 @@ func (provider *provider) addCollectorFleetRoutes(router *mux.Router) error {
 	}
 
 	return nil
+}
+
+// previewAuthorization asks for the same right as a query for the data that a preview reads.
+func previewAuthorization(resources coretypes.ResourceExtractor) handler.Option {
+	return handler.WithResourceDefs(handler.TelemetryResourceDef{
+		Verb:      coretypes.VerbRead,
+		Category:  coretypes.ActionCategoryDataAccess,
+		Selector:  querybuilder.TelemetrySelector,
+		Resources: resources,
+	})
+}
+
+func logPreviewResources(ec coretypes.ExtractorContext) ([]coretypes.ResourceWithID, error) {
+	var req collectorfleettypes.LogPreviewRequest
+	if err := json.Unmarshal(ec.RequestBody, &req); err != nil {
+		return nil, errors.WrapInvalidInputf(err, errors.CodeInvalidInput, "invalid request body")
+	}
+	return querybuilder.BuilderQueryResources(coretypes.ResourceTelemetryResourceLogs, req.FilterExpression())
+}
+
+func tracePreviewResources(ec coretypes.ExtractorContext) ([]coretypes.ResourceWithID, error) {
+	var req collectorfleettypes.TracePreviewRequest
+	if err := json.Unmarshal(ec.RequestBody, &req); err != nil {
+		return nil, errors.WrapInvalidInputf(err, errors.CodeInvalidInput, "invalid request body")
+	}
+	return querybuilder.BuilderQueryResources(coretypes.ResourceTelemetryResourceTraces, req.FilterExpression())
 }

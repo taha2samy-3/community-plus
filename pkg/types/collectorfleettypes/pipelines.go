@@ -131,8 +131,8 @@ func (p *CollectorPipeline) Set(req UpdatablePipeline) error {
 	if len(req.LogRules)+len(req.MetricRules)+len(req.TraceRules) > count {
 		return errors.NewInvalidInputf(errors.CodeInvalidInput, "a %s pipeline can only have rules for %s", p.Signal, p.Signal)
 	}
-	if count == 0 || count > maxPipelineRules {
-		return errors.NewInvalidInputf(errors.CodeInvalidInput, "a pipeline must have 1 to %d rules", maxPipelineRules)
+	if count == 0 {
+		return errors.NewInvalidInputf(errors.CodeInvalidInput, "a pipeline must have a rule")
 	}
 	encoded, err := json.Marshal(rules)
 	if err != nil {
@@ -146,6 +146,13 @@ func (p *CollectorPipeline) Set(req UpdatablePipeline) error {
 	p.ClusterIDs = []string{}
 	if !req.AllClusters {
 		p.ClusterIDs = append(p.ClusterIDs, req.ClusterIDs...)
+	}
+	return nil
+}
+
+func checkRuleCount(count int) error {
+	if count > maxPipelineRules {
+		return errors.NewInvalidInputf(errors.CodeInvalidInput, "a pipeline can have at most %d rules", maxPipelineRules)
 	}
 	return nil
 }

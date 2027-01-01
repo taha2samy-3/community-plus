@@ -78,7 +78,26 @@ const ATTRIBUTE_MATCH: RuleFieldDefinition[] = [
 		label: 'Where attribute',
 		placeholder: 'k8s.namespace.name',
 	},
-	{ name: 'attributeMatch', label: 'Has value (regex)', placeholder: '^test$' },
+	{
+		name: 'attributeMatch',
+		label: 'Has value (regex)',
+		placeholder: '^test$',
+		onlyWhen: { name: 'attribute' },
+	},
+	{
+		name: 'attributeMin',
+		label: 'Is at least',
+		placeholder: 'Any number',
+		kind: 'number',
+		onlyWhen: { name: 'attribute' },
+	},
+	{
+		name: 'attributeMax',
+		label: 'Is at most',
+		placeholder: 'Any number',
+		kind: 'number',
+		onlyWhen: { name: 'attribute' },
+	},
 ];
 const SPAN_MATCH: RuleFieldDefinition[] = [
 	{ name: 'service', label: 'Service', placeholder: 'payments' },

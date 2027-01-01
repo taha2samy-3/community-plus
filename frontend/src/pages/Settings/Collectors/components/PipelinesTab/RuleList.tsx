@@ -4,6 +4,7 @@ import { Button } from '@signozhq/ui/button';
 import { SelectField } from '@signozhq/ui/select';
 
 import type { RuleTypeDefinition, UseRuleDraftsReturn } from '../../types';
+import { isFieldShown } from '../../utils';
 import RuleField from './RuleField';
 
 import styles from '../../Collectors.module.scss';
@@ -52,10 +53,7 @@ function RuleList<TType extends string>({
 						/>
 						<div className={styles.ruleFields}>
 							{definition?.fields
-								.filter(
-									({ onlyWhen }) =>
-										!onlyWhen || rule.values[onlyWhen.name] === onlyWhen.value,
-								)
+								.filter((field) => isFieldShown(field, rule.values))
 								.map((field) => (
 									<RuleField
 										key={field.name}

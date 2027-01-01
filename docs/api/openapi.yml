@@ -3313,6 +3313,12 @@ components:
           type: string
         attributeMatch:
           type: string
+        attributeMax:
+          nullable: true
+          type: number
+        attributeMin:
+          nullable: true
+          type: number
         belowSeverity:
           type: string
         bodyMatch:
@@ -3738,6 +3744,12 @@ components:
           type: string
         attributeMatch:
           type: string
+        attributeMax:
+          nullable: true
+          type: number
+        attributeMin:
+          nullable: true
+          type: number
         keepErrors:
           type: boolean
         key:

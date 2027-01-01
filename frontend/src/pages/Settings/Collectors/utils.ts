@@ -1,4 +1,5 @@
 import type {
+	AttributeCondition,
 	CollectorCluster,
 	CollectorSource,
 	ConfigVersionState,
@@ -21,6 +22,7 @@ import { toAPIError } from 'utils/errorUtils';
 
 import type {
 	RuleDraft,
+	RuleFieldDefinition,
 	RuleTypeDefinition,
 	SourceFormValues,
 	SourceSummary,
@@ -348,6 +350,34 @@ export function summarizeRules<TType extends string>(
 	});
 }
 
+export function isFieldShown(
+	{ onlyWhen }: RuleFieldDefinition,
+	values: Record<string, string>,
+): boolean {
+	if (!onlyWhen) {
+		return true;
+	}
+	const value = values[onlyWhen.name];
+	return onlyWhen.value === undefined
+		? Boolean(value)
+		: value === onlyWhen.value;
+}
+
+function toAttributeCondition(
+	values: Record<string, string>,
+): AttributeCondition {
+	const { attribute, attributeMatch, attributeMin, attributeMax } = values;
+	if (!attribute) {
+		return {};
+	}
+	return {
+		attribute,
+		attributeMatch,
+		attributeMin: attributeMin ? Number(attributeMin) : undefined,
+		attributeMax: attributeMax ? Number(attributeMax) : undefined,
+	};
+}
+
 export function toMetricRule(
 	draft: RuleDraft<MetricRuleType>,
 ): MetricProcessingRule {
@@ -358,20 +388,10 @@ export function toMetricRule(
 export function toTraceRule(
 	draft: RuleDraft<TraceRuleType>,
 ): TraceProcessingRule {
-	const { service, nameMatch, attribute, attributeMatch, key, target, value } =
-		draft.values;
-	const rule = {
-		type: draft.type,
-		service,
-		nameMatch,
-		attribute,
-		attributeMatch,
-		key,
-		target,
-		value,
-	};
+	const { service, nameMatch, key, target, value } = draft.values;
+	const rule = { type: draft.type, service, nameMatch, key, target, value };
 	if (draft.type !== 'tail_sample') {
-		return rule;
+		return { ...rule, ...toAttributeCondition(draft.values) };
 	}
 	return {
 		...rule,
@@ -383,14 +403,12 @@ export function toTraceRule(
 
 export function toLogRule(draft: RuleDraft<LogRuleType>): LogProcessingRule {
 	const { service, bodyMatch, belowSeverity, data, pattern, key } = draft.values;
-	const { attribute, attributeMatch } = draft.values;
 	const rule = {
 		type: draft.type,
 		service,
 		bodyMatch,
 		belowSeverity,
-		attribute,
-		attributeMatch,
+		...toAttributeCondition(draft.values),
 	};
 	switch (draft.type) {
 		case 'sample_log':

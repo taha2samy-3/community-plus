@@ -62,7 +62,7 @@ func TestBuildClusterCollectorYAML_RunsThePipelinesOfTheCluster(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal([]byte(raw), &doc))
 	assert.Equal(t, []string{`IsMatch(name, "first")`, `IsMatch(name, "second")`}, doc.Processors["filter/metrics"].Metrics.Metric)
 	assert.Equal(t, []string{"memory_limiter", "filter/metrics", "resource/cluster", "batch"}, doc.Service.Pipelines["metrics"].Processors)
-	assert.Equal(t, []string{"memory_limiter", "filter/traces", "transform/traces", "tail_sampling", "resource/cluster", "batch"}, doc.Service.Pipelines["traces"].Processors)
+	assert.Equal(t, []string{"memory_limiter", "resource/cluster", "filter/traces", "transform/traces", "tail_sampling", "batch"}, doc.Service.Pipelines["traces"].Processors)
 	assert.Equal(t, []string{"memory_limiter", "resource/cluster", "batch"}, doc.Service.Pipelines["logs"].Processors)
 }
 

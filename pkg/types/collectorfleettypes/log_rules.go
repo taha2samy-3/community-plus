@@ -30,6 +30,7 @@ const (
 	logDataMask = "****"
 
 	logSampleID      = "signoz.sampling.id"
+	logSampleSaved   = "signoz.sampling.saved."
 	logSamplePercent = "signoz.sampling.percent"
 )
 
@@ -46,12 +47,16 @@ var logDataPatterns = map[string][]string{
 	LogDataSecret: {
 		`\beyJ[\w-]+\.[\w-]+\.[\w-]*`,
 		`(?i)\bbearer\s+[\w.~+/=-]+`,
-		`(?i)\b(?:password|passwd|secret|api[_-]?key|access[_-]?token)\b["']?\s*[:=]\s*["']?[^\s"',;&]+`,
+		`(?i)\bauthorization["']?\s*[:=]\s*["']?(?:[a-z]+\s+)?[^\s"',;&]+`,
+		`(?i)[\w.-]*(?:password|passwd|pwd|secret|token|(?:api|access|private)[_-]?key)["']?\s*[:=]\s*["']?[^\s"',;&]+`,
 	},
 }
 
 // In structured logs the name of a secret is a key, which the patterns for text do not see.
-const logSecretKeyPattern = `(?i)^(password|passwd|secret|api[_-]?key|access[_-]?token|authorization)$`
+const logSecretKeyPattern = `(?i)(?:^|[._-])(?:[a-z]*(?:password|passwd|pwd|secret|token|(?:api|access|private|secret)[_-]?key)|(?:proxy-)?authorization|credentials?)$`
+
+// The attributes that the sampler reads and writes.
+var logSampleKeys = []string{logSampleID, logSamplePercent, "sampling.randomness", "sampling.threshold"}
 
 type LogSample struct {
 	Timestamp      time.Time         `json:"timestamp"`
@@ -83,6 +88,11 @@ type LogPreviewRequest struct {
 	Filter  string              `json:"filter,omitempty"`
 	Logs    []LogSample         `json:"logs,omitempty"`
 	Rules   []LogProcessingRule `json:"rules"`
+}
+
+// FilterExpression chooses the stored logs that the preview reads.
+func (r LogPreviewRequest) FilterExpression() string {
+	return previewFilter(r.Service, r.Filter)
 }
 
 type LogSampleDiff struct {
@@ -122,6 +132,9 @@ type compiledLogRule struct {
 }
 
 func compileLogRules(rules []LogProcessingRule) ([]compiledLogRule, error) {
+	if err := checkRuleCount(len(rules)); err != nil {
+		return nil, err
+	}
 	out := make([]compiledLogRule, 0, len(rules))
 	for i, r := range rules {
 		invalid := func(format string, args ...any) error {
@@ -163,7 +176,7 @@ func compileLogRules(rules []LogProcessingRule) ([]compiledLogRule, error) {
 				return nil, invalid("samplePercent must be more than 0 and less than 100")
 			}
 		case LogRuleHideData:
-			if r.Service != "" || r.BodyMatch != "" || r.BelowSeverity != "" || r.Attribute != "" {
+			if r.Service != "" || r.BodyMatch != "" || r.BelowSeverity != "" || r.AttributeCondition != (AttributeCondition{}) {
 				return nil, invalid("data is hidden in all logs")
 			}
 			patterns, ok := logDataPatterns[r.Data]
@@ -273,7 +286,7 @@ func dropLog(log LogSample, rules []compiledLogRule, index int) (string, bool) {
 
 func hideLogData(log LogSample, rules []compiledLogRule) (LogSample, []string) {
 	var changes []string
-	log.Attributes = maps.Clone(log.Attributes)
+	log.Attributes, log.Resource = maps.Clone(log.Attributes), maps.Clone(log.Resource)
 	for _, c := range rules {
 		if c.rule.Type != LogRuleRedactAttribute || !c.matches(log) {
 			continue
@@ -287,27 +300,33 @@ func hideLogData(log LogSample, rules []compiledLogRule) (LogSample, []string) {
 		if c.rule.Type != LogRuleHideData {
 			continue
 		}
-		hide := func(text string) string {
+		hide := func(key, text string) string {
+			if key != "" && c.keyRe != nil && c.keyRe.MatchString(key) {
+				return logDataMask
+			}
 			for _, re := range c.dataRe {
 				text = re.ReplaceAllLiteralString(text, logDataMask)
 			}
 			return text
 		}
-		if body := hide(log.Body); body != log.Body {
+		if body := hide("", log.Body); body != log.Body {
 			log.Body = body
 			changes = append(changes, fmt.Sprintf("hid %s in the text", c.rule.Data))
 		}
 		for _, key := range slices.Sorted(maps.Keys(log.Attributes)) {
-			value, ok := log.Attributes[key].(string)
-			if !ok {
+			value := attributeText(log.Attributes[key])
+			if hidden := hide(key, value); hidden != value {
+				log.Attributes[key] = hidden
+				changes = append(changes, fmt.Sprintf("hid %s in %s", c.rule.Data, key))
+			}
+		}
+		for _, key := range slices.Sorted(maps.Keys(log.Resource)) {
+			if key == clusterNameAttribute {
 				continue
 			}
-			hidden := hide(value)
-			if c.keyRe != nil && c.keyRe.MatchString(key) {
-				hidden = logDataMask
-			}
-			if hidden != value {
-				log.Attributes[key] = hidden
+			value := log.Resource[key]
+			if hidden := hide(key, value); hidden != value {
+				log.Resource[key] = hidden
 				changes = append(changes, fmt.Sprintf("hid %s in %s", c.rule.Data, key))
 			}
 		}
@@ -380,8 +399,20 @@ func LogRuleProcessors(rules []LogProcessingRule) []NamedProcessor {
 
 	processors := filterProcessor("filter/logs", "logs", "log_record", drops)
 	if len(samples) > 0 {
-		// The sampler can only read its percentage and its random number from attributes.
-		mark := append([]string{fmt.Sprintf("set(log.attributes[%q], UUID())", logSampleID)}, samples...)
+		// The sampler can only read its percentage and its random number from attributes. Those
+		// that a log already has are put aside, because they would change the decision.
+		var mark, unmark []string
+		for _, key := range logSampleKeys {
+			attribute := fmt.Sprintf("log.attributes[%q]", key)
+			saved := fmt.Sprintf("log.attributes[%q]", logSampleSaved+key)
+			remove := fmt.Sprintf("delete_key(log.attributes, %q)", key)
+			mark = append(mark, fmt.Sprintf("set(%s, %s) where %[2]s != nil", saved, attribute), remove)
+			unmark = append(unmark, remove,
+				fmt.Sprintf("set(%s, %s) where %[2]s != nil", attribute, saved),
+				fmt.Sprintf("delete_key(log.attributes, %q)", logSampleSaved+key))
+		}
+		mark = append(mark, fmt.Sprintf("set(log.attributes[%q], UUID())", logSampleID))
+		mark = append(mark, samples...)
 		processors = append(processors, transformProcessor("transform/logs_sample", "log_statements", mark)...)
 		processors = append(processors, NamedProcessor{Name: "probabilistic_sampler/logs", Config: map[string]any{
 			"sampling_percentage": 100,
@@ -390,15 +421,11 @@ func LogRuleProcessors(rules []LogProcessingRule) []NamedProcessor {
 			"sampling_priority":   logSamplePercent,
 			"fail_closed":         false,
 		}})
-		unmark := make([]string, 0, 4)
-		for _, key := range []string{logSampleID, logSamplePercent, "sampling.randomness", "sampling.threshold"} {
-			unmark = append(unmark, fmt.Sprintf("delete_key(log.attributes, %q)", key))
-		}
 		redactions = append(unmark, redactions...)
 	}
 	processors = append(processors, transformProcessor("transform/logs", "log_statements", redactions)...)
 	if len(values) > 0 {
-		config := map[string]any{"allow_all_keys": true, "blocked_values": values, "summary": "silent"}
+		config := map[string]any{"allow_all_keys": true, "blocked_values": values, "redact_all_types": true, "ignored_keys": []string{clusterNameAttribute}, "summary": "silent"}
 		if len(keys) > 0 {
 			config["blocked_key_patterns"] = keys
 		}
@@ -407,56 +434,68 @@ func LogRuleProcessors(rules []LogProcessingRule) []NamedProcessor {
 	return processors
 }
 
-// LogKeptQuery is one part of the logs that are left: those that match Filter, of which
-// Percent are kept.
+// LogKeptQuery counts some of the logs that are left: Percent of those that match Filter. A
+// negative Percent takes away logs that another query counted.
 type LogKeptQuery struct {
 	Filter  string
 	Percent float64
 }
 
-// LogKeptQueries expresses the drop and sample rules as queries on stored logs. The parts do
-// not overlap. Empty when no rule drops logs.
+// LogKeptQueries expresses the drop and sample rules as queries on stored logs, whose results
+// add up. Empty when no rule drops logs. No filter negates a rule, because a missing value
+// makes a condition neither true nor false, and the query leaves such logs out.
 func LogKeptQueries(rules []LogProcessingRule) []LogKeptQuery {
-	var left []string
+	var keeps, gone []string
 	var samples []LogProcessingRule
 	for _, r := range rules {
 		switch r.Type {
 		case LogRuleDrop:
-			left = append(left, "NOT ("+logFilter(r)+")")
+			gone = append(gone, "("+logFilter(r)+")")
 		case LogRuleKeep:
-			left = append(left, "("+logFilter(r)+")")
+			keeps = append(keeps, "("+logFilter(r)+")")
 		case LogRuleSample:
 			samples = append(samples, r)
 		}
 	}
-	if len(left) == 0 && len(samples) == 0 {
+	if len(keeps)+len(gone)+len(samples) == 0 {
 		return nil
 	}
 	var queries []LogKeptQuery
+	count := func(filter string, percent float64) {
+		parts := slices.Clone(keeps)
+		if filter != "" {
+			parts = append(parts, filter)
+		}
+		queries = append(queries, LogKeptQuery{Filter: strings.Join(parts, " AND "), Percent: percent})
+		if len(gone) > 0 {
+			parts = append(parts, "("+strings.Join(gone, " OR ")+")")
+			queries = append(queries, LogKeptQuery{Filter: strings.Join(parts, " AND "), Percent: -percent})
+		}
+	}
 	for _, r := range samples {
 		filter := logFilter(r)
 		if filter == "" {
-			return append(queries, LogKeptQuery{Filter: strings.Join(left, " AND "), Percent: r.SamplePercent})
+			count("", r.SamplePercent)
+			return queries
 		}
-		queries = append(queries, LogKeptQuery{
-			Filter:  strings.Join(append(slices.Clone(left), "("+filter+")"), " AND "),
-			Percent: r.SamplePercent,
-		})
-		left = append(left, "NOT ("+filter+")")
+		filter = "(" + filter + ")"
+		count(filter, r.SamplePercent)
+		gone = append(gone, filter)
 	}
-	return append(queries, LogKeptQuery{Filter: strings.Join(left, " AND "), Percent: 100})
+	count("", 100)
+	return queries
 }
 
 func logFilter(r LogProcessingRule) string {
 	var parts []string
 	if r.Service != "" {
-		parts = append(parts, "service.name = "+QuoteFilterValue(r.Service))
+		parts = append(parts, "resource.service.name = "+QuoteFilterValue(r.Service))
 	}
 	if r.BelowSeverity != "" {
-		parts = append(parts, fmt.Sprintf("severity_number > 0 AND severity_number < %d", logSeverities[r.BelowSeverity]))
+		parts = append(parts, fmt.Sprintf("log.severity_number > 0 AND log.severity_number < %d", logSeverities[r.BelowSeverity]))
 	}
 	if r.BodyMatch != "" {
-		parts = append(parts, "body REGEXP "+QuoteFilterValue(r.BodyMatch))
+		parts = append(parts, "log.body REGEXP "+quoteFilterRegex(r.BodyMatch))
 	}
 	if attribute := r.filter(); attribute != "" {
 		parts = append(parts, attribute)

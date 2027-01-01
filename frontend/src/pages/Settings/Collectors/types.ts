@@ -70,8 +70,8 @@ export interface RuleFieldDefinition {
 	placeholder?: string;
 	kind?: 'number' | 'boolean' | 'select';
 	options?: { value: string; label: string }[];
-	/** Shows the field only while another one has this value. */
-	onlyWhen?: { name: string; value: string };
+	/** Shows the field only while another one has this value, or any value without one. */
+	onlyWhen?: { name: string; value?: string };
 }
 
 export interface RuleTypeDefinition<TType extends string> {

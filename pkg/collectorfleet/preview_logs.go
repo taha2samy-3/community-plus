@@ -3,7 +3,6 @@ package collectorfleet
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/SigNoz/signoz/pkg/errors"
@@ -46,14 +45,7 @@ func (s *service) PreviewLogsRules(ctx context.Context, orgID valuer.UUID, req *
 		return nil, err
 	}
 
-	var filters []string
-	if name := strings.TrimSpace(req.Service); name != "" {
-		filters = append(filters, "service.name = "+collectorfleettypes.QuoteFilterValue(name))
-	}
-	if extra := strings.TrimSpace(req.Filter); extra != "" {
-		filters = append(filters, "("+extra+")")
-	}
-	query := logQuery{querier: q, orgID: orgID, end: s.now(), filters: filters}
+	query := logQuery{querier: q, orgID: orgID, end: s.now(), base: req.FilterExpression()}
 	query.start = query.end.Add(-duration)
 
 	logs, err := query.newest(ctx, limit)
@@ -74,7 +66,7 @@ type logQuery struct {
 	querier    querier.Querier
 	orgID      valuer.UUID
 	start, end time.Time
-	filters    []string
+	base       string
 }
 
 func (l logQuery) run(ctx context.Context, requestType qbtypes.RequestType, specs ...qbtypes.QueryBuilderQuery[qbtypes.LogAggregation]) ([]any, error) {
@@ -98,11 +90,10 @@ func (l logQuery) run(ctx context.Context, requestType qbtypes.RequestType, spec
 }
 
 func (l logQuery) filter(extra string) *qbtypes.Filter {
-	parts := l.filters
-	if extra != "" {
-		parts = append(parts[:len(parts):len(parts)], extra)
+	if l.base == "" || extra == "" {
+		return &qbtypes.Filter{Expression: l.base + extra}
 	}
-	return &qbtypes.Filter{Expression: strings.Join(parts, " AND ")}
+	return &qbtypes.Filter{Expression: l.base + " AND " + extra}
 }
 
 func (l logQuery) newest(ctx context.Context, limit int) ([]collectorfleettypes.LogSample, error) {

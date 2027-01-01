@@ -120,6 +120,22 @@ type TracePreviewRequest struct {
 	Rules   []TraceProcessingRule `json:"rules"`
 }
 
+// FilterExpression chooses the stored spans that the preview reads.
+func (r TracePreviewRequest) FilterExpression() string {
+	return previewFilter(r.Service, r.Filter)
+}
+
+func previewFilter(service, filter string) string {
+	var parts []string
+	if name := strings.TrimSpace(service); name != "" {
+		parts = append(parts, "service.name = "+QuoteFilterValue(name))
+	}
+	if extra := strings.TrimSpace(filter); extra != "" {
+		parts = append(parts, "("+extra+")")
+	}
+	return strings.Join(parts, " AND ")
+}
+
 type TraceSpanDiff struct {
 	Before  TraceSampleSpan  `json:"before"`
 	After   *TraceSampleSpan `json:"after,omitempty"`
@@ -157,6 +173,9 @@ type compiledMetricRule struct {
 }
 
 func compileMetricRules(rules []MetricProcessingRule) ([]compiledMetricRule, error) {
+	if err := checkRuleCount(len(rules)); err != nil {
+		return nil, err
+	}
 	out := make([]compiledMetricRule, 0, len(rules))
 	for i, r := range rules {
 		for _, field := range []string{r.Type, r.Match, r.Label, r.Target, r.Value} {
@@ -490,6 +509,9 @@ type compiledTraceRule struct {
 }
 
 func compileTraceRules(rules []TraceProcessingRule) ([]compiledTraceRule, error) {
+	if err := checkRuleCount(len(rules)); err != nil {
+		return nil, err
+	}
 	out := make([]compiledTraceRule, 0, len(rules))
 	for i, r := range rules {
 		for _, field := range []string{r.Type, r.Service, r.NameMatch, r.Key, r.Target, r.Value} {
@@ -528,6 +550,9 @@ func compileTraceRules(rules []TraceProcessingRule) ([]compiledTraceRule, error)
 				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "rule %d (rename_attribute): key and target are required", i+1)
 			}
 		case TraceRuleTailSample:
+			if r.AttributeCondition != (AttributeCondition{}) {
+				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "rule %d (tail_sample): whole traces cannot be chosen by an attribute", i+1)
+			}
 			if r.MinDurationMs < 0 {
 				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "rule %d (tail_sample): minDurationMs cannot be negative", i+1)
 			}

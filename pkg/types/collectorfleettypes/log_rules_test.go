@@ -27,11 +27,45 @@ func TestCompileLogRules(t *testing.T) {
 		"custom without regex":      {LogProcessingRule{Type: LogRuleHideData, Data: LogDataCustom}, false},
 		"custom matches empty text": {LogProcessingRule{Type: LogRuleHideData, Data: LogDataCustom, Pattern: "x*"}, false},
 		"redact without key":        {LogProcessingRule{Type: LogRuleRedactAttribute}, false},
+		"hide with a range":         {LogProcessingRule{Type: LogRuleHideData, Data: LogDataEmail, AttributeCondition: AttributeCondition{Attribute: "a", AttributeMin: new(1.0)}}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := compileLogRules([]LogProcessingRule{tc.rule})
 			assert.Equal(t, tc.pass, err == nil)
 		})
+	}
+	_, err := compileLogRules(make([]LogProcessingRule, maxPipelineRules+1))
+	assert.ErrorContains(t, err, "at most 100 rules")
+}
+
+func TestHideLogData(t *testing.T) {
+	rules, err := compileLogRules([]LogProcessingRule{{Type: LogRuleHideData, Data: LogDataSecret}, {Type: LogRuleHideData, Data: LogDataCard}})
+	require.NoError(t, err)
+	log := LogSample{Attributes: map[string]any{"card": 4111111111111111.0, "count": 7.0}, Resource: map[string]string{"db.password": "x", "k8s.cluster.name": "token=a"}}
+	for _, key := range []string{"token", "refresh_token", "client_secret", "clientSecret", "http.request.header.x-api-key", "user.password", "Authorization", "aws_secret_access_key"} {
+		log.Attributes[key] = "x"
+	}
+	for _, key := range []string{"input_tokens", "tokenizer", "author", "monkey"} {
+		log.Attributes[key] = "kept"
+	}
+	after, _ := hideLogData(log, rules)
+	for key, value := range after.Attributes {
+		if log.Attributes[key] == "kept" || key == "count" {
+			assert.Equal(t, log.Attributes[key], value, key)
+		} else {
+			assert.Equal(t, logDataMask, value, key)
+		}
+	}
+	assert.Equal(t, map[string]string{"db.password": logDataMask, "k8s.cluster.name": "token=a"}, after.Resource)
+
+	for text, want := range map[string]string{
+		`refresh_token=abc next`:            "**** next",
+		`{"client_secret": "abc", "n": 1}`:  `{"****", "n": 1}`,
+		`Authorization: Basic dXNlcjpwYXNz`: "****",
+		`used 5 tokens: fine`:               `used 5 tokens: fine`,
+	} {
+		after, _ := hideLogData(LogSample{Body: text}, rules)
+		assert.Equal(t, want, after.Body)
 	}
 }
 
@@ -83,6 +117,15 @@ func TestLogRuleProcessors(t *testing.T) {
 		`resource.attributes["service.name"] == "web" and severity_number > 0 and severity_number < 13 and IsMatch(body, "^x$$")`,
 		`not (resource.attributes["service.name"] == "pay")`,
 	}}, processors[0].Config["logs"])
+	for _, statement := range []string{
+		`set(log.attributes["signoz.sampling.saved.signoz.sampling.percent"], log.attributes["signoz.sampling.percent"]) where log.attributes["signoz.sampling.percent"] != nil`,
+		`delete_key(log.attributes, "sampling.threshold")`,
+	} {
+		assert.Contains(t, processors[1].Config["log_statements"], statement)
+	}
+	assert.Contains(t, processors[3].Config["log_statements"],
+		`set(log.attributes["sampling.threshold"], log.attributes["signoz.sampling.saved.sampling.threshold"]) where log.attributes["signoz.sampling.saved.sampling.threshold"] != nil`)
+	assert.Equal(t, true, processors[4].Config["redact_all_types"])
 	assert.Contains(t, processors[1].Config["log_statements"],
 		`set(log.attributes["signoz.sampling.percent"], Double("2.5")) where log.attributes["signoz.sampling.percent"] == nil and IsMatch(log.body, "noise")`)
 	assert.Equal(t, []string{"a$$"}, processors[4].Config["blocked_values"])
@@ -92,8 +135,10 @@ func TestLogRuleProcessors(t *testing.T) {
 func TestLogKeptQueries(t *testing.T) {
 	assert.Empty(t, LogKeptQueries([]LogProcessingRule{{Type: LogRuleHideData, Data: LogDataEmail}}))
 	assert.Equal(t, []LogKeptQuery{
-		{Filter: `NOT (body REGEXP 'it\'s \\d') AND (service.name = 'pay') AND (severity_number > 0 AND severity_number < 9)`, Percent: 10},
-		{Filter: `NOT (body REGEXP 'it\'s \\d') AND (service.name = 'pay') AND NOT (severity_number > 0 AND severity_number < 9)`, Percent: 100},
+		{Filter: `(resource.service.name = 'pay') AND (log.severity_number > 0 AND log.severity_number < 9)`, Percent: 10},
+		{Filter: `(resource.service.name = 'pay') AND (log.severity_number > 0 AND log.severity_number < 9) AND ((log.body REGEXP '(?-is)it\'s \\d'))`, Percent: -10},
+		{Filter: `(resource.service.name = 'pay')`, Percent: 100},
+		{Filter: `(resource.service.name = 'pay') AND ((log.body REGEXP '(?-is)it\'s \\d') OR (log.severity_number > 0 AND log.severity_number < 9))`, Percent: -100},
 	}, LogKeptQueries([]LogProcessingRule{
 		{Type: LogRuleDrop, BodyMatch: `it's \d`},
 		{Type: LogRuleSample, BelowSeverity: "INFO", SamplePercent: 10},

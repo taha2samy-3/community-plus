@@ -167,3 +167,8 @@ func TestTailSample_RunsWhereItStands(t *testing.T) {
 		})
 	}
 }
+
+func TestCompileTraceRules_TailSampleCannotUseAnAttribute(t *testing.T) {
+	_, err := compileTraceRules([]TraceProcessingRule{{Type: TraceRuleTailSample, KeepErrors: true, AttributeCondition: AttributeCondition{Attribute: "a"}}})
+	assert.ErrorContains(t, err, "whole traces cannot be chosen by an attribute")
+}

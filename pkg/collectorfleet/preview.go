@@ -146,14 +146,6 @@ func (s *service) PreviewTracesRules(ctx context.Context, orgID valuer.UUID, req
 		return resp, nil
 	}
 
-	var filterParts []string
-	if svcName := strings.TrimSpace(req.Service); svcName != "" {
-		filterParts = append(filterParts, "service.name = "+collectorfleettypes.QuoteFilterValue(svcName))
-	}
-	if extra := strings.TrimSpace(req.Filter); extra != "" {
-		filterParts = append(filterParts, "("+extra+")")
-	}
-
 	now := s.now()
 	res, err := q.QueryRange(ctx, orgID, &qbtypes.QueryRangeRequest{
 		SchemaVersion: "v1",
@@ -167,7 +159,7 @@ func (s *service) PreviewTracesRules(ctx context.Context, orgID valuer.UUID, req
 				Spec: qbtypes.QueryBuilderQuery[qbtypes.TraceAggregation]{
 					Name:   "A",
 					Signal: telemetrytypes.SignalTraces,
-					Filter: &qbtypes.Filter{Expression: strings.Join(filterParts, " AND ")},
+					Filter: &qbtypes.Filter{Expression: req.FilterExpression()},
 					// Without selected fields, a span comes with its IDs and all attributes.
 					Limit: limit,
 				},

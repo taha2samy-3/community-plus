@@ -37,12 +37,12 @@ func TestPreviewLogsRules_LiveSamplesAndEffect(t *testing.T) {
 			if countErr != nil {
 				return nil, countErr
 			}
-			require.Len(t, req.CompositeQuery.Queries, 3)
-			assert.Equal(t, `service.name = 'pay' AND NOT (severity_number > 0 AND severity_number < 9) AND (body REGEXP 'x')`, spec(1).Filter.Expression)
+			require.Len(t, req.CompositeQuery.Queries, 5)
+			assert.Equal(t, `service.name = 'pay' AND (log.body REGEXP '(?-is)x')`, spec(1).Filter.Expression)
 			column := func(query string) *qbtypes.ColumnDescriptor { return &qbtypes.ColumnDescriptor{QueryName: query} }
 			return &qbtypes.QueryRangeResponse{Data: qbtypes.QueryData{Results: []any{&qbtypes.ScalarData{
-				Columns: []*qbtypes.ColumnDescriptor{column("total"), column("kept0"), column("kept1")},
-				Data:    [][]any{{uint64(1000), uint64(200), float64(300)}},
+				Columns: []*qbtypes.ColumnDescriptor{column("total"), column("kept0"), column("kept1"), column("kept2"), column("kept3")},
+				Data:    [][]any{{uint64(1000), uint64(250), uint64(50), uint64(1000), float64(700)}},
 			}}}}, nil
 		},
 	})

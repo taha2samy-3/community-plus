@@ -299,6 +299,9 @@ export interface AttributeCondition {
 	attribute?: string;
 	/** A regex. Any value when it is empty. */
 	attributeMatch?: string;
+	/** Inclusive limits. Only numbers are within them. */
+	attributeMin?: number;
+	attributeMax?: number;
 }
 
 export interface TraceProcessingRule extends AttributeCondition {

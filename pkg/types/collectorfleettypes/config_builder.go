@@ -254,22 +254,25 @@ func BuildClusterCollectorYAML(cluster CollectorCluster, sources []ClusterConfig
 		exporters["nop"] = map[string]any{}
 	}
 
-	pipeline := func(receivers []string, rules []NamedProcessor) map[string]any {
-		names := []string{"memory_limiter"}
+	pipeline := func(receivers []string, before []string, rules []NamedProcessor, after ...string) map[string]any {
+		names := append([]string{"memory_limiter"}, before...)
 		for _, processor := range rules {
 			processors[processor.Name] = processor.Config
 			names = append(names, processor.Name)
 		}
 		return map[string]any{
 			"receivers":  receivers,
-			"processors": append(names, clusterProcessorName, "batch"),
+			"processors": append(append(names, after...), "batch"),
 			"exporters":  []string{exporterName},
 		}
 	}
+	// Rules for logs and traces can choose by the cluster and its labels. Rules for metrics can
+	// remove labels, but never those of the cluster.
+	otlp, label := []string{"otlp"}, []string{clusterProcessorName}
 	pipelines := map[string]any{
-		"metrics": pipeline(metricReceivers, MetricRuleProcessors(rules.Metrics)),
-		"logs":    pipeline([]string{"otlp"}, LogRuleProcessors(rules.Logs)),
-		"traces":  pipeline([]string{"otlp"}, TraceRuleProcessors(rules.Traces)),
+		"metrics": pipeline(metricReceivers, nil, MetricRuleProcessors(rules.Metrics), clusterProcessorName),
+		"logs":    pipeline(otlp, label, LogRuleProcessors(rules.Logs)),
+		"traces":  pipeline(otlp, label, TraceRuleProcessors(rules.Traces)),
 	}
 
 	doc := map[string]any{
