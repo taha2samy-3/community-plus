@@ -16,6 +16,7 @@ import (
 )
 
 const (
+	PipelineSignalLogs    = "logs"
 	PipelineSignalMetrics = "metrics"
 	PipelineSignalTraces  = "traces"
 
@@ -53,13 +54,14 @@ type CollectorPipeline struct {
 }
 
 type PipelineParams struct {
-	Signal string `query:"signal" required:"true" enum:"metrics,traces" description:"Which pipelines to return."`
+	Signal string `query:"signal" required:"true" enum:"logs,metrics,traces" description:"Which pipelines to return."`
 }
 
 type UpdatablePipeline struct {
 	Name        string                 `json:"name"`
 	Description string                 `json:"description,omitempty"`
 	Enabled     bool                   `json:"enabled"`
+	LogRules    []LogProcessingRule    `json:"logRules,omitempty"`
 	MetricRules []MetricProcessingRule `json:"metricRules,omitempty"`
 	TraceRules  []TraceProcessingRule  `json:"traceRules,omitempty"`
 	AllClusters bool                   `json:"allClusters"`
@@ -100,8 +102,8 @@ type GettablePipeline struct {
 }
 
 func ValidatePipelineSignal(signal string) error {
-	if signal != PipelineSignalMetrics && signal != PipelineSignalTraces {
-		return errors.NewInvalidInputf(errors.CodeInvalidInput, "signal must be %q or %q", PipelineSignalMetrics, PipelineSignalTraces)
+	if !slices.Contains([]string{PipelineSignalLogs, PipelineSignalMetrics, PipelineSignalTraces}, signal) {
+		return errors.NewInvalidInputf(errors.CodeInvalidInput, "signal must be logs, metrics or traces")
 	}
 	return nil
 }
@@ -112,23 +114,28 @@ func (p *CollectorPipeline) Set(req UpdatablePipeline) error {
 	if name == "" || len(name) > maxPipelineNameLength {
 		return errors.NewInvalidInputf(errors.CodeInvalidInput, "name must have 1 to %d characters", maxPipelineNameLength)
 	}
-	rules, other := any(req.MetricRules), len(req.TraceRules)
-	count := len(req.MetricRules)
+	var rules any
+	var count int
 	var err error
-	if p.Signal == PipelineSignalTraces {
-		rules, other, count = req.TraceRules, len(req.MetricRules), len(req.TraceRules)
+	switch p.Signal {
+	case PipelineSignalLogs:
+		rules, count = req.LogRules, len(req.LogRules)
+		_, err = compileLogRules(req.LogRules)
+	case PipelineSignalTraces:
+		rules, count = req.TraceRules, len(req.TraceRules)
 		_, err = compileTraceRules(req.TraceRules)
-	} else {
+	default:
+		rules, count = req.MetricRules, len(req.MetricRules)
 		_, err = compileMetricRules(req.MetricRules)
 	}
 	if err != nil {
 		return err
 	}
-	if other > 0 {
+	if len(req.LogRules)+len(req.MetricRules)+len(req.TraceRules) > count {
 		return errors.NewInvalidInputf(errors.CodeInvalidInput, "a %s pipeline can only have rules for %s", p.Signal, p.Signal)
 	}
-	if count == 0 || count > maxPipelineRules {
-		return errors.NewInvalidInputf(errors.CodeInvalidInput, "a pipeline must have 1 to %d rules", maxPipelineRules)
+	if count == 0 {
+		return errors.NewInvalidInputf(errors.CodeInvalidInput, "a pipeline must have a rule")
 	}
 	encoded, err := json.Marshal(rules)
 	if err != nil {
@@ -146,6 +153,13 @@ func (p *CollectorPipeline) Set(req UpdatablePipeline) error {
 	return nil
 }
 
+func checkRuleCount(count int) error {
+	if count > maxPipelineRules {
+		return errors.NewInvalidInputf(errors.CodeInvalidInput, "a pipeline can have at most %d rules", maxPipelineRules)
+	}
+	return nil
+}
+
 func (p CollectorPipeline) RunsIn(clusterID valuer.UUID) bool {
 	if !p.Enabled {
 		return false
@@ -157,19 +171,20 @@ func (p CollectorPipeline) RunsIn(clusterID valuer.UUID) bool {
 }
 
 func (p CollectorPipeline) addRules(rules *ClusterRules) error {
-	var target any
-	var metrics []MetricProcessingRule
-	var traces []TraceProcessingRule
-	if p.Signal == PipelineSignalTraces {
-		target = &traces
-	} else {
-		target = &metrics
+	var own ClusterRules
+	target := any(&own.Metrics)
+	switch p.Signal {
+	case PipelineSignalLogs:
+		target = &own.Logs
+	case PipelineSignalTraces:
+		target = &own.Traces
 	}
 	if err := json.Unmarshal([]byte(p.Rules), target); err != nil {
 		return errors.WrapInternalf(err, errors.CodeInternal, "failed to decode the rules of pipeline %q", p.Name)
 	}
-	rules.Metrics = append(rules.Metrics, metrics...)
-	rules.Traces = append(rules.Traces, traces...)
+	rules.Logs = append(rules.Logs, own.Logs...)
+	rules.Metrics = append(rules.Metrics, own.Metrics...)
+	rules.Traces = append(rules.Traces, own.Traces...)
 	return nil
 }
 
@@ -297,6 +312,7 @@ func (p CollectorPipeline) ToGettable(clusters []PipelineClusterStatus, known ma
 			Name:        p.Name,
 			Description: p.Description,
 			Enabled:     p.Enabled,
+			LogRules:    rules.Logs,
 			MetricRules: rules.Metrics,
 			TraceRules:  rules.Traces,
 			AllClusters: p.AllClusters,

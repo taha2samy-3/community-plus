@@ -48,6 +48,7 @@ type Handler interface {
 	DeleteSource(http.ResponseWriter, *http.Request)
 	PreviewSource(http.ResponseWriter, *http.Request)
 	GetSourceStatus(http.ResponseWriter, *http.Request)
+	PreviewLogsRules(http.ResponseWriter, *http.Request)
 	PreviewMetricsRules(http.ResponseWriter, *http.Request)
 	PreviewTracesRules(http.ResponseWriter, *http.Request)
 
@@ -57,6 +58,9 @@ type Handler interface {
 	SwitchPipeline(http.ResponseWriter, *http.Request)
 	DeletePipeline(http.ResponseWriter, *http.Request)
 	ReorderPipelines(http.ResponseWriter, *http.Request)
+
+	ExportSettings(http.ResponseWriter, *http.Request)
+	ImportSettings(http.ResponseWriter, *http.Request)
 
 	ListSecrets(http.ResponseWriter, *http.Request)
 	CreateSecret(http.ResponseWriter, *http.Request)
@@ -392,6 +396,30 @@ func (h *handler) GetSourceStatus(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	render.Success(rw, http.StatusOK, status)
+}
+
+func (h *handler) PreviewLogsRules(rw http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	orgID, err := orgIDFromContext(ctx)
+	if err != nil {
+		render.Error(rw, err)
+		return
+	}
+	req := new(collectorfleettypes.LogPreviewRequest)
+	if err := binding.JSON.BindBody(r.Body, req); err != nil {
+		render.Error(rw, err)
+		return
+	}
+	resp, err := h.service.PreviewLogsRules(ctx, orgID, req)
+	if err != nil {
+		render.Error(rw, err)
+		return
+	}
+	if !canViewYAML(ctx) {
+		resp.GeneratedYAML = ""
+	}
+	render.Success(rw, http.StatusOK, resp)
 }
 
 func (h *handler) PreviewMetricsRules(rw http.ResponseWriter, r *http.Request) {

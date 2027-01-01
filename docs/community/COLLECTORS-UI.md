@@ -15,6 +15,7 @@ Both run in a collector, but they answer different questions, often for differen
 |---|---|---|
 | **Settings → Collectors** | Sources, Clusters, Secrets | In progress |
 | **Logs → Pipelines** | Parsing and editing logs | Exists, stays where it is |
+| **Logs → Pipelines → Drop & Hide** | Dropping, sampling and hiding data in logs in the collectors, with templates, a preview and the effect on all logs | Exists, also in **Settings → Collectors → Pipelines** |
 | **Metrics → Pipelines**, **Traces → Pipelines** | Dropping and editing metrics and spans in the collectors, with a preview and the result in each cluster | Exists, also in **Settings → Collectors → Pipelines** |
 | **Metrics → Volume Control** | Reducing the volume of metrics | UI page exists; its Community backend (`pkg/modules/metricreductionrule`) returns an enterprise-only error |
 
@@ -203,7 +204,7 @@ Rules have an order that can be changed by dragging, and each rule can be paused
 | Replace token | Cluster | Now. Keep the old token valid for a chosen time, so collectors can be updated without a gap |
 | Remove a disconnected collector | Collector | |
 | Copy settings to another cluster | Cluster | Secrets are referenced by name |
-| Export and import as YAML | Everything | For Git and backups, without secret values |
+| [Export and import as YAML](collector-settings.md) | Everything, or the pipelines of one signal | Done. For Git and backups, without secret values |
 
 **Test a target** needs work inside the cluster, because SigNoz cannot reach the address. Start with a simple version: apply the source to one collector, read `up` for 2 minutes, then continue or undo.
 

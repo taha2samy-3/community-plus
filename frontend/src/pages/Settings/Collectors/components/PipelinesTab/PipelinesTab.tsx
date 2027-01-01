@@ -12,6 +12,7 @@ import styles from '../../Collectors.module.scss';
 const SIGNALS: { value: PipelineSignal; label: string }[] = [
 	{ value: 'metrics', label: 'Metrics' },
 	{ value: 'traces', label: 'Traces' },
+	{ value: 'logs', label: 'Logs' },
 ];
 
 function PipelinesTab(): JSX.Element {
@@ -29,7 +30,7 @@ function PipelinesTab(): JSX.Element {
 					items={SIGNALS}
 					value={signal}
 					onChange={(next): void =>
-						setSignal(next === 'traces' ? 'traces' : 'metrics')
+						setSignal(SIGNALS.find(({ value }) => value === next)?.value ?? signal)
 					}
 					testId="pipelines-signal"
 				/>
@@ -42,7 +43,7 @@ function PipelinesTab(): JSX.Element {
 						color="primary"
 						textOverflow="wrap"
 					>
-						Logs have their own pipelines
+						Split and edit log fields in Logs → Pipelines
 					</Typography>
 				</AppLink>
 			</div>

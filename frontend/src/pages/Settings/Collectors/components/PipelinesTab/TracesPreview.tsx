@@ -14,8 +14,8 @@ import PreviewResult from './PreviewResult';
 
 interface TracesPreviewProps {
 	rules: TraceProcessingRule[];
-	/** All when it is empty. */
-	clusters: CollectorCluster[];
+	/** Undefined for all clusters. */
+	clusters?: CollectorCluster[];
 }
 
 function TracesPreview({ rules, clusters }: TracesPreviewProps): JSX.Element {
@@ -26,7 +26,7 @@ function TracesPreview({ rules, clusters }: TracesPreviewProps): JSX.Element {
 		window,
 		service: service.trim() || undefined,
 		filter: filter.trim() || undefined,
-		clusterIds: clusters.length > 0 ? clusters.map(({ id }) => id) : undefined,
+		clusterIds: clusters?.map(({ id }) => id),
 		rules,
 	});
 
@@ -61,6 +61,7 @@ function TracesPreview({ rules, clusters }: TracesPreviewProps): JSX.Element {
 			{result && (
 				<PreviewResult
 					summary={`${result.beforeCount} spans become ${result.afterCount} (${result.reductionPercent}% fewer)`}
+					reductionPercent={result.reductionPercent}
 					notes={result.notes}
 					rows={result.diffs.map(({ before, after, dropped, reason, changes }) => ({
 						before: `${before.serviceName} ${before.name} (${Math.round(before.durationMs)} ms, ${before.statusCode}) ${formatLabels(before.attributes)}`,

@@ -293,8 +293,8 @@ func (s *storage) conditionForResolvedKey(
 
 	fieldExpression, value = querybuilder.DataTypeCollisionHandledFieldName(key, value, fieldExpression, operator)
 
-	// make use of case insensitive index for body
-	if fieldExpression == "body" || fieldExpression == messageSubColumn {
+	// make use of case insensitive index for body, unless the regex itself asks for the exact case
+	if !isCaseSensitiveRegexp(operator, value) && (fieldExpression == "body" || fieldExpression == messageSubColumn) {
 		switch operator {
 		case qbtypes.FilterOperatorLike:
 			return sb.ILike(fieldExpression, value), nil
@@ -430,6 +430,16 @@ func (s *storage) bodyFullTextDefaultWarning(ctx context.Context, q qbtypes.Quer
 		return querybuilder.BodyFullTextSearchDefaultWarning
 	}
 	return ""
+}
+
+var caseSensitiveRegexp = regexp.MustCompile(`^\(\?[a-zA-Z]*-[a-zA-Z]*i[a-zA-Z]*\)`)
+
+func isCaseSensitiveRegexp(operator qbtypes.FilterOperator, value any) bool {
+	if operator != qbtypes.FilterOperatorRegexp && operator != qbtypes.FilterOperatorNotRegexp {
+		return false
+	}
+	pattern, ok := value.(string)
+	return ok && caseSensitiveRegexp.MatchString(pattern)
 }
 
 func (s *storage) conditionForKey(

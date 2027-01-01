@@ -23,6 +23,7 @@ import { getErrorMessage } from '../../utils';
 import ConfirmDialog from '../ConfirmDialog';
 import EmptyState from '../EmptyState';
 import ErrorCallout from '../ErrorCallout';
+import SettingsTransfer from '../SettingsTransfer/SettingsTransfer';
 import Text from '../Text';
 import ApplyBar from './ApplyBar';
 import PipelineEditor from './PipelineEditor';
@@ -112,17 +113,31 @@ function SignalPipelines({ signal }: SignalPipelinesProps): JSX.Element {
 					.
 				</Text>
 			)}
+			{signal === 'logs' && (
+				<Text>
+					These rules run in the collectors of your clusters, before logs are sent.
+					Logs that reach SigNoz without these collectors are not changed.
+				</Text>
+			)}
 			{pipelines.length === 0 ? (
 				<EmptyState
 					title={`No ${signal} pipelines yet`}
 					description={`A pipeline changes or drops ${signal} in your collectors, before they are stored. You see the result on your own data before you save it.`}
-					action={addButton}
+					action={
+						<div className={styles.actions}>
+							{addButton}
+							{isAdmin && <SettingsTransfer signal={signal} canExport={false} />}
+						</div>
+					}
 				/>
 			) : (
 				<>
 					<div className={styles.toolbar}>
 						<Text>{RULE_ORDER[signal]}</Text>
-						{addButton}
+						<div className={styles.actions}>
+							{isAdmin && <SettingsTransfer signal={signal} />}
+							{addButton}
+						</div>
 					</div>
 					<div className={styles.tableWrap}>
 						<table className={styles.table} data-testid="pipelines-table">

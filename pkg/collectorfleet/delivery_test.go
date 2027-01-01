@@ -526,7 +526,10 @@ func TestOpAMP_LateCloseDoesNotHideTheNewConnection(t *testing.T) {
 	require.Equal(t, 2, connections())
 	require.NoError(t, old.Close())
 	require.Eventually(t, func() bool { return connections() == 1 }, 5*time.Second, 10*time.Millisecond)
-	assert.Never(t, func() bool { return state() != collectorfleettypes.StateConnected }, 200*time.Millisecond, 20*time.Millisecond)
+	for range 10 {
+		require.Equal(t, collectorfleettypes.StateConnected, state())
+		time.Sleep(20 * time.Millisecond)
+	}
 
 	require.NoError(t, current.Close())
 	assert.Eventually(t, func() bool { return state() == collectorfleettypes.StateDisconnected }, 5*time.Second, 10*time.Millisecond)

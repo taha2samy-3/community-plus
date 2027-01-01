@@ -168,6 +168,11 @@ func TestTailSample_RunsWhereItStands(t *testing.T) {
 	}
 }
 
+func TestCompileTraceRules_TailSampleCannotUseAnAttribute(t *testing.T) {
+	_, err := compileTraceRules([]TraceProcessingRule{{Type: TraceRuleTailSample, KeepErrors: true, AttributeCondition: AttributeCondition{Attribute: "a"}}})
+	assert.ErrorContains(t, err, "whole traces cannot be chosen by an attribute")
+}
+
 func TestMetricsPreview_KeepsTheLabelsOfTheCluster(t *testing.T) {
 	clusters := []CollectorCluster{{Name: "prod", Labels: map[string]string{"env": "live", "team": "core"}}}
 	samples := []MetricSample{
@@ -177,6 +182,15 @@ func TestMetricsPreview_KeepsTheLabelsOfTheCluster(t *testing.T) {
 	resp, err := SimulateMetricsPreview(samples, []MetricProcessingRule{{Type: MetricRuleKeepLabel, Label: "^pod$"}}, SampleSourceProvided, clusters...)
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"k8s.cluster.name": "prod", "env": "live", "pod": "a"}, resp.Diffs[0].After.Labels)
+
+	input := []MetricSample{{Name: "up", Labels: map[string]string{"k8s.cluster.name": "prod", "env": "dev"}}}
+	dropEnv := []MetricProcessingRule{{Type: MetricRuleDropLabel, Label: "env"}}
+	given, err := SimulateMetricsPreview(input, dropEnv, SampleSourceProvided, clusters...)
+	require.NoError(t, err)
+	assert.Equal(t, "live", given.Diffs[0].After.Labels["env"], "the collector writes its own value")
+	stored, err := SimulateMetricsPreview(input, dropEnv, SampleSourceLive, clusters...)
+	require.NoError(t, err)
+	assert.NotContains(t, stored.Diffs[0].After.Labels, "env", "the stored value is not from the cluster")
 	assert.Equal(t, map[string]string{"pod": "a"}, resp.Diffs[1].After.Labels)
 }
 

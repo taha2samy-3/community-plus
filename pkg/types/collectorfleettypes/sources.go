@@ -216,6 +216,10 @@ func ValidateAndNormalizeSource(kind, name string, spec PrometheusSourceSpec) (s
 		if t == "" {
 			continue
 		}
+		// Not with the target in the message, which would show the password.
+		if strings.Contains(t, "@") {
+			return "", PrometheusSourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "a target cannot have a username or password, so choose an authentication instead")
+		}
 		if containsExpansion(t) || strings.Contains(t, "://") || strings.ContainsAny(t, " \t\n\r/") {
 			return "", PrometheusSourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "target %q must be host:port without scheme or path", t)
 		}

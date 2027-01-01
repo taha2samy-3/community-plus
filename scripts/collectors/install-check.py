@@ -4,7 +4,7 @@ Usage: install-check.py <server-binary>
 
 Passes when the collector connects, scrapes a target that needs a secret, and
 puts its cluster labels on that metric and on a metric, a log and a trace that
-were sent to it. Saved pipelines must drop a metric and redact an attribute, and
+were sent to it. Saved pipelines must drop a metric and logs, redact an attribute and hide data in a log, and
 settings that fail must be sent only once.
 """
 
@@ -80,7 +80,22 @@ class Target(http.server.BaseHTTPRequestHandler):
 
 def telemetry():
     now = str(time.time_ns())
-    log = {"timeUnixNano": now, "body": {"stringValue": "check-log"}}
+    log = {
+        "timeUnixNano": now,
+        "body": {"stringValue": "check-log from hide-me@example.com"},
+        "attributes": [
+            {"key": "card", "value": {"intValue": "4111111111111111"}},
+            {"key": "refresh_token", "value": {"stringValue": "must-not-leave"}},
+            {"key": "k8s.cluster.name", "value": {"stringValue": "hide-me@example.com"}},
+            {"key": "text", "value": {"stringValue": '{"password":"a; must-not-leave"}'}},
+            {"key": "sampling.threshold", "value": {"stringValue": "threshold-of-the-app"}},
+            {"key": "signoz.sampling.percent", "value": {"doubleValue": 0.0001}},
+        ],
+    }
+    dropped_logs = [
+        {"timeUnixNano": now, "body": {"stringValue": "dropped-log"}, "attributes": [{"key": "size", "value": value}]}
+        for value in ({"intValue": "500"}, {"doubleValue": 500.5}, {"stringValue": "501"})
+    ]
     span = {
         "traceId": "5b8efff798038103d269b633813fc60c",
         "spanId": "eee19b7ec3c1b174",
@@ -94,7 +109,7 @@ def telemetry():
         for name in ("dropped-metric", "check-metric")
     ]
     return {
-        "logs": {"resourceLogs": [{"scopeLogs": [{"logRecords": [log]}]}]},
+        "logs": {"resourceLogs": [{"scopeLogs": [{"logRecords": [log, *dropped_logs]}]}]},
         "traces": {"resourceSpans": [{"scopeSpans": [{"spans": [span]}]}]},
         "metrics": {"resourceMetrics": [{"scopeMetrics": [{"metrics": metrics}]}]},
     }
@@ -151,11 +166,20 @@ def main():
         for signal, rules in {
             "metrics": {"metricRules": [{"type": "drop_metric", "match": "^dropped"}]},
             "traces": {"traceRules": [{"type": "redact_attribute", "key": "user.email"}]},
+            "logs": {
+                "logRules": [
+                    *({"type": "hide_data", "data": data} for data in ("email", "card", "secret")),
+                    {"type": "drop_log", "attribute": "size", "attributeMin": 500},
+                    {"type": "drop_log", "bodyMatch": "^check", "attribute": "region", "attributeMatch": "^us$"},
+                    {"type": "keep_log", "attribute": "region", "attributeMatch": "^eu$"},
+                    {"type": "sample_log", "samplePercent": 99.999},
+                ]
+            },
         }.items():
             call("POST", f"{api}/pipelines", {"signal": signal, "name": "check", "enabled": True, "allClusters": True, **rules})
         call("POST", f"{cluster_url}/apply")
         wait_for("settings with a new secret and pipelines applied", lambda: applied(2))
-        for signal in ("metrics", "traces"):
+        for signal in ("metrics", "traces", "logs"):
             state = call("GET", f"{api}/pipelines?signal={signal}")[0]["clusters"][0]["state"]
             if state != "applied":
                 raise SystemExit(f"{signal} pipeline is {state}")
@@ -174,8 +198,10 @@ def main():
 
         wait_for("labels on the metrics, log and trace", labelled, 60)
         out = subprocess.run(["docker", "logs", "sink"], capture_output=True, text=True).stderr
-        if "dropped-metric" in out or "must-not-leave" in out or "[REDACTED]" not in out:
-            raise SystemExit("the pipelines did not change the data")
+        left = [text for text in ("dropped-metric", "dropped-log", "must-not-leave", "hide-me", "4111111111111111", "signoz.sampling.saved", "signoz.sampling.id") if text in out]
+        missing = [text for text in ("[REDACTED]", "threshold-of-the-app", "signoz.sampling.percent: Double(0.0001)") if text not in out]
+        if left or missing:
+            raise SystemExit(f"the pipelines did not change the data: {left} left, {missing} missing")
         print("ok: pipelines", flush=True)
 
         call("POST", f"{api}/sources", {"kind": "prometheus", "name": "broken", "enabled": True, "clusterIds": [cluster["id"]], "spec": spec | {"targets": ["broken:1"]}})

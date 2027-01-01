@@ -1,11 +1,15 @@
 import type {
+	AttributeCondition,
 	CollectorCluster,
 	CollectorSource,
 	ConfigVersionState,
+	LogProcessingRule,
+	LogRuleType,
 	MetricProcessingRule,
 	MetricRuleType,
 	PipelineState,
 	PrometheusSourceSpec,
+	SettingsChange,
 	SourceStatusResponse,
 	TargetState,
 	TraceProcessingRule,
@@ -19,6 +23,7 @@ import { toAPIError } from 'utils/errorUtils';
 
 import type {
 	RuleDraft,
+	RuleFieldDefinition,
 	RuleTypeDefinition,
 	SourceFormValues,
 	SourceSummary,
@@ -332,14 +337,48 @@ export function summarizeRules<TType extends string>(
 		const definition = definitions.find(({ type }) => type === rule.type);
 		const parts = (definition?.fields ?? [])
 			.filter(({ name }) => values[name] && values[name] !== 'false')
-			.map(({ name, label, kind }) => {
+			.map(({ name, label, kind, options }) => {
 				if (kind === 'boolean') {
 					return label;
+				}
+				if (kind === 'select') {
+					return (
+						options?.find(({ value }) => value === values[name])?.label ??
+						values[name]
+					);
 				}
 				return kind === 'number' ? `${label} ${values[name]}` : values[name];
 			});
 		return `${definition?.label ?? rule.type}: ${parts.join(', ')}`;
 	});
+}
+
+export function isFieldShown(
+	{ onlyWhen }: RuleFieldDefinition,
+	values: Record<string, string>,
+): boolean {
+	if (!onlyWhen) {
+		return true;
+	}
+	const value = values[onlyWhen.name];
+	return onlyWhen.value === undefined
+		? Boolean(value)
+		: value === onlyWhen.value;
+}
+
+function toAttributeCondition(
+	values: Record<string, string>,
+): AttributeCondition {
+	const { attribute, attributeMatch, attributeMin, attributeMax } = values;
+	if (!attribute) {
+		return {};
+	}
+	return {
+		attribute,
+		attributeMatch,
+		attributeMin: attributeMin ? Number(attributeMin) : undefined,
+		attributeMax: attributeMax ? Number(attributeMax) : undefined,
+	};
 }
 
 export function toMetricRule(
@@ -355,7 +394,7 @@ export function toTraceRule(
 	const { service, nameMatch, key, target, value } = draft.values;
 	const rule = { type: draft.type, service, nameMatch, key, target, value };
 	if (draft.type !== 'tail_sample') {
-		return rule;
+		return { ...rule, ...toAttributeCondition(draft.values) };
 	}
 	return {
 		...rule,
@@ -363,6 +402,31 @@ export function toTraceRule(
 		samplePercent: Number(draft.values.samplePercent ?? 0),
 		keepErrors: draft.values.keepErrors === 'true',
 	};
+}
+
+export function toLogRule(draft: RuleDraft<LogRuleType>): LogProcessingRule {
+	const { service, bodyMatch, belowSeverity, data, pattern, key } = draft.values;
+	const rule = {
+		type: draft.type,
+		service,
+		bodyMatch,
+		belowSeverity,
+		...toAttributeCondition(draft.values),
+	};
+	switch (draft.type) {
+		case 'sample_log':
+			return { ...rule, samplePercent: Number(draft.values.samplePercent ?? 0) };
+		case 'hide_data':
+			return {
+				type: draft.type,
+				data,
+				pattern: data === 'custom' ? pattern : undefined,
+			};
+		case 'redact_attribute':
+			return { ...rule, key };
+		default:
+			return rule;
+	}
 }
 
 const LOCAL_ADDRESS =
@@ -385,4 +449,20 @@ export function isLocalAddress(address: string): boolean {
 /** In a container, localhost is the container itself. */
 export function toContainerAddress(address: string): string {
 	return address.trim().replace(LOCAL_ADDRESS, `$1${DOCKER_HOST}`);
+}
+
+const SETTINGS_KIND_LABELS: Record<SettingsChange['kind'], string> = {
+	cluster: 'Cluster',
+	secret: 'Secret',
+	source: 'Source',
+	pipeline: 'pipeline',
+	order: 'pipelines',
+};
+
+/** For example "Logs pipeline". */
+export function describeSettingsKind({ kind, signal }: SettingsChange): string {
+	const label = SETTINGS_KIND_LABELS[kind];
+	return signal
+		? `${signal.charAt(0).toUpperCase()}${signal.slice(1)} ${label}`
+		: label;
 }

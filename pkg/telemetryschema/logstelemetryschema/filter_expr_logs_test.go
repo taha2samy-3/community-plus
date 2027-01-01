@@ -2529,6 +2529,14 @@ func TestFilterExprLogsConflictNegation(t *testing.T) {
 			expectedErrorContains: "",
 		},
 		{
+			category:              "case_sensitive_regex",
+			query:                 "log.body REGEXP '(?-i)Done'",
+			shouldPass:            true,
+			expectedQuery:         "WHERE match(body, ?)",
+			expectedArgs:          []any{"(?-i)Done"},
+			expectedErrorContains: "",
+		},
+		{
 			category:              "not_regex",
 			query:                 "body NOT REGEXP 'done'",
 			shouldPass:            true,

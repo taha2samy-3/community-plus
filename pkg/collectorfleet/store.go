@@ -2,6 +2,8 @@ package collectorfleet
 
 import (
 	"context"
+	"database/sql"
+	"slices"
 	"time"
 
 	"github.com/SigNoz/signoz/pkg/errors"
@@ -12,6 +14,9 @@ import (
 )
 
 type Store interface {
+	// RunInTx fails when a row that cb writes was changed after cb started.
+	RunInTx(ctx context.Context, cb func(ctx context.Context) error) error
+
 	CreateCluster(ctx context.Context, cluster *collectorfleettypes.CollectorCluster) error
 	GetCluster(ctx context.Context, orgID, id valuer.UUID) (*collectorfleettypes.CollectorCluster, error)
 	GetClusterByTokenHash(ctx context.Context, tokenHash string) (*collectorfleettypes.CollectorCluster, error)
@@ -53,6 +58,9 @@ type Store interface {
 	CreateNextConfigVersion(ctx context.Context, ver *collectorfleettypes.CollectorConfigVersion) error
 	GetLatestConfigVersion(ctx context.Context, clusterID valuer.UUID) (*collectorfleettypes.CollectorConfigVersion, error)
 	GetConfigVersion(ctx context.Context, clusterID valuer.UUID, version int) (*collectorfleettypes.CollectorConfigVersion, error)
+	// ListDeliveredClusters returns the clusters with each name and labels that were sent to
+	// their collectors.
+	ListDeliveredClusters(ctx context.Context, orgID valuer.UUID) ([]collectorfleettypes.CollectorCluster, error)
 	ListConfigVersions(ctx context.Context, clusterID valuer.UUID) ([]collectorfleettypes.CollectorConfigVersion, error)
 	GetLatestAppliedConfigVersion(ctx context.Context, clusterID valuer.UUID) (*collectorfleettypes.CollectorConfigVersion, error)
 	MarkConfigVersionSent(ctx context.Context, id valuer.UUID, updatedAt time.Time) error
@@ -75,6 +83,11 @@ type InstanceHeartbeat struct {
 	SeenAt      time.Time
 }
 
+const (
+	postgresSerializationFailure = "40001"
+	postgresDeadlock             = "40P01"
+)
+
 type sqlStore struct {
 	sqlstore sqlstore.SQLStore
 }
@@ -83,8 +96,17 @@ func NewStore(store sqlstore.SQLStore) Store {
 	return &sqlStore{sqlstore: store}
 }
 
+func (s *sqlStore) RunInTx(ctx context.Context, cb func(ctx context.Context) error) error {
+	err := s.sqlstore.RunInTxCtx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable}, cb)
+	var state interface{ SQLState() string }
+	if errors.As(err, &state) && slices.Contains([]string{postgresSerializationFailure, postgresDeadlock}, state.SQLState()) {
+		return errors.Wrapf(err, errors.TypeAlreadyExists, errors.CodeAlreadyExists, "the settings changed at the same time, so try again")
+	}
+	return err
+}
+
 func (s *sqlStore) CreateCluster(ctx context.Context, cluster *collectorfleettypes.CollectorCluster) error {
-	_, err := s.sqlstore.BunDB().NewInsert().Model(cluster).Exec(ctx)
+	_, err := s.sqlstore.BunDBCtx(ctx).NewInsert().Model(cluster).Exec(ctx)
 	if err != nil {
 		return s.sqlstore.WrapAlreadyExistsErrf(err, errors.CodeAlreadyExists, "collector cluster %q already exists", cluster.Name)
 	}
@@ -93,7 +115,7 @@ func (s *sqlStore) CreateCluster(ctx context.Context, cluster *collectorfleettyp
 
 func (s *sqlStore) GetCluster(ctx context.Context, orgID, id valuer.UUID) (*collectorfleettypes.CollectorCluster, error) {
 	cluster := new(collectorfleettypes.CollectorCluster)
-	err := s.sqlstore.BunDB().NewSelect().
+	err := s.sqlstore.BunDBCtx(ctx).NewSelect().
 		Model(cluster).
 		Where("org_id = ?", orgID).
 		Where("id = ?", id).
@@ -106,7 +128,7 @@ func (s *sqlStore) GetCluster(ctx context.Context, orgID, id valuer.UUID) (*coll
 
 func (s *sqlStore) GetClusterByTokenHash(ctx context.Context, tokenHash string) (*collectorfleettypes.CollectorCluster, error) {
 	cluster := new(collectorfleettypes.CollectorCluster)
-	err := s.sqlstore.BunDB().NewSelect().
+	err := s.sqlstore.BunDBCtx(ctx).NewSelect().
 		Model(cluster).
 		Where("token_hash = ?", tokenHash).
 		Scan(ctx)
@@ -118,7 +140,7 @@ func (s *sqlStore) GetClusterByTokenHash(ctx context.Context, tokenHash string) 
 
 func (s *sqlStore) ListClusters(ctx context.Context, orgID valuer.UUID) ([]collectorfleettypes.CollectorCluster, error) {
 	var clusters []collectorfleettypes.CollectorCluster
-	err := s.sqlstore.BunDB().NewSelect().
+	err := s.sqlstore.BunDBCtx(ctx).NewSelect().
 		Model(&clusters).
 		Where("org_id = ?", orgID).
 		OrderExpr("created_at ASC, name ASC").
@@ -130,7 +152,7 @@ func (s *sqlStore) ListClusters(ctx context.Context, orgID valuer.UUID) ([]colle
 }
 
 func (s *sqlStore) UpdateCluster(ctx context.Context, cluster *collectorfleettypes.CollectorCluster) error {
-	res, err := s.sqlstore.BunDB().NewUpdate().
+	res, err := s.sqlstore.BunDBCtx(ctx).NewUpdate().
 		Model(cluster).
 		Column("name", "data_endpoint", "labels", "updated_at").
 		Where("org_id = ?", cluster.OrgID).
@@ -146,7 +168,7 @@ func (s *sqlStore) UpdateCluster(ctx context.Context, cluster *collectorfleettyp
 }
 
 func (s *sqlStore) UpdateClusterTokenHash(ctx context.Context, orgID, id valuer.UUID, tokenHash string, updatedAt time.Time) error {
-	res, err := s.sqlstore.BunDB().NewUpdate().
+	res, err := s.sqlstore.BunDBCtx(ctx).NewUpdate().
 		Model((*collectorfleettypes.CollectorCluster)(nil)).
 		Set("token_hash = ?", tokenHash).
 		Set("updated_at = ?", updatedAt).
@@ -196,7 +218,7 @@ func (s *sqlStore) ListInstancesByClusters(ctx context.Context, clusterIDs []val
 		ids[i] = id.StringValue()
 	}
 	var instances []collectorfleettypes.CollectorInstance
-	err := s.sqlstore.BunDB().NewSelect().
+	err := s.sqlstore.BunDBCtx(ctx).NewSelect().
 		Model(&instances).
 		Where("cluster_id IN (?)", sliceToExpr(ids)).
 		OrderExpr("last_seen_at DESC, instance_uid ASC").
@@ -272,7 +294,7 @@ func (s *sqlStore) UpsertInstance(ctx context.Context, update InstanceHeartbeat)
 }
 
 func (s *sqlStore) MarkInstanceDisconnected(ctx context.Context, clusterID valuer.UUID, instanceUID string, at time.Time) error {
-	_, err := s.sqlstore.BunDB().NewUpdate().
+	_, err := s.sqlstore.BunDBCtx(ctx).NewUpdate().
 		Model((*collectorfleettypes.CollectorInstance)(nil)).
 		Set("state = ?", collectorfleettypes.StateDisconnected).
 		Set("last_seen_at = ?", at).
@@ -303,11 +325,11 @@ func (s *sqlStore) CreateSource(ctx context.Context, source *collectorfleettypes
 
 func (s *sqlStore) GetSource(ctx context.Context, orgID, id valuer.UUID) (*collectorfleettypes.CollectorSource, []valuer.UUID, error) {
 	src := new(collectorfleettypes.CollectorSource)
-	if err := s.sqlstore.BunDB().NewSelect().Model(src).Where("org_id = ?", orgID).Where("id = ?", id).Scan(ctx); err != nil {
+	if err := s.sqlstore.BunDBCtx(ctx).NewSelect().Model(src).Where("org_id = ?", orgID).Where("id = ?", id).Scan(ctx); err != nil {
 		return nil, nil, s.sqlstore.WrapNotFoundErrf(err, errors.CodeNotFound, "collector source %q not found", id.StringValue())
 	}
 	var links []collectorfleettypes.CollectorSourceCluster
-	if err := s.sqlstore.BunDB().NewSelect().Model(&links).Where("source_id = ?", id).Scan(ctx); err != nil {
+	if err := s.sqlstore.BunDBCtx(ctx).NewSelect().Model(&links).Where("source_id = ?", id).Scan(ctx); err != nil {
 		return nil, nil, err
 	}
 	clusterIDs := make([]valuer.UUID, len(links))
@@ -319,7 +341,7 @@ func (s *sqlStore) GetSource(ctx context.Context, orgID, id valuer.UUID) (*colle
 
 func (s *sqlStore) ListSources(ctx context.Context, orgID valuer.UUID) ([]collectorfleettypes.CollectorSource, map[string][]string, error) {
 	var sources []collectorfleettypes.CollectorSource
-	if err := s.sqlstore.BunDB().NewSelect().Model(&sources).Where("org_id = ?", orgID).OrderExpr("created_at ASC, name ASC").Scan(ctx); err != nil {
+	if err := s.sqlstore.BunDBCtx(ctx).NewSelect().Model(&sources).Where("org_id = ?", orgID).OrderExpr("created_at ASC, name ASC").Scan(ctx); err != nil {
 		return nil, nil, err
 	}
 	linksMap := make(map[string][]string, len(sources))
@@ -331,7 +353,7 @@ func (s *sqlStore) ListSources(ctx context.Context, orgID valuer.UUID) ([]collec
 		ids[i] = src.ID.StringValue()
 	}
 	var links []collectorfleettypes.CollectorSourceCluster
-	if err := s.sqlstore.BunDB().NewSelect().Model(&links).Where("source_id IN (?)", sliceToExpr(ids)).Scan(ctx); err != nil {
+	if err := s.sqlstore.BunDBCtx(ctx).NewSelect().Model(&links).Where("source_id IN (?)", sliceToExpr(ids)).Scan(ctx); err != nil {
 		return nil, nil, err
 	}
 	for _, l := range links {
@@ -386,7 +408,7 @@ func (s *sqlStore) DeleteSource(ctx context.Context, orgID, id valuer.UUID) erro
 
 func (s *sqlStore) ListEnabledSourcesForCluster(ctx context.Context, clusterID valuer.UUID) ([]collectorfleettypes.CollectorSource, error) {
 	var links []collectorfleettypes.CollectorSourceCluster
-	if err := s.sqlstore.BunDB().NewSelect().Model(&links).Where("cluster_id = ?", clusterID).Scan(ctx); err != nil {
+	if err := s.sqlstore.BunDBCtx(ctx).NewSelect().Model(&links).Where("cluster_id = ?", clusterID).Scan(ctx); err != nil {
 		return nil, err
 	}
 	if len(links) == 0 {
@@ -397,14 +419,14 @@ func (s *sqlStore) ListEnabledSourcesForCluster(ctx context.Context, clusterID v
 		ids[i] = l.SourceID.StringValue()
 	}
 	var sources []collectorfleettypes.CollectorSource
-	if err := s.sqlstore.BunDB().NewSelect().Model(&sources).Where("id IN (?)", sliceToExpr(ids)).Where("enabled = ?", true).Scan(ctx); err != nil {
+	if err := s.sqlstore.BunDBCtx(ctx).NewSelect().Model(&sources).Where("id IN (?)", sliceToExpr(ids)).Where("enabled = ?", true).Scan(ctx); err != nil {
 		return nil, err
 	}
 	return sources, nil
 }
 
 func (s *sqlStore) CreateSecret(ctx context.Context, secret *collectorfleettypes.CollectorSecret) error {
-	if _, err := s.sqlstore.BunDB().NewInsert().Model(secret).Exec(ctx); err != nil {
+	if _, err := s.sqlstore.BunDBCtx(ctx).NewInsert().Model(secret).Exec(ctx); err != nil {
 		return s.sqlstore.WrapAlreadyExistsErrf(err, errors.CodeAlreadyExists, "a collector secret with the name %q or the file name %q already exists", secret.Name, secret.FileName)
 	}
 	return nil
@@ -412,7 +434,7 @@ func (s *sqlStore) CreateSecret(ctx context.Context, secret *collectorfleettypes
 
 func (s *sqlStore) GetSecret(ctx context.Context, orgID, id valuer.UUID) (*collectorfleettypes.CollectorSecret, error) {
 	sec := new(collectorfleettypes.CollectorSecret)
-	if err := s.sqlstore.BunDB().NewSelect().Model(sec).Where("org_id = ?", orgID).Where("id = ?", id).Scan(ctx); err != nil {
+	if err := s.sqlstore.BunDBCtx(ctx).NewSelect().Model(sec).Where("org_id = ?", orgID).Where("id = ?", id).Scan(ctx); err != nil {
 		return nil, s.sqlstore.WrapNotFoundErrf(err, errors.CodeNotFound, "collector secret %q not found", id.StringValue())
 	}
 	return sec, nil
@@ -420,7 +442,7 @@ func (s *sqlStore) GetSecret(ctx context.Context, orgID, id valuer.UUID) (*colle
 
 func (s *sqlStore) GetSecretByName(ctx context.Context, orgID valuer.UUID, name string) (*collectorfleettypes.CollectorSecret, error) {
 	sec := new(collectorfleettypes.CollectorSecret)
-	if err := s.sqlstore.BunDB().NewSelect().Model(sec).Where("org_id = ?", orgID).Where("name = ?", name).Scan(ctx); err != nil {
+	if err := s.sqlstore.BunDBCtx(ctx).NewSelect().Model(sec).Where("org_id = ?", orgID).Where("name = ?", name).Scan(ctx); err != nil {
 		return nil, s.sqlstore.WrapNotFoundErrf(err, errors.CodeNotFound, "collector secret %q not found", name)
 	}
 	return sec, nil
@@ -428,14 +450,14 @@ func (s *sqlStore) GetSecretByName(ctx context.Context, orgID valuer.UUID, name 
 
 func (s *sqlStore) ListSecrets(ctx context.Context, orgID valuer.UUID) ([]collectorfleettypes.CollectorSecret, error) {
 	var secrets []collectorfleettypes.CollectorSecret
-	if err := s.sqlstore.BunDB().NewSelect().Model(&secrets).Where("org_id = ?", orgID).OrderExpr("created_at ASC, name ASC").Scan(ctx); err != nil {
+	if err := s.sqlstore.BunDBCtx(ctx).NewSelect().Model(&secrets).Where("org_id = ?", orgID).OrderExpr("created_at ASC, name ASC").Scan(ctx); err != nil {
 		return nil, err
 	}
 	return secrets, nil
 }
 
 func (s *sqlStore) UpdateSecretCiphertext(ctx context.Context, orgID, id valuer.UUID, ciphertext string, updatedAt time.Time) error {
-	res, err := s.sqlstore.BunDB().NewUpdate().
+	res, err := s.sqlstore.BunDBCtx(ctx).NewUpdate().
 		Model((*collectorfleettypes.CollectorSecret)(nil)).
 		Set("ciphertext = ?", ciphertext).
 		Set("updated_at = ?", updatedAt).
@@ -452,7 +474,7 @@ func (s *sqlStore) UpdateSecretCiphertext(ctx context.Context, orgID, id valuer.
 }
 
 func (s *sqlStore) DeleteSecret(ctx context.Context, orgID, id valuer.UUID) error {
-	res, err := s.sqlstore.BunDB().NewDelete().
+	res, err := s.sqlstore.BunDBCtx(ctx).NewDelete().
 		Model((*collectorfleettypes.CollectorSecret)(nil)).
 		Where("org_id = ?", orgID).
 		Where("id = ?", id).
@@ -496,7 +518,7 @@ func (s *sqlStore) CreateNextConfigVersion(ctx context.Context, ver *collectorfl
 
 func (s *sqlStore) GetLatestConfigVersion(ctx context.Context, clusterID valuer.UUID) (*collectorfleettypes.CollectorConfigVersion, error) {
 	ver := new(collectorfleettypes.CollectorConfigVersion)
-	err := s.sqlstore.BunDB().NewSelect().
+	err := s.sqlstore.BunDBCtx(ctx).NewSelect().
 		Model(ver).
 		Where("cluster_id = ?", clusterID).
 		OrderExpr("version DESC").
@@ -510,7 +532,7 @@ func (s *sqlStore) GetLatestConfigVersion(ctx context.Context, clusterID valuer.
 
 func (s *sqlStore) GetConfigVersion(ctx context.Context, clusterID valuer.UUID, version int) (*collectorfleettypes.CollectorConfigVersion, error) {
 	ver := new(collectorfleettypes.CollectorConfigVersion)
-	err := s.sqlstore.BunDB().NewSelect().
+	err := s.sqlstore.BunDBCtx(ctx).NewSelect().
 		Model(ver).
 		Where("cluster_id = ?", clusterID).
 		Where("version = ?", version).
@@ -523,7 +545,7 @@ func (s *sqlStore) GetConfigVersion(ctx context.Context, clusterID valuer.UUID, 
 
 func (s *sqlStore) ListConfigVersions(ctx context.Context, clusterID valuer.UUID) ([]collectorfleettypes.CollectorConfigVersion, error) {
 	var versions []collectorfleettypes.CollectorConfigVersion
-	err := s.sqlstore.BunDB().NewSelect().
+	err := s.sqlstore.BunDBCtx(ctx).NewSelect().
 		Model(&versions).
 		Where("cluster_id = ?", clusterID).
 		OrderExpr("version DESC").
@@ -534,9 +556,31 @@ func (s *sqlStore) ListConfigVersions(ctx context.Context, clusterID valuer.UUID
 	return versions, nil
 }
 
+func (s *sqlStore) ListDeliveredClusters(ctx context.Context, orgID valuer.UUID) ([]collectorfleettypes.CollectorCluster, error) {
+	var versions []collectorfleettypes.CollectorConfigVersion
+	err := s.sqlstore.BunDBCtx(ctx).NewSelect().
+		Model(&versions).
+		Distinct().
+		Column("cluster_id", "cluster_name", "cluster_labels").
+		Where("cluster_id IN (SELECT id FROM collector_cluster WHERE org_id = ?)", orgID).
+		Where("state <> ?", collectorfleettypes.VersionStatePending).
+		Where("cluster_name <> ''").
+		Scan(ctx)
+	if err != nil {
+		return nil, err
+	}
+	clusters := make([]collectorfleettypes.CollectorCluster, len(versions))
+	for i, version := range versions {
+		clusters[i] = collectorfleettypes.CollectorCluster{
+			Identifiable: types.Identifiable{ID: version.ClusterID}, OrgID: orgID, Name: version.ClusterName, Labels: version.ClusterLabels,
+		}
+	}
+	return clusters, nil
+}
+
 func (s *sqlStore) GetLatestAppliedConfigVersion(ctx context.Context, clusterID valuer.UUID) (*collectorfleettypes.CollectorConfigVersion, error) {
 	ver := new(collectorfleettypes.CollectorConfigVersion)
-	err := s.sqlstore.BunDB().NewSelect().
+	err := s.sqlstore.BunDBCtx(ctx).NewSelect().
 		Model(ver).
 		Where("cluster_id = ?", clusterID).
 		Where("state = ?", collectorfleettypes.VersionStateApplied).
@@ -551,7 +595,7 @@ func (s *sqlStore) GetLatestAppliedConfigVersion(ctx context.Context, clusterID 
 
 // MarkConfigVersionSent leaves a version alone that a collector has already answered.
 func (s *sqlStore) MarkConfigVersionSent(ctx context.Context, id valuer.UUID, updatedAt time.Time) error {
-	_, err := s.sqlstore.BunDB().NewUpdate().
+	_, err := s.sqlstore.BunDBCtx(ctx).NewUpdate().
 		Model((*collectorfleettypes.CollectorConfigVersion)(nil)).
 		Set("state = ?", collectorfleettypes.VersionStateSent).
 		Set("updated_at = ?", updatedAt).
@@ -562,7 +606,7 @@ func (s *sqlStore) MarkConfigVersionSent(ctx context.Context, id valuer.UUID, up
 }
 
 func (s *sqlStore) UpdateConfigVersionStateByID(ctx context.Context, id valuer.UUID, state string, updatedAt time.Time) error {
-	_, err := s.sqlstore.BunDB().NewUpdate().
+	_, err := s.sqlstore.BunDBCtx(ctx).NewUpdate().
 		Model((*collectorfleettypes.CollectorConfigVersion)(nil)).
 		Set("state = ?", state).
 		Set("updated_at = ?", updatedAt).
@@ -572,6 +616,6 @@ func (s *sqlStore) UpdateConfigVersionStateByID(ctx context.Context, id valuer.U
 }
 
 func (s *sqlStore) UpdateConfigVersionPipelines(ctx context.Context, ver *collectorfleettypes.CollectorConfigVersion) error {
-	_, err := s.sqlstore.BunDB().NewUpdate().Model(ver).Column("pipelines").Where("id = ?", ver.ID).Exec(ctx)
+	_, err := s.sqlstore.BunDBCtx(ctx).NewUpdate().Model(ver).Column("pipelines").Where("id = ?", ver.ID).Exec(ctx)
 	return err
 }

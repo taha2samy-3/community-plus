@@ -1,4 +1,5 @@
 import type {
+	LogRuleType,
 	MetricRuleType,
 	PipelineSignal,
 	PrometheusAuthKind,
@@ -7,7 +8,11 @@ import type {
 } from 'api/collectors';
 
 import type { OtlpAccess } from './installCommand';
-import type { RuleFieldDefinition, RuleTypeDefinition } from './types';
+import type {
+	PipelineTemplate,
+	RuleFieldDefinition,
+	RuleTypeDefinition,
+} from './types';
 
 export const COLLECTORS_TABS = [
 	'clusters',
@@ -35,6 +40,8 @@ export const RULE_ORDER: Record<PipelineSignal, string> = {
 		'Collectors first drop metrics, then change labels from top to bottom. The labels that you gave to a cluster always stay.',
 	traces:
 		'Collectors first drop spans, then change attributes. Whole traces are sampled where the first sample rule stands, and the rules below it run on what is left.',
+	logs:
+		'Collectors first drop logs, then sample them, and hide data last. The first sample rule that matches a log decides.',
 };
 
 export const AUTH_OPTIONS: { value: PrometheusAuthKind; label: string }[] = [
@@ -65,6 +72,33 @@ const ATTRIBUTE: RuleFieldDefinition = {
 	label: 'Attribute',
 	placeholder: 'user.email',
 };
+const ATTRIBUTE_MATCH: RuleFieldDefinition[] = [
+	{
+		name: 'attribute',
+		label: 'Where attribute',
+		placeholder: 'k8s.namespace.name',
+	},
+	{
+		name: 'attributeMatch',
+		label: 'Has value (regex)',
+		placeholder: '^test$',
+		onlyWhen: { name: 'attribute' },
+	},
+	{
+		name: 'attributeMin',
+		label: 'Is at least',
+		placeholder: 'Any number',
+		kind: 'number',
+		onlyWhen: { name: 'attribute' },
+	},
+	{
+		name: 'attributeMax',
+		label: 'Is at most',
+		placeholder: 'Any number',
+		kind: 'number',
+		onlyWhen: { name: 'attribute' },
+	},
+];
 const SPAN_MATCH: RuleFieldDefinition[] = [
 	{ name: 'service', label: 'Service', placeholder: 'payments' },
 	{
@@ -72,6 +106,7 @@ const SPAN_MATCH: RuleFieldDefinition[] = [
 		label: 'Span name (regex)',
 		placeholder: '/health$',
 	},
+	...ATTRIBUTE_MATCH,
 ];
 
 const SPAN_SCOPE: RuleFieldDefinition[] = [
@@ -81,6 +116,7 @@ const SPAN_SCOPE: RuleFieldDefinition[] = [
 		label: 'Only spans (regex)',
 		placeholder: 'All spans',
 	},
+	...ATTRIBUTE_MATCH,
 ];
 
 export const METRIC_RULES: RuleTypeDefinition<MetricRuleType>[] = [
@@ -160,6 +196,163 @@ export const TRACE_RULES: RuleTypeDefinition<TraceRuleType>[] = [
 				kind: 'number',
 			},
 			{ name: 'keepErrors', label: 'Always keep errors', kind: 'boolean' },
+		],
+	},
+];
+
+/** Stands for an empty value, which a select cannot have. */
+export const ANY_OPTION = 'any';
+
+const LOG_MATCH: RuleFieldDefinition[] = [
+	{ name: 'service', label: 'Service', placeholder: 'All services' },
+	{ name: 'bodyMatch', label: 'Text (regex)', placeholder: 'GET /health' },
+	...ATTRIBUTE_MATCH,
+];
+const LOG_SEVERITY: RuleFieldDefinition = {
+	name: 'belowSeverity',
+	label: 'Severity',
+	placeholder: 'Any severity',
+	kind: 'select',
+	options: [
+		{ value: ANY_OPTION, label: 'Any severity' },
+		{ value: 'DEBUG', label: 'Below DEBUG' },
+		{ value: 'INFO', label: 'Below INFO' },
+		{ value: 'WARN', label: 'Below WARN' },
+		{ value: 'ERROR', label: 'Below ERROR' },
+	],
+};
+
+export const LOG_RULES: RuleTypeDefinition<LogRuleType>[] = [
+	{ type: 'drop_log', label: 'Drop logs', fields: [...LOG_MATCH, LOG_SEVERITY] },
+	{ type: 'keep_log', label: 'Keep only logs', fields: LOG_MATCH },
+	{
+		type: 'sample_log',
+		label: 'Keep a sample',
+		fields: [
+			{
+				name: 'samplePercent',
+				label: 'Keep (%)',
+				placeholder: '10',
+				kind: 'number',
+			},
+			...LOG_MATCH,
+			LOG_SEVERITY,
+		],
+	},
+	{
+		type: 'hide_data',
+		label: 'Hide sensitive data',
+		fields: [
+			{
+				name: 'data',
+				label: 'What to hide',
+				placeholder: 'Choose what to hide',
+				kind: 'select',
+				options: [
+					{ value: 'secret', label: 'Passwords, tokens and API keys' },
+					{ value: 'email', label: 'Email addresses' },
+					{ value: 'card', label: 'Card numbers' },
+					{ value: 'ipv4', label: 'IP addresses (IPv4)' },
+					{ value: 'custom', label: 'Something else (regex)' },
+				],
+			},
+			{
+				name: 'pattern',
+				label: 'Regex',
+				placeholder: 'user-[0-9]+',
+				onlyWhen: { name: 'data', value: 'custom' },
+			},
+		],
+	},
+	{
+		type: 'redact_attribute',
+		label: 'Redact attribute',
+		fields: [ATTRIBUTE, ...LOG_MATCH],
+	},
+];
+
+const HEALTH_PATHS = '/(health|healthz|ready|readyz|live|livez|ping)\\b';
+
+export const METRIC_TEMPLATES: PipelineTemplate<MetricRuleType>[] = [
+	{
+		name: 'Drop Go runtime metrics',
+		description: 'go_* and process_* of Go programs',
+		rules: [{ type: 'drop_metric', values: { match: '^(go|process)_' } }],
+	},
+	{
+		name: 'Drop Java runtime metrics',
+		description: 'jvm_* of Java programs',
+		rules: [{ type: 'drop_metric', values: { match: '^jvm_' } }],
+	},
+	{
+		name: 'Add an environment label',
+		description: 'env=prod on every metric',
+		rules: [{ type: 'set_label', values: { label: 'env', value: 'prod' } }],
+	},
+];
+
+export const TRACE_TEMPLATES: PipelineTemplate<TraceRuleType>[] = [
+	{
+		name: 'Drop health checks',
+		description: 'Spans of /health, /ready, /live and /ping',
+		rules: [{ type: 'drop_span', values: { nameMatch: HEALTH_PATHS } }],
+	},
+	{
+		name: 'Keep errors, slow traces and 10%',
+		description:
+			'Request counts on the Services page then only cover kept traces',
+		rules: [
+			{
+				type: 'tail_sample',
+				values: { keepErrors: 'true', minDurationMs: '500', samplePercent: '10' },
+			},
+		],
+	},
+	{
+		name: 'Redact user details',
+		description: 'user.email, user.name and client.address',
+		rules: ['user.email', 'user.name', 'client.address'].map((key) => ({
+			type: 'redact_attribute',
+			values: { key },
+		})),
+	},
+];
+
+export const LOG_TEMPLATES: PipelineTemplate<LogRuleType>[] = [
+	{
+		name: 'Drop health checks',
+		description: 'Logs of /health, /ready, /live and /ping',
+		rules: [{ type: 'drop_log', values: { bodyMatch: HEALTH_PATHS } }],
+	},
+	{
+		name: 'Drop debug logs',
+		description: 'Everything below INFO',
+		rules: [{ type: 'drop_log', values: { belowSeverity: 'INFO' } }],
+	},
+	{
+		name: 'Keep errors and 10% of the rest',
+		description: 'A sample of the logs below ERROR',
+		rules: [
+			{
+				type: 'sample_log',
+				values: { samplePercent: '10', belowSeverity: 'ERROR' },
+			},
+		],
+	},
+	{
+		name: 'Hide secrets and card numbers',
+		description: 'Passwords, tokens, API keys and cards, in text and attributes',
+		rules: [
+			{ type: 'hide_data', values: { data: 'secret' } },
+			{ type: 'hide_data', values: { data: 'card' } },
+		],
+	},
+	{
+		name: 'Hide personal data',
+		description: 'Email and IP addresses, in text and attributes',
+		rules: [
+			{ type: 'hide_data', values: { data: 'email' } },
+			{ type: 'hide_data', values: { data: 'ipv4' } },
 		],
 	},
 ];

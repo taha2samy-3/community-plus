@@ -3168,6 +3168,10 @@ components:
           type: boolean
         id:
           type: string
+        logRules:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesLogProcessingRule'
+          type: array
         metricRules:
           items:
             $ref: '#/components/schemas/CollectorfleettypesMetricProcessingRule'
@@ -3240,6 +3244,137 @@ components:
           format: date-time
           type: string
         yaml:
+          type: string
+      type: object
+    CollectorfleettypesLogEffect:
+      properties:
+        dropped:
+          format: int64
+          type: integer
+        reductionPercent:
+          format: double
+          type: number
+        total:
+          format: int64
+          type: integer
+      type: object
+    CollectorfleettypesLogPreviewRequest:
+      properties:
+        clusterIds:
+          items:
+            type: string
+          type: array
+        filter:
+          type: string
+        limit:
+          type: integer
+        logs:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesLogSample'
+          type: array
+        rules:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesLogProcessingRule'
+          nullable: true
+          type: array
+        service:
+          type: string
+        window:
+          type: string
+      type: object
+    CollectorfleettypesLogPreviewResponse:
+      properties:
+        afterCount:
+          type: integer
+        beforeCount:
+          type: integer
+        diffs:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesLogSampleDiff'
+          nullable: true
+          type: array
+        droppedCount:
+          type: integer
+        effect:
+          $ref: '#/components/schemas/CollectorfleettypesLogEffect'
+        error:
+          type: string
+        generatedYaml:
+          type: string
+        notes:
+          items:
+            type: string
+          type: array
+        reductionPercent:
+          format: double
+          type: number
+        sampleSource:
+          type: string
+      type: object
+    CollectorfleettypesLogProcessingRule:
+      properties:
+        attribute:
+          type: string
+        attributeMatch:
+          type: string
+        attributeMax:
+          nullable: true
+          type: number
+        attributeMin:
+          nullable: true
+          type: number
+        belowSeverity:
+          type: string
+        bodyMatch:
+          type: string
+        data:
+          type: string
+        key:
+          type: string
+        pattern:
+          type: string
+        samplePercent:
+          format: double
+          type: number
+        service:
+          type: string
+        type:
+          type: string
+      type: object
+    CollectorfleettypesLogSample:
+      properties:
+        attributes:
+          additionalProperties: {}
+          type: object
+        body:
+          type: string
+        resource:
+          additionalProperties:
+            type: string
+          type: object
+        serviceName:
+          type: string
+        severity:
+          type: string
+        severityNumber:
+          type: integer
+        timestamp:
+          format: date-time
+          type: string
+      type: object
+    CollectorfleettypesLogSampleDiff:
+      properties:
+        after:
+          $ref: '#/components/schemas/CollectorfleettypesLogSample'
+        before:
+          $ref: '#/components/schemas/CollectorfleettypesLogSample'
+        changes:
+          items:
+            type: string
+          type: array
+        dropped:
+          type: boolean
+        reason:
           type: string
       type: object
     CollectorfleettypesMetricPreviewRequest:
@@ -3340,6 +3475,13 @@ components:
         dropped:
           type: boolean
       type: object
+    CollectorfleettypesMissingCluster:
+      properties:
+        canCreate:
+          type: boolean
+        name:
+          type: string
+      type: object
     CollectorfleettypesPipelineClusterStatus:
       properties:
         clusterId:
@@ -3391,6 +3533,10 @@ components:
           type: string
         enabled:
           type: boolean
+        logRules:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesLogProcessingRule'
+          type: array
         metricRules:
           items:
             $ref: '#/components/schemas/CollectorfleettypesMetricProcessingRule'
@@ -3510,6 +3656,65 @@ components:
           format: double
           type: number
       type: object
+    CollectorfleettypesSettingsChange:
+      properties:
+        action:
+          type: string
+        fields:
+          items:
+            type: string
+          type: array
+        kind:
+          type: string
+        name:
+          type: string
+        signal:
+          type: string
+      type: object
+    CollectorfleettypesSettingsExport:
+      properties:
+        yaml:
+          type: string
+      type: object
+    CollectorfleettypesSettingsImportRequest:
+      properties:
+        clusters:
+          additionalProperties:
+            type: string
+          type: object
+        dryRun:
+          type: boolean
+        revision:
+          type: string
+        secretValues:
+          additionalProperties:
+            type: string
+          type: object
+        yaml:
+          type: string
+      type: object
+    CollectorfleettypesSettingsImportResult:
+      properties:
+        changes:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesSettingsChange'
+          nullable: true
+          type: array
+        missingClusters:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesMissingCluster'
+          nullable: true
+          type: array
+        missingSecrets:
+          items:
+            type: string
+          nullable: true
+          type: array
+        revision:
+          type: string
+        saved:
+          type: boolean
+      type: object
     CollectorfleettypesSourceStatusResponse:
       properties:
         checkedAt:
@@ -3615,6 +3820,16 @@ components:
       type: object
     CollectorfleettypesTraceProcessingRule:
       properties:
+        attribute:
+          type: string
+        attributeMatch:
+          type: string
+        attributeMax:
+          nullable: true
+          type: number
+        attributeMin:
+          nullable: true
+          type: number
         keepErrors:
           type: boolean
         key:
@@ -3648,6 +3863,10 @@ components:
           type: string
         name:
           type: string
+        resource:
+          additionalProperties:
+            type: string
+          type: object
         serviceName:
           type: string
         spanId:
@@ -3698,6 +3917,10 @@ components:
           type: string
         enabled:
           type: boolean
+        logRules:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesLogProcessingRule'
+          type: array
         metricRules:
           items:
             $ref: '#/components/schemas/CollectorfleettypesMetricProcessingRule'
@@ -17023,8 +17246,8 @@ paths:
   /api/v1/collectors/pipelines:
     get:
       deprecated: false
-      description: Returns the metric or trace pipelines in the order in which they
-        run, and what became of them in each cluster.
+      description: Returns the pipelines of a signal in the order in which they run,
+        and what became of them in each cluster.
       operationId: ListCollectorPipelines
       parameters:
       - description: Which pipelines to return.
@@ -17034,6 +17257,7 @@ paths:
         schema:
           description: Which pipelines to return.
           enum:
+          - logs
           - metrics
           - traces
           type: string
@@ -17087,8 +17311,8 @@ paths:
       x-signoz-stability: alpha
     post:
       deprecated: false
-      description: Saves rules for metrics or traces. Collectors run them after the
-        cluster is applied.
+      description: Saves rules for metrics, traces or logs. Collectors run them after
+        the cluster is applied.
       operationId: CreateCollectorPipeline
       requestBody:
         content:
@@ -17376,6 +17600,63 @@ paths:
       security:
       - tokenizer: []
       summary: Reorder collector pipelines
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/preview/logs:
+    post:
+      deprecated: false
+      description: Read-only simulation of drop, sampling and redaction rules against
+        live or provided logs, with their effect on all logs of the time range. YAML
+        is omitted for viewers.
+      operationId: PreviewCollectorLogRules
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CollectorfleettypesLogPreviewRequest'
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesLogPreviewResponse'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Preview log processing rules against sample logs
       tags:
       - collectors
       x-signoz-stability: alpha
@@ -17719,6 +18000,131 @@ paths:
       security:
       - tokenizer: []
       summary: Replace collector secret value
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/settings:
+    get:
+      deprecated: false
+      description: Returns the clusters, sources and pipelines as YAML, or only the
+        pipelines of a signal. Secrets are named, and their values are left out.
+      operationId: ExportCollectorSettings
+      parameters:
+      - description: Exports only the pipelines of this signal.
+        in: query
+        name: signal
+        required: false
+        schema:
+          description: Exports only the pipelines of this signal.
+          enum:
+          - logs
+          - metrics
+          - traces
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesSettingsExport'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Export collector settings
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+    post:
+      deprecated: false
+      description: Adds what is new in an exported file and changes what has the same
+        name. It deletes nothing, and collectors get the settings after their cluster
+        is applied. A dry run only returns the changes.
+      operationId: ImportCollectorSettings
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CollectorfleettypesSettingsImportRequest'
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesSettingsImportResult'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Import collector settings
       tags:
       - collectors
       x-signoz-stability: alpha

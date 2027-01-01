@@ -259,6 +259,8 @@ func TestPreview_OnlyReadsTheChosenClusters(t *testing.T) {
 				asked = spec.Query
 			case qbtypes.QueryBuilderQuery[qbtypes.TraceAggregation]:
 				asked = spec.Filter.Expression
+			case qbtypes.QueryBuilderQuery[qbtypes.LogAggregation]:
+				asked = spec.Filter.Expression
 			}
 			return &qbtypes.QueryRangeResponse{}, nil
 		},
@@ -272,14 +274,71 @@ func TestPreview_OnlyReadsTheChosenClusters(t *testing.T) {
 		return err
 	}
 
+	logs := func(ids ...string) error {
+		_, err := svc.PreviewLogsRules(ctx, org, &collectorfleettypes.LogPreviewRequest{ClusterIDs: ids, Rules: []collectorfleettypes.LogProcessingRule{{Type: collectorfleettypes.LogRuleRedactAttribute, Key: "k"}}})
+		return err
+	}
+
+	require.NoError(t, logs(ids[2]))
+	assert.Equal(t, "resource.k8s.cluster.name IN ('dev')", asked)
 	require.NoError(t, metrics(ids[:2]...))
-	assert.Contains(t, asked, `"k8s.cluster.name"=~"prod\\.eu|prod-us"`)
+	assert.Contains(t, asked, `"k8s.cluster.name"=~"prod-us|prod\\.eu"`)
 	require.NoError(t, traces(ids[:2]...))
-	assert.Equal(t, `(a = 1 OR b = 2) AND resource.k8s.cluster.name IN ('prod.eu', 'prod-us')`, asked)
+	assert.Equal(t, `(a = 1 OR b = 2) AND resource.k8s.cluster.name IN ('prod-us', 'prod.eu')`, asked)
 	require.NoError(t, traces())
 	assert.NotContains(t, asked, "k8s.cluster.name")
+
+	store := svc.(*service).store
+	apply := func(id string, isDelivered bool) {
+		clusterID := valuer.MustNewUUID(id)
+		_, err := svc.ApplyClusterConfig(ctx, org, "u", clusterID)
+		require.NoError(t, err)
+		if isDelivered {
+			version, err := store.GetLatestConfigVersion(ctx, clusterID)
+			require.NoError(t, err)
+			require.NoError(t, store.MarkConfigVersionSent(ctx, version.ID, time.Now()))
+		}
+	}
+	rename := func(id, name, env string) {
+		_, err := svc.UpdateCluster(ctx, org, valuer.MustNewUUID(id), &collectorfleettypes.UpdatableCluster{Name: name, Labels: map[string]string{"env": env}})
+		require.NoError(t, err)
+	}
+	apply(ids[2], true)
+	rename(ids[2], "test", "prod")
+	require.NoError(t, logs(ids[2]))
+	assert.Equal(t, "resource.k8s.cluster.name IN ('dev', 'test')", asked, "data from before the rename has the old name")
+	rename(ids[1], "dev", "prod")
+	apply(ids[1], false)
+	require.NoError(t, logs(ids[2]))
+	assert.Equal(t, "resource.k8s.cluster.name IN ('dev', 'test')", asked, "no collector of the other cluster has the name yet")
+	apply(ids[1], true)
+	require.NoError(t, logs(ids[2]))
+	assert.Equal(t, "resource.k8s.cluster.name IN ('dev', 'test')", asked, "the collectors can still use the name that another cluster got")
+	resp, err := svc.PreviewLogsRules(ctx, org, &collectorfleettypes.LogPreviewRequest{ClusterIDs: ids[1:2], Rules: []collectorfleettypes.LogProcessingRule{{Type: collectorfleettypes.LogRuleRedactAttribute, Key: "k"}}})
+	require.NoError(t, err)
+	assert.Equal(t, "resource.k8s.cluster.name IN ('dev')", asked)
+	assert.Equal(t, []string{"Another cluster has used the name dev too, so some of this data can be from there."}, resp.Notes)
+
+	rename(ids[0], "never", "prod")
+	apply(ids[0], false)
+	rename(ids[0], "first", "prod")
+	require.NoError(t, logs(ids[0]))
+	assert.Equal(t, "resource.k8s.cluster.name IN ('first')", asked, "no collector got the other names")
+	apply(ids[0], true)
+	rename(ids[0], "second", "staging")
+
+	svc.SetQuerier(&queriertest.MockQuerier{QueryRangeFunc: func(context.Context, valuer.UUID, *qbtypes.QueryRangeRequest) (*qbtypes.QueryRangeResponse, error) {
+		return makeTSResp([]*qbtypes.TimeSeries{{
+			Labels: []*qbtypes.Label{promLabel("__name__", "up"), promLabel("env", "prod"), promLabel("pod", "a"), promLabel("k8s.cluster.name", "first")},
+			Values: []*qbtypes.TimeSeriesValue{{Timestamp: time.Now().UnixMilli(), Value: 1}},
+		}}), nil
+	}})
+	kept, err := svc.PreviewMetricsRules(ctx, org, &collectorfleettypes.MetricPreviewRequest{Rules: []collectorfleettypes.MetricProcessingRule{{Type: collectorfleettypes.MetricRuleKeepLabel, Label: "^job$"}}})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"env": "prod", "k8s.cluster.name": "first"}, kept.Diffs[0].After.Labels, "collectors still set the name and labels that they got")
 
 	unknown := valuer.GenerateUUID().StringValue()
 	require.Error(t, metrics(unknown))
 	require.Error(t, traces(unknown))
+	require.Error(t, logs(unknown))
 }

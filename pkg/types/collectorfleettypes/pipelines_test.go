@@ -18,6 +18,7 @@ func TestCollectorPipeline_SetRejectsWhatCollectorsCannotRun(t *testing.T) {
 		pass   bool
 	}{
 		"metrics":      {PipelineSignalMetrics, UpdatablePipeline{Name: "a", MetricRules: rule}, true},
+		"logs":         {PipelineSignalLogs, UpdatablePipeline{Name: "a", LogRules: []LogProcessingRule{{Type: LogRuleDrop, Service: "a"}}}, true},
 		"no name":      {PipelineSignalMetrics, UpdatablePipeline{Name: " ", MetricRules: rule}, false},
 		"no rules":     {PipelineSignalMetrics, UpdatablePipeline{Name: "a"}, false},
 		"wrong signal": {PipelineSignalTraces, UpdatablePipeline{Name: "a", MetricRules: rule}, false},
@@ -41,6 +42,7 @@ func TestBuildClusterCollectorYAML_RunsThePipelinesOfTheCluster(t *testing.T) {
 		pipeline(PipelineSignalMetrics, `[{"type":"drop_metric","match":"off"}]`, false),
 		pipeline(PipelineSignalMetrics, `[{"type":"drop_metric","match":"other"}]`, true, elsewhere.StringValue()),
 		pipeline(PipelineSignalTraces, `[{"type":"drop_span","nameMatch":"health"},{"type":"redact_attribute","key":"k"},{"type":"tail_sample","samplePercent":10}]`, true),
+		pipeline(PipelineSignalLogs, `[{"type":"hide_data","data":"email"}]`, true),
 	}, here)
 	require.NoError(t, err)
 	raw, _, err := BuildClusterCollectorYAML(CollectorCluster{Name: "prod"}, nil, rules, nil)
@@ -61,8 +63,8 @@ func TestBuildClusterCollectorYAML_RunsThePipelinesOfTheCluster(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal([]byte(raw), &doc))
 	assert.Equal(t, []string{`IsMatch(name, "first")`, `IsMatch(name, "second")`}, doc.Processors["filter/metrics"].Metrics.Metric)
 	assert.Equal(t, []string{"memory_limiter", "filter/metrics", "resource/cluster", "batch"}, doc.Service.Pipelines["metrics"].Processors)
-	assert.Equal(t, []string{"memory_limiter", "filter/traces", "transform/traces", "tail_sampling", "resource/cluster", "batch"}, doc.Service.Pipelines["traces"].Processors)
-	assert.Equal(t, []string{"memory_limiter", "resource/cluster", "batch"}, doc.Service.Pipelines["logs"].Processors)
+	assert.Equal(t, []string{"memory_limiter", "resource/cluster", "filter/traces", "transform/traces", "tail_sampling", "batch"}, doc.Service.Pipelines["traces"].Processors)
+	assert.Equal(t, []string{"memory_limiter", "resource/cluster", "redaction/logs", "resource/cluster_name", "batch"}, doc.Service.Pipelines["logs"].Processors)
 }
 
 func TestCollectorPipeline_StatusIn(t *testing.T) {
