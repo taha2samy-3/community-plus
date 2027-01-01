@@ -29,11 +29,13 @@ def create_signoz(
     cache_key: str = "signoz",
     env_overrides: dict | None = None,
     tls: types.TLS | None = None,
+    host_port: int | None = None,
 ) -> types.SigNoz:
     """
     Factory function for creating a SigNoz container.
     Accepts optional env_overrides to customize the container environment, and
     an optional integration CA (tls) to trust in addition to the system roots.
+    Set host_port when an env var needs the port of the host, such as the external URL.
     """
 
     def create() -> types.SigNoz:
@@ -48,9 +50,9 @@ def create_signoz(
             arch = "amd64"
 
         # Build the image
-        dockerfile_path = "cmd/enterprise/Dockerfile.integration"
+        dockerfile_path = "cmd/community/Dockerfile.integration"
         if with_web:
-            dockerfile_path = "cmd/enterprise/Dockerfile.with-web.integration"
+            dockerfile_path = "cmd/community/Dockerfile.with-web.integration"
 
         # Docker build context is the repo root — one up from pytest's
         # rootdir (tests/).
@@ -68,8 +70,6 @@ def create_signoz(
                 "signoz:integration",
                 "--build-arg",
                 f"TARGETARCH={arch}",
-                "--build-arg",
-                f"ZEUSURL={zeus.container_configs['8080'].base()}",
                 str(context),
             ],
             check=True,
@@ -108,7 +108,10 @@ def create_signoz(
         container = DockerContainer("signoz:integration")
         for k, v in env.items():
             container.with_env(k, v)
-        container.with_exposed_ports(8080)
+        if host_port:
+            container.with_bind_ports(8080, host_port)
+        else:
+            container.with_exposed_ports(8080)
         container.with_network(network=network)
 
         provider = request.config.getoption("--sqlstore-provider")
