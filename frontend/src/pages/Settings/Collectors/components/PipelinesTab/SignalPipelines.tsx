@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { ReactNode, useState } from 'react';
 import { Plus } from '@signozhq/icons';
 import { Button } from '@signozhq/ui/button';
 import { Skeleton } from '@signozhq/ui/skeleton';
@@ -33,10 +33,15 @@ import styles from '../../Collectors.module.scss';
 
 interface SignalPipelinesProps {
 	signal: PipelineSignal;
+	/** Shown below the list, and hidden while a pipeline is open. */
+	children?: ReactNode;
 }
 
 /** The saved rules of one signal, and what became of them in each cluster. */
-function SignalPipelines({ signal }: SignalPipelinesProps): JSX.Element {
+function SignalPipelines({
+	signal,
+	children,
+}: SignalPipelinesProps): JSX.Element {
 	const { user } = useAppContext();
 	const isAdmin = user.role === USER_ROLES.ADMIN;
 	const [editing, setEditing] = useState<CollectorPipeline | 'new' | null>(null);
@@ -61,7 +66,12 @@ function SignalPipelines({ signal }: SignalPipelinesProps): JSX.Element {
 	);
 
 	if (!pipelines || !clusters) {
-		return error ? errorCallout : <Skeleton active paragraph={{ rows: 4 }} />;
+		return (
+			<div className={styles.stack}>
+				{error ? errorCallout : <Skeleton active paragraph={{ rows: 4 }} />}
+				{children}
+			</div>
+		);
 	}
 
 	if (editing) {
@@ -114,10 +124,15 @@ function SignalPipelines({ signal }: SignalPipelinesProps): JSX.Element {
 				</Text>
 			)}
 			{signal === 'logs' && (
-				<Text>
-					These rules run in the collectors of your clusters, before logs are sent.
-					Logs that reach SigNoz without these collectors are not changed.
-				</Text>
+				<div>
+					<Text strong color="main">
+						In your clusters
+					</Text>
+					<Text>
+						These run first, in your collectors, before logs are sent. Changes start
+						when you apply them to a cluster.
+					</Text>
+				</div>
 			)}
 			{pipelines.length === 0 ? (
 				<EmptyState
@@ -170,6 +185,7 @@ function SignalPipelines({ signal }: SignalPipelinesProps): JSX.Element {
 					</div>
 				</>
 			)}
+			{children}
 			{deleting && (
 				<ConfirmDialog
 					title={`Delete ${deleting.name}`}

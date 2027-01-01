@@ -11,6 +11,7 @@ import PipelinePage from 'container/PipelinePage/Layouts/Pipeline';
 import { useNotifications } from 'hooks/useNotifications';
 import ErrorBoundaryFallback from 'pages/ErrorBoundaryFallback/ErrorBoundaryFallback';
 import SignalPipelines from 'pages/Settings/Collectors/components/PipelinesTab/SignalPipelines';
+import Text from 'pages/Settings/Collectors/components/Text';
 import { SuccessResponse } from 'types/api';
 import { Pipeline } from 'types/api/pipeline/def';
 
@@ -53,18 +54,22 @@ function Pipelines(): JSX.Element {
 				key: 'pipelines',
 				label: `Pipelines`,
 				children: (
-					<PipelinePage
-						refetchPipelineLists={refetchPipelineLists}
-						pipelineData={pipelineData?.payload as Pipeline}
-					/>
-				),
-			},
-			{
-				key: 'collector-rules',
-				label: `Drop & Hide`,
-				children: (
-					<div className="pipeline-tabs-rules">
-						<SignalPipelines signal="logs" />
+					<div className="pipeline-tabs-list">
+						<SignalPipelines signal="logs">
+							<section data-testid="signoz-pipelines">
+								<Text strong color="main">
+									In SigNoz
+								</Text>
+								<Text>
+									These run next, on every log that reaches SigNoz. Changes start when you
+									save them.
+								</Text>
+								<PipelinePage
+									refetchPipelineLists={refetchPipelineLists}
+									pipelineData={pipelineData?.payload as Pipeline}
+								/>
+							</section>
+						</SignalPipelines>
 					</div>
 				),
 			},
