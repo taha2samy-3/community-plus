@@ -37,6 +37,8 @@ type Store interface {
 	// ListPipelines returns them in the order in which they run. An empty signal means all.
 	ListPipelines(ctx context.Context, orgID valuer.UUID, signal string) ([]collectorfleettypes.CollectorPipeline, error)
 	UpdatePipeline(ctx context.Context, pipeline *collectorfleettypes.CollectorPipeline) error
+	// SwitchPipeline stores only whether the pipeline is on, and who changed it.
+	SwitchPipeline(ctx context.Context, pipeline *collectorfleettypes.CollectorPipeline) error
 	DeletePipeline(ctx context.Context, orgID, id valuer.UUID) error
 	ReorderPipelines(ctx context.Context, orgID valuer.UUID, signal string, ids []valuer.UUID) error
 
@@ -47,13 +49,15 @@ type Store interface {
 	UpdateSecretCiphertext(ctx context.Context, orgID, id valuer.UUID, ciphertext string, updatedAt time.Time) error
 	DeleteSecret(ctx context.Context, orgID, id valuer.UUID) error
 
-	CreateNextConfigVersion(ctx context.Context, clusterID valuer.UUID, yamlStr, hash, state, createdBy string, now time.Time) (*collectorfleettypes.CollectorConfigVersion, error)
+	// CreateNextConfigVersion gives the version its ID and number.
+	CreateNextConfigVersion(ctx context.Context, ver *collectorfleettypes.CollectorConfigVersion) error
 	GetLatestConfigVersion(ctx context.Context, clusterID valuer.UUID) (*collectorfleettypes.CollectorConfigVersion, error)
 	GetConfigVersion(ctx context.Context, clusterID valuer.UUID, version int) (*collectorfleettypes.CollectorConfigVersion, error)
 	ListConfigVersions(ctx context.Context, clusterID valuer.UUID) ([]collectorfleettypes.CollectorConfigVersion, error)
 	GetLatestAppliedConfigVersion(ctx context.Context, clusterID valuer.UUID) (*collectorfleettypes.CollectorConfigVersion, error)
 	MarkConfigVersionSent(ctx context.Context, id valuer.UUID, updatedAt time.Time) error
 	UpdateConfigVersionStateByID(ctx context.Context, id valuer.UUID, state string, updatedAt time.Time) error
+	UpdateConfigVersionPipelines(ctx context.Context, ver *collectorfleettypes.CollectorConfigVersion) error
 }
 
 type InstanceHeartbeat struct {
@@ -462,15 +466,14 @@ func (s *sqlStore) DeleteSecret(ctx context.Context, orgID, id valuer.UUID) erro
 	return nil
 }
 
-func (s *sqlStore) CreateNextConfigVersion(ctx context.Context, clusterID valuer.UUID, yamlStr, hash, state, createdBy string, now time.Time) (*collectorfleettypes.CollectorConfigVersion, error) {
-	var created *collectorfleettypes.CollectorConfigVersion
-	err := s.sqlstore.RunInTxCtx(ctx, nil, func(txCtx context.Context) error {
+func (s *sqlStore) CreateNextConfigVersion(ctx context.Context, ver *collectorfleettypes.CollectorConfigVersion) error {
+	return s.sqlstore.RunInTxCtx(ctx, nil, func(txCtx context.Context) error {
 		db := s.sqlstore.BunDBCtx(txCtx)
 		// Locks the cluster, so that two versions made at the same time get different numbers.
 		_, err := db.NewUpdate().
 			Model((*collectorfleettypes.CollectorCluster)(nil)).
 			Set("updated_at = updated_at").
-			Where("id = ?", clusterID).
+			Where("id = ?", ver.ClusterID).
 			Exec(txCtx)
 		if err != nil {
 			return err
@@ -479,31 +482,16 @@ func (s *sqlStore) CreateNextConfigVersion(ctx context.Context, clusterID valuer
 		err = db.NewSelect().
 			Model((*collectorfleettypes.CollectorConfigVersion)(nil)).
 			ColumnExpr("COALESCE(MAX(version), 0)").
-			Where("cluster_id = ?", clusterID).
+			Where("cluster_id = ?", ver.ClusterID).
 			Scan(txCtx, &maxVer)
 		if err != nil {
 			return err
 		}
-		ver := &collectorfleettypes.CollectorConfigVersion{
-			Identifiable:  types.Identifiable{ID: valuer.GenerateUUID()},
-			TimeAuditable: types.TimeAuditable{CreatedAt: now, UpdatedAt: now},
-			ClusterID:     clusterID,
-			Version:       maxVer + 1,
-			YAML:          yamlStr,
-			Hash:          hash,
-			State:         state,
-			CreatedBy:     createdBy,
-		}
-		if _, err := db.NewInsert().Model(ver).Exec(txCtx); err != nil {
-			return err
-		}
-		created = ver
-		return nil
+		ver.ID = valuer.GenerateUUID()
+		ver.Version = maxVer + 1
+		_, err = db.NewInsert().Model(ver).Exec(txCtx)
+		return err
 	})
-	if err != nil {
-		return nil, err
-	}
-	return created, nil
 }
 
 func (s *sqlStore) GetLatestConfigVersion(ctx context.Context, clusterID valuer.UUID) (*collectorfleettypes.CollectorConfigVersion, error) {
@@ -580,5 +568,10 @@ func (s *sqlStore) UpdateConfigVersionStateByID(ctx context.Context, id valuer.U
 		Set("updated_at = ?", updatedAt).
 		Where("id = ?", id).
 		Exec(ctx)
+	return err
+}
+
+func (s *sqlStore) UpdateConfigVersionPipelines(ctx context.Context, ver *collectorfleettypes.CollectorConfigVersion) error {
+	_, err := s.sqlstore.BunDB().NewUpdate().Model(ver).Column("pipelines").Where("id = ?", ver.ID).Exec(ctx)
 	return err
 }

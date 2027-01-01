@@ -89,6 +89,13 @@ export interface UseRuleDraftsReturn<TType extends string> {
 	remove: (id: number) => void;
 }
 
+export interface UsePreviewReturn<TResult> {
+	result: TResult | undefined;
+	error: string | undefined;
+	isRunning: boolean;
+	run: () => void;
+}
+
 export interface PipelineFormValues {
 	name: string;
 	description: string;

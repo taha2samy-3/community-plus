@@ -13,6 +13,7 @@ import { AppLink } from 'lib/router/AppLink';
 import { useAppContext } from 'providers/App/App';
 import { USER_ROLES } from 'types/roles';
 
+import { RULE_ORDER } from '../../constants';
 import {
 	useClusters,
 	useCollectorMutation,
@@ -120,7 +121,7 @@ function SignalPipelines({ signal }: SignalPipelinesProps): JSX.Element {
 			) : (
 				<>
 					<div className={styles.toolbar}>
-						<Text>Collectors run the pipelines from top to bottom.</Text>
+						<Text>{RULE_ORDER[signal]}</Text>
 						{addButton}
 					</div>
 					<div className={styles.tableWrap}>

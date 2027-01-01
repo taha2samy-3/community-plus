@@ -336,8 +336,11 @@ export interface TracePreviewResponse {
 
 export type PipelineSignal = 'metrics' | 'traces';
 
-/** `not_applied` means that the cluster does not have the current rules yet. */
-export type PipelineState = ConfigVersionState | 'not_applied';
+/**
+ * `not_applied` means that the cluster does not have the current rules yet, and `removing`
+ * that it still has rules which were turned off or moved.
+ */
+export type PipelineState = ConfigVersionState | 'not_applied' | 'removing';
 
 export interface PipelineClusterStatus {
 	clusterId: string;
@@ -384,6 +387,12 @@ export const updatePipeline = async (
 	input: UpdatePipelineInput,
 ): Promise<CollectorPipeline> =>
 	unwrap(await axios.put(`/collectors/pipelines/${id}`, input));
+
+export const switchPipeline = async (
+	id: string,
+	enabled: boolean,
+): Promise<CollectorPipeline> =>
+	unwrap(await axios.patch(`/collectors/pipelines/${id}`, { enabled }));
 
 export const deletePipeline = async (id: string): Promise<void> => {
 	await axios.delete(`/collectors/pipelines/${id}`);

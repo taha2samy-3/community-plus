@@ -1,5 +1,6 @@
 import type {
 	MetricRuleType,
+	PipelineSignal,
 	PrometheusAuthKind,
 	SourceStatusWindow,
 	TraceRuleType,
@@ -27,6 +28,14 @@ export const OTLP_ACCESS_OPTIONS: { value: OtlpAccess; label: string }[] = [
 	{ value: 'network', label: 'Apps on other machines too' },
 	{ value: 'containers', label: 'Only containers, no open ports' },
 ];
+
+/** Collectors run each kind of rule in one step, so the list decides only within a kind. */
+export const RULE_ORDER: Record<PipelineSignal, string> = {
+	metrics:
+		'Collectors first drop metrics, then change labels from top to bottom.',
+	traces:
+		'Collectors first drop spans, then change attributes from top to bottom, and sample whole traces last.',
+};
 
 export const AUTH_OPTIONS: { value: PrometheusAuthKind; label: string }[] = [
 	{ value: 'none', label: 'None' },

@@ -1,8 +1,9 @@
 package collectorfleettypes
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -11,7 +12,6 @@ import (
 	"github.com/SigNoz/signoz/pkg/types"
 	"github.com/SigNoz/signoz/pkg/valuer"
 	"github.com/uptrace/bun"
-	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -21,6 +21,9 @@ const (
 	// PipelineStateNotApplied means that the cluster does not have the current rules yet.
 	// The other states are the ones of a config version.
 	PipelineStateNotApplied = "not_applied"
+	// PipelineStateRemoving means that the cluster still has rules that were turned off,
+	// or that were moved to other clusters.
+	PipelineStateRemoving = "removing"
 
 	maxPipelineNameLength = 128
 	maxPipelineRules      = 100
@@ -57,6 +60,10 @@ type UpdatablePipeline struct {
 	TraceRules  []TraceProcessingRule  `json:"traceRules,omitempty"`
 	AllClusters bool                   `json:"allClusters"`
 	ClusterIDs  []string               `json:"clusterIds,omitempty"`
+}
+
+type PipelineSwitch struct {
+	Enabled bool `json:"enabled"`
 }
 
 type PostablePipeline struct {
@@ -162,6 +169,51 @@ func (p CollectorPipeline) addRules(rules *ClusterRules) error {
 	return nil
 }
 
+// Revision changes with the rules, and not with the name or the position.
+func (p CollectorPipeline) Revision() string {
+	sum := sha256.Sum256([]byte(p.Rules))
+	return hex.EncodeToString(sum[:8])
+}
+
+// PipelineRollout is what the collectors of a cluster were told to run, and what they run.
+type PipelineRollout struct {
+	Cluster CollectorCluster
+	// Latest and Running are the same version once it is applied. Both can be nil.
+	Latest  *CollectorConfigVersion
+	Running *CollectorConfigVersion
+	// State and Error are the ones of Latest.
+	State string
+	Error string
+}
+
+// StatusIn tells what became of the pipeline in a cluster. It is false when the pipeline
+// has nothing to do with the cluster.
+func (p CollectorPipeline) StatusIn(rollout PipelineRollout) (PipelineClusterStatus, bool) {
+	status := PipelineClusterStatus{ClusterID: rollout.Cluster.ID, ClusterName: rollout.Cluster.Name}
+	revision := func(version *CollectorConfigVersion) string {
+		if version == nil {
+			return ""
+		}
+		return version.Pipelines[p.ID.StringValue()]
+	}
+	running, latest := revision(rollout.Running), revision(rollout.Latest)
+	if !p.RunsIn(rollout.Cluster.ID) {
+		status.State = PipelineStateRemoving
+		return status, running != "" || latest != "" && rollout.State != VersionStateFailed
+	}
+	switch p.Revision() {
+	case latest:
+		status.State, status.Error = rollout.State, rollout.Error
+		if running == latest {
+			// Another part of the settings can be the one that waits or failed.
+			status.State, status.Error = VersionStateApplied, ""
+		}
+	default:
+		status.State = PipelineStateNotApplied
+	}
+	return status, true
+}
+
 // RulesForCluster joins the rules of the pipelines that run in a cluster.
 func RulesForCluster(pipelines []CollectorPipeline, clusterID valuer.UUID) (ClusterRules, error) {
 	var rules ClusterRules
@@ -204,33 +256,4 @@ func (p CollectorPipeline) ToGettable(clusters []PipelineClusterStatus, known ma
 		CreatedAt: p.CreatedAt,
 		UpdatedAt: p.UpdatedAt,
 	}, nil
-}
-
-// SameSignalRules tells whether two collector configs process a signal in the same way.
-func SameSignalRules(a, b, signal string) bool {
-	type config struct {
-		Processors map[string]any `yaml:"processors"`
-		Service    struct {
-			Pipelines map[string]struct {
-				Processors []string `yaml:"processors"`
-			} `yaml:"pipelines"`
-		} `yaml:"service"`
-	}
-	read := func(raw string) ([]string, map[string]any, bool) {
-		var doc config
-		if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
-			return nil, nil, false
-		}
-		names := doc.Service.Pipelines[signal].Processors
-		used := make(map[string]any, len(names))
-		for _, name := range names {
-			if name != clusterProcessorName {
-				used[name] = doc.Processors[name]
-			}
-		}
-		return names, used, true
-	}
-	namesA, usedA, okA := read(a)
-	namesB, usedB, okB := read(b)
-	return okA && okB && reflect.DeepEqual(namesA, namesB) && reflect.DeepEqual(usedA, usedB)
 }

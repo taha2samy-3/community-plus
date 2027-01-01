@@ -27,6 +27,11 @@ func (migration *addCollectorPipeline) Register(migrations *migrate.Migrations) 
 }
 
 func (migration *addCollectorPipeline) Up(ctx context.Context, db *bun.DB) error {
+	versions, versionConstraints, err := migration.sqlschema.GetTable(ctx, sqlschema.TableName("collector_config_version"))
+	if err != nil {
+		return err
+	}
+
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -65,6 +70,12 @@ func (migration *addCollectorPipeline) Up(ctx context.Context, db *bun.DB) error
 		TableName:   "collector_pipeline",
 		ColumnNames: []sqlschema.ColumnName{"org_id", "signal", "name"},
 	})...)
+
+	sqls = append(sqls, op.AddColumn(versions, versionConstraints, &sqlschema.Column{
+		Name:     "pipelines",
+		DataType: sqlschema.DataTypeText,
+		Nullable: true,
+	}, nil)...)
 
 	for _, sql := range sqls {
 		if _, err := tx.ExecContext(ctx, string(sql)); err != nil {

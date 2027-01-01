@@ -11,11 +11,8 @@ interface PipelineClustersProps {
 }
 
 function PipelineClusters({ pipeline }: PipelineClustersProps): JSX.Element {
-	if (!pipeline.enabled) {
-		return <Text>Off</Text>;
-	}
 	if (pipeline.clusters.length === 0) {
-		return <Text>No clusters</Text>;
+		return <Text>{pipeline.enabled ? 'No clusters' : 'Off'}</Text>;
 	}
 	return (
 		<div className={styles.lines}>
