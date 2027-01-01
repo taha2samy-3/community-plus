@@ -102,3 +102,19 @@ func TestCollectorPipeline_StatusIn(t *testing.T) {
 		})
 	}
 }
+
+func TestSnapshotPipelines_MoveOutsideTheCluster_IsTheSame(t *testing.T) {
+	prod, test := valuer.GenerateUUID(), valuer.GenerateUUID()
+	pipeline := func(signal string, cluster valuer.UUID) CollectorPipeline {
+		p := CollectorPipeline{Signal: signal, Enabled: true, Rules: "[]", ClusterIDs: []string{cluster.StringValue()}}
+		p.ID = valuer.GenerateUUID()
+		return p
+	}
+	first, second := pipeline(PipelineSignalMetrics, prod), pipeline(PipelineSignalMetrics, prod)
+	elsewhere, traces := pipeline(PipelineSignalMetrics, test), pipeline(PipelineSignalTraces, prod)
+
+	before := SnapshotPipelines([]CollectorPipeline{elsewhere, traces, first, second}, prod)
+
+	assert.Equal(t, before, SnapshotPipelines([]CollectorPipeline{first, second, elsewhere, traces}, prod))
+	assert.NotEqual(t, before, SnapshotPipelines([]CollectorPipeline{second, first, elsewhere, traces}, prod))
+}
