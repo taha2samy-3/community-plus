@@ -185,7 +185,7 @@ def check_docker(work):
     call("POST", f"{api}/sources", {"kind": "prometheus", "name": "target", "enabled": True, "clusterIds": [cluster["id"]], "spec": spec})
     for signal, steps in {
         "metrics": [{"type": "drop", "where": "metric_name LIKE 'dropped%'"}],
-        "traces": [{"type": "mask", "fields": [{"from": "user.email"}]}],
+        "traces": [{"type": "set", "fields": [{"to": "user.email", "value": "[REDACTED]", "ifExists": "only"}]}],
         "logs": [
             {"type": "mask", "data": ["email", "card", "secret"]},
             {"type": "drop", "where": "size >= 500"},
