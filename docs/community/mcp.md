@@ -8,12 +8,9 @@
 
 It is a fork of the SigNoz MCP server under the Apache 2.0 license. It keeps the original tools for logs, traces, metrics, dashboards, alerts and saved views, and adds 28 tools for collectors and pipelines.
 
-> [!NOTE]
-> There is no published image or binary yet, so build it from source.
-
 ## Setup
 
-You need Go 1.26 or newer, and Community Plus `v0.158.0-plus.3` or newer.
+You need Docker, and Community Plus `v0.158.0-plus.3` or newer.
 
 1. In SigNoz, open **Settings → Service Accounts**, create an account and add a key. The role of the account limits what the assistant can do:
 
@@ -25,21 +22,18 @@ You need Go 1.26 or newer, and Community Plus `v0.158.0-plus.3` or newer.
 
    Start with a viewer key.
 
-2. Build the server:
-
-   ```bash
-   git clone https://github.com/taha2samy-3/community-plus-mcp.git
-   cd community-plus-mcp
-   go build -o signoz-mcp-server ./cmd/server
-   ```
-
-3. Add it to your MCP client. Most clients use this format:
+2. Add the server to your MCP client. Most clients use this format:
 
    ```json
    {
      "mcpServers": {
        "signoz": {
-         "command": "/absolute/path/to/signoz-mcp-server",
+         "command": "docker",
+         "args": [
+           "run", "-i", "--rm", "--network", "host",
+           "-e", "SIGNOZ_URL", "-e", "SIGNOZ_API_KEY",
+           "ghcr.io/taha2samy-3/community-plus-mcp:latest"
+         ],
          "env": {
            "SIGNOZ_URL": "http://localhost:8080",
            "SIGNOZ_API_KEY": "your-api-key"
@@ -49,9 +43,21 @@ You need Go 1.26 or newer, and Community Plus `v0.158.0-plus.3` or newer.
    }
    ```
 
+   `--network host` lets the container reach a SigNoz on the same Linux computer. Remove it if SigNoz has another address.
+
    The file holds the key, so keep it out of Git.
 
-4. Restart the client and ask: "List my collector clusters."
+3. Restart the client and ask: "List my collector clusters."
+
+### Without Docker
+
+With Go 1.26 or newer, build the server and use the path of the binary as `command`, without `args`:
+
+```bash
+git clone https://github.com/taha2samy-3/community-plus-mcp.git
+cd community-plus-mcp
+go build -o signoz-mcp-server ./cmd/server
+```
 
 ### Over HTTP
 
