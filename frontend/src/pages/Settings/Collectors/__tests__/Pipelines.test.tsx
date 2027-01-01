@@ -140,7 +140,7 @@ describe('SignalPipelines', () => {
 
 		await user.click(await screen.findByTestId('pipeline-open-no-pods'));
 		expect(screen.getByTestId('preview-scope')).toHaveTextContent(
-			'Only data of prod-eu.',
+			'Only data with the cluster name prod-eu.',
 		);
 		await user.click(screen.getByTestId('preview-run'));
 		await waitFor(() =>
@@ -148,6 +148,20 @@ describe('SignalPipelines', () => {
 				'c1',
 			]),
 		);
+	});
+
+	it('does not try the rules on all clusters when the chosen one was deleted', async () => {
+		api.listPipelines.mockResolvedValue([
+			{ ...pipeline, allClusters: false, clusterIds: ['deleted'] },
+		]);
+		asAdmin();
+
+		await user.click(await screen.findByTestId('pipeline-open-no-pods'));
+		expect(screen.getByTestId('preview-scope')).toHaveTextContent(
+			'Choose a cluster',
+		);
+		await user.click(screen.getByTestId('preview-run'));
+		expect(api.previewMetricsRules).not.toHaveBeenCalled();
 	});
 
 	it('shows where a pipeline failed and changes nothing else when it is turned off', async () => {

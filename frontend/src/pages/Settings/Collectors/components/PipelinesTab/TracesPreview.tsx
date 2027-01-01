@@ -14,8 +14,8 @@ import PreviewResult from './PreviewResult';
 
 interface TracesPreviewProps {
 	rules: TraceProcessingRule[];
-	/** All when it is empty. */
-	clusters: CollectorCluster[];
+	/** Undefined for all clusters. */
+	clusters?: CollectorCluster[];
 }
 
 function TracesPreview({ rules, clusters }: TracesPreviewProps): JSX.Element {
@@ -26,7 +26,7 @@ function TracesPreview({ rules, clusters }: TracesPreviewProps): JSX.Element {
 		window,
 		service: service.trim() || undefined,
 		filter: filter.trim() || undefined,
-		clusterIds: clusters.length > 0 ? clusters.map(({ id }) => id) : undefined,
+		clusterIds: clusters?.map(({ id }) => id),
 		rules,
 	});
 
