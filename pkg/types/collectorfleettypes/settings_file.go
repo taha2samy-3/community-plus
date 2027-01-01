@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -15,7 +16,7 @@ const (
 	settingsFileVersion = 1
 
 	// MaxSettingsFileSize is in bytes.
-	MaxSettingsFileSize = 1 << 20
+	MaxSettingsFileSize = 4 << 20
 
 	SettingsKindCluster  = "cluster"
 	SettingsKindSecret   = "secret"
@@ -52,18 +53,20 @@ type SettingsSecret struct {
 }
 
 type SettingsSource struct {
-	Name     string               `json:"name"`
-	Kind     string               `json:"kind"`
-	Enabled  bool                 `json:"enabled"`
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+	// Enabled is true when it is left out, as for a source that is created.
+	Enabled  *bool                `json:"enabled,omitempty"`
 	Clusters []string             `json:"clusters,omitempty"`
 	Spec     PrometheusSourceSpec `json:"spec"`
 }
 
 type SettingsPipeline struct {
-	Signal      string                 `json:"signal"`
-	Name        string                 `json:"name"`
-	Description string                 `json:"description,omitempty"`
-	Enabled     bool                   `json:"enabled"`
+	Signal      string `json:"signal"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	// Enabled is true when it is left out.
+	Enabled     *bool                  `json:"enabled,omitempty"`
 	AllClusters bool                   `json:"allClusters"`
 	Clusters    []string               `json:"clusters,omitempty"`
 	LogRules    []LogProcessingRule    `json:"logRules,omitempty"`
@@ -85,7 +88,9 @@ type SettingsImportRequest struct {
 	Clusters map[string]string `json:"clusters,omitempty"`
 	// SecretValues holds a value for every secret in MissingSecrets, by name.
 	SecretValues map[string]string `json:"secretValues,omitempty"`
-	DryRun       bool              `json:"dryRun"`
+	// Revision of a dry run. The import is refused when the settings changed after it.
+	Revision string `json:"revision,omitempty"`
+	DryRun   bool   `json:"dryRun"`
 }
 
 type SettingsChange struct {
@@ -109,11 +114,13 @@ type SettingsImportResult struct {
 	// MissingClusters are all those of the file that do not exist here.
 	MissingClusters []MissingCluster `json:"missingClusters"`
 	MissingSecrets  []string         `json:"missingSecrets"`
+	// Revision stands for the settings of the organization and for the request.
+	Revision string `json:"revision"`
 }
 
 func ParseSettingsFile(raw string) (*SettingsFile, error) {
 	if len(raw) > MaxSettingsFileSize {
-		return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "the file is larger than %d KB", MaxSettingsFileSize/1024)
+		return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "the file is larger than %d MB", MaxSettingsFileSize>>20)
 	}
 	file := new(SettingsFile)
 	if err := decodeStrict(raw, file); err != nil {
@@ -145,6 +152,29 @@ func decodeStrict(raw string, out any) error {
 	decoder := json.NewDecoder(bytes.NewReader(encoded))
 	decoder.DisallowUnknownFields()
 	return decoder.Decode(out)
+}
+
+// Validate refuses an export that could not be imported again, or that has a password.
+func (f SettingsFile) Validate() error {
+	if len(f.Clusters)+len(f.Secrets)+len(f.Sources)+len(f.Pipelines) == 0 {
+		return errors.NewInvalidInputf(errors.CodeInvalidInput, "there are no settings to export")
+	}
+	for _, cluster := range f.Clusters {
+		if hasCredentials(cluster.DataEndpoint) {
+			return errors.NewInvalidInputf(errors.CodeInvalidInput, "the data endpoint of cluster %q has a username or password in its URL, so it cannot be exported", cluster.Name)
+		}
+	}
+	for _, source := range f.Sources {
+		if hasCredentials(source.Spec.TokenURL) {
+			return errors.NewInvalidInputf(errors.CodeInvalidInput, "the token URL of source %q has a username or password in it, so it cannot be exported", source.Name)
+		}
+	}
+	return nil
+}
+
+func hasCredentials(raw string) bool {
+	parsed, err := url.Parse(raw)
+	return err == nil && parsed.User != nil
 }
 
 // ToYAML keeps the order of the fields in the structs.

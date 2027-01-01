@@ -7,15 +7,20 @@ import ErrorCallout from '../ErrorCallout';
 
 import styles from '../../Collectors.module.scss';
 
-const MAX_FILE_SIZE = 1024 * 1024;
+const MAX_FILE_SIZE = 4 * 1024 * 1024;
 
 interface ImportFileProps {
+	text: string;
+	onTextChange: (text: string) => void;
 	onLoad: (yaml: string) => void;
 }
 
-function ImportFile({ onLoad }: ImportFileProps): JSX.Element {
+function ImportFile({
+	text,
+	onTextChange,
+	onLoad,
+}: ImportFileProps): JSX.Element {
 	const input = useRef<HTMLInputElement>(null);
-	const [text, setText] = useState('');
 	const [error, setError] = useState<string | null>(null);
 
 	const handleFile = (event: ChangeEvent<HTMLInputElement>): void => {
@@ -24,7 +29,7 @@ function ImportFile({ onLoad }: ImportFileProps): JSX.Element {
 			return;
 		}
 		if (file.size > MAX_FILE_SIZE) {
-			setError('The file is larger than 1 MB.');
+			setError('The file is larger than 4 MB.');
 			return;
 		}
 		const reader = new FileReader();
@@ -64,7 +69,7 @@ function ImportFile({ onLoad }: ImportFileProps): JSX.Element {
 				rows={8}
 				spellCheck={false}
 				value={text}
-				onChange={(e): void => setText(e.target.value)}
+				onChange={(e): void => onTextChange(e.target.value)}
 				testId="import-text"
 			/>
 			<div className={styles.actionsEnd}>

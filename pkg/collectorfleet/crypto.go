@@ -151,9 +151,17 @@ func (c *SecretCipher) ActiveKeyID() string {
 }
 
 // Encrypt seals plaintext using the active key and encodes the key number as k<id>:<base64>.
-func (c *SecretCipher) Encrypt(plaintext string) (string, error) {
+// Ready tells why secrets cannot be stored.
+func (c *SecretCipher) Ready() error {
 	if c == nil || len(c.keys) == 0 {
-		return "", errors.NewInvalidInputf(errors.CodeInvalidInput, "collector secrets encryption key is not configured (%s or %s)", EnvSecretsKey, EnvSecretsKeyFile)
+		return errors.NewInvalidInputf(errors.CodeInvalidInput, "collector secrets encryption key is not configured (%s or %s)", EnvSecretsKey, EnvSecretsKeyFile)
+	}
+	return nil
+}
+
+func (c *SecretCipher) Encrypt(plaintext string) (string, error) {
+	if err := c.Ready(); err != nil {
+		return "", err
 	}
 	aead := c.keys[c.activeKeyID]
 	if aead == nil {

@@ -3,6 +3,8 @@ package collectorfleet
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"maps"
 	"slices"
@@ -20,6 +22,24 @@ func (s *service) ExportSettings(ctx context.Context, orgID valuer.UUID, signal 
 			return nil, err
 		}
 	}
+	file, err := s.currentSettings(ctx, orgID, signal)
+	if err != nil {
+		return nil, err
+	}
+	if err := file.Validate(); err != nil {
+		return nil, err
+	}
+	encoded, err := file.ToYAML()
+	if err != nil {
+		return nil, err
+	}
+	if len(encoded) > collectorfleettypes.MaxSettingsFileSize {
+		return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "the settings are larger than %d MB, so they could not be imported again: export the pipelines of each signal instead", collectorfleettypes.MaxSettingsFileSize>>20)
+	}
+	return &collectorfleettypes.SettingsExport{YAML: encoded}, nil
+}
+
+func (s *service) currentSettings(ctx context.Context, orgID valuer.UUID, signal string) (*collectorfleettypes.SettingsFile, error) {
 	clusters, err := s.store.ListClusters(ctx, orgID)
 	if err != nil {
 		return nil, err
@@ -41,12 +61,13 @@ func (s *service) ExportSettings(ctx context.Context, orgID valuer.UUID, signal 
 		if err != nil {
 			return nil, err
 		}
+		// A pipeline whose clusters were all deleted runs nowhere.
+		enabled := view.Enabled && (view.AllClusters || len(view.ClusterIDs) > 0)
 		file.Pipelines = append(file.Pipelines, collectorfleettypes.SettingsPipeline{
 			Signal:      view.Signal,
 			Name:        view.Name,
 			Description: view.Description,
-			// A pipeline whose clusters were all deleted runs nowhere.
-			Enabled:     view.Enabled && (view.AllClusters || len(view.ClusterIDs) > 0),
+			Enabled:     &enabled,
 			AllClusters: view.AllClusters,
 			Clusters:    clusterNames(view.ClusterIDs, names),
 			LogRules:    view.LogRules,
@@ -65,11 +86,7 @@ func (s *service) ExportSettings(ctx context.Context, orgID valuer.UUID, signal 
 		}
 	}
 	sortSettings(&file)
-	encoded, err := file.ToYAML()
-	if err != nil {
-		return nil, err
-	}
-	return &collectorfleettypes.SettingsExport{YAML: encoded}, nil
+	return &file, nil
 }
 
 // sortSettings makes two exports of the same settings equal. Pipelines keep the order in
@@ -95,7 +112,7 @@ func (s *service) exportSources(ctx context.Context, orgID valuer.UUID, names ma
 		file.Sources = append(file.Sources, collectorfleettypes.SettingsSource{
 			Name:     source.Name,
 			Kind:     source.Kind,
-			Enabled:  source.Enabled,
+			Enabled:  &source.Enabled,
 			Clusters: clusterNames(links[source.ID.StringValue()], names),
 			Spec:     spec,
 		})
@@ -154,7 +171,9 @@ func (s *service) ImportSettings(ctx context.Context, orgID valuer.UUID, user st
 		audit:      types.TimeAuditable{CreatedAt: now, UpdatedAt: now},
 		req:        req,
 		file:       file,
+		deployed:   s.deployedSecretFiles,
 		clusterIDs: map[string]valuer.UUID{},
+		fileNames:  map[string]string{},
 		result: &collectorfleettypes.SettingsImportResult{
 			Saved:           !req.DryRun,
 			Changes:         []collectorfleettypes.SettingsChange{},
@@ -163,6 +182,14 @@ func (s *service) ImportSettings(ctx context.Context, orgID valuer.UUID, user st
 		},
 	}
 	if err := s.store.RunInTx(ctx, func(ctx context.Context) error {
+		revision, err := s.settingsRevision(ctx, orgID, req)
+		if err != nil {
+			return err
+		}
+		if !req.DryRun && req.Revision != "" && req.Revision != revision {
+			return errors.Newf(errors.TypeAlreadyExists, errors.CodeAlreadyExists, "the settings changed after the preview, so look at the changes again")
+		}
+		run.result.Revision = revision
 		for _, step := range []func(context.Context) error{run.clusters, run.secrets, run.sources, run.pipelines} {
 			if err := step(ctx); err != nil {
 				return err
@@ -173,6 +200,28 @@ func (s *service) ImportSettings(ctx context.Context, orgID valuer.UUID, user st
 		return nil, err
 	}
 	return run.result, nil
+}
+
+// settingsRevision changes with everything that decides what an import does.
+func (s *service) settingsRevision(ctx context.Context, orgID valuer.UUID, req *collectorfleettypes.SettingsImportRequest) (string, error) {
+	current, err := s.currentSettings(ctx, orgID, "")
+	if err != nil {
+		return "", err
+	}
+	secrets, err := s.store.ListSecrets(ctx, orgID)
+	if err != nil {
+		return "", err
+	}
+	files := make(map[string]string, len(secrets))
+	for _, secret := range secrets {
+		files[secret.Name] = secret.FileName
+	}
+	encoded, err := json.Marshal([]any{current, files, req.YAML, req.Clusters})
+	if err != nil {
+		return "", errors.WrapInternalf(err, errors.CodeInternal, "failed to encode the settings")
+	}
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 type settingsImport struct {
@@ -186,6 +235,10 @@ type settingsImport struct {
 	result *collectorfleettypes.SettingsImportResult
 	// clusterIDs has no entry for a cluster that the user must still choose.
 	clusterIDs map[string]valuer.UUID
+	// fileNames maps the secret files of the imported file to those of the same secrets here.
+	fileNames map[string]string
+	// deployed returns the secret files that the collectors of a cluster can read now.
+	deployed func(context.Context, valuer.UUID) (map[string]struct{}, error)
 }
 
 // record adds a change, and tells whether there is something to write.
@@ -214,12 +267,15 @@ func (i *settingsImport) clusters(ctx context.Context) error {
 	inFile := make(map[string]struct{}, len(i.file.Clusters))
 	for index := range i.file.Clusters {
 		cluster := &i.file.Clusters[index]
-		if cluster.Name, cluster.DataEndpoint, err = collectorfleettypes.ValidateClusterInput(cluster.Name, cluster.DataEndpoint); err != nil {
+		name, endpoint, err := collectorfleettypes.ValidateClusterInput(cluster.Name, cluster.DataEndpoint)
+		if err != nil {
 			return inItem(err, "cluster", cluster.Name)
 		}
-		if cluster.Labels, err = collectorfleettypes.ValidateClusterLabels(cluster.Labels); err != nil {
-			return inItem(err, "cluster", cluster.Name)
+		labels, err := collectorfleettypes.ValidateClusterLabels(cluster.Labels)
+		if err != nil {
+			return inItem(err, "cluster", name)
 		}
+		cluster.Name, cluster.DataEndpoint, cluster.Labels = name, endpoint, labels
 		if _, ok := inFile[cluster.Name]; ok {
 			return duplicate("cluster", cluster.Name)
 		}
@@ -299,11 +355,15 @@ func (i *settingsImport) secrets(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	names := map[string]struct{}{}
+	names := map[string]string{}
 	files := map[string]string{}
 	for _, secret := range saved {
-		names[secret.Name] = struct{}{}
+		names[secret.Name] = secret.FileName
 		files[secret.FileName] = secret.Name
+	}
+	deployed, err := i.deployedFiles(ctx)
+	if err != nil {
+		return err
 	}
 	seen := map[string]struct{}{}
 	for _, want := range i.file.Secrets {
@@ -323,13 +383,24 @@ func (i *settingsImport) secrets(ctx context.Context) error {
 			return duplicate("secret", name)
 		}
 		seen[name] = struct{}{}
-		_, exists := names[name]
+		current, exists := names[name]
+		if exists {
+			i.fileNames[fileName] = current
+		}
 		if owner, ok := files[fileName]; ok && !exists {
 			return errors.NewInvalidInputf(errors.CodeInvalidInput, "secret %q cannot be added: secret %q has the same file name", name, owner)
 		}
-		names[name] = struct{}{}
-		files[fileName] = name
+		if !exists {
+			names[name] = fileName
+			files[fileName] = name
+		}
 		if !exists && kind == collectorfleettypes.SecretKindUI {
+			if err := i.cipher.Ready(); err != nil {
+				return err
+			}
+			if _, ok := deployed[fileName]; ok {
+				return errors.NewInvalidInputf(errors.CodeInvalidInput, "secret %q cannot be added: collectors already read a file named %q, and would get the value before you apply", name, fileName)
+			}
 			i.result.MissingSecrets = append(i.result.MissingSecrets, name)
 		}
 		if !i.record(collectorfleettypes.SettingsChange{Kind: collectorfleettypes.SettingsKindSecret, Name: name}, exists) {
@@ -366,6 +437,30 @@ func (i *settingsImport) secrets(ctx context.Context) error {
 	return nil
 }
 
+func (i *settingsImport) deployedFiles(ctx context.Context) (map[string]struct{}, error) {
+	clusters, err := i.store.ListClusters(ctx, i.orgID)
+	if err != nil {
+		return nil, err
+	}
+	all := map[string]struct{}{}
+	for _, cluster := range clusters {
+		files, err := i.deployed(ctx, cluster.ID)
+		if err != nil {
+			return nil, err
+		}
+		maps.Copy(all, files)
+	}
+	return all, nil
+}
+
+// localPath follows a secret that has another file name here.
+func (i *settingsImport) localPath(path string) string {
+	if name, ok := i.fileNames[strings.TrimPrefix(path, collectorfleettypes.SecretBaseDir)]; ok && path != "" {
+		return collectorfleettypes.FormatSecretFilePath(name)
+	}
+	return path
+}
+
 func (i *settingsImport) sources(ctx context.Context) error {
 	saved, links, err := i.store.ListSources(ctx, i.orgID)
 	if err != nil {
@@ -385,6 +480,8 @@ func (i *settingsImport) sources(ctx context.Context) error {
 			return duplicate("source", name)
 		}
 		seen[name] = struct{}{}
+		spec.CAFile, spec.CertFile, spec.KeyFile = i.localPath(spec.CAFile), i.localPath(spec.CertFile), i.localPath(spec.KeyFile)
+		enabled := want.Enabled == nil || *want.Enabled
 		encoded, err := json.Marshal(spec)
 		if err != nil {
 			return errors.WrapInternalf(err, errors.CodeInternal, "failed to encode source spec")
@@ -403,7 +500,7 @@ func (i *settingsImport) sources(ctx context.Context) error {
 			}
 			change.Fields = changedFields(
 				field{"settings", string(currentSpec) != string(encoded)},
-				field{"on or off", source.Enabled != want.Enabled},
+				field{"on or off", source.Enabled != enabled},
 				field{"clusters", !sameIDs(links[source.ID.StringValue()], clusterIDs)},
 			)
 		} else {
@@ -418,7 +515,7 @@ func (i *settingsImport) sources(ctx context.Context) error {
 		if !i.record(change, exists) {
 			continue
 		}
-		source.Spec, source.Enabled, source.UpdatedAt = string(encoded), want.Enabled, i.audit.UpdatedAt
+		source.Spec, source.Enabled, source.UpdatedAt = string(encoded), enabled, i.audit.UpdatedAt
 		save := i.store.CreateSource
 		if exists {
 			save = i.store.UpdateSource
@@ -448,14 +545,15 @@ func (i *settingsImport) pipelines(ctx context.Context) error {
 		if err := collectorfleettypes.ValidatePipelineSignal(want.Signal); err != nil {
 			return inItem(err, "pipeline", want.Name)
 		}
-		if want.Enabled && !want.AllClusters && len(want.Clusters) == 0 {
+		enabled := want.Enabled == nil || *want.Enabled
+		if enabled && !want.AllClusters && len(want.Clusters) == 0 {
 			return errors.NewInvalidInputf(errors.CodeInvalidInput, "%s pipeline %q is on, so it must have clusters", want.Signal, want.Name)
 		}
 		clusterIDs := i.clusterIDsOf(want.Clusters)
 		update := collectorfleettypes.UpdatablePipeline{
 			Name:        want.Name,
 			Description: want.Description,
-			Enabled:     want.Enabled,
+			Enabled:     enabled,
 			LogRules:    want.LogRules,
 			MetricRules: want.MetricRules,
 			TraceRules:  want.TraceRules,

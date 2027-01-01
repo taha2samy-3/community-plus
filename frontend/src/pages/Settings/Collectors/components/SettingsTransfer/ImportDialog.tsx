@@ -58,7 +58,13 @@ function ImportDialog({ onClose }: ImportDialogProps): JSX.Element {
 		>
 			<div className={styles.form}>
 				<ErrorCallout message={form.error} testId="import-error" />
-				{!result && !form.isPreviewing && <ImportFile onLoad={form.load} />}
+				{!result && !form.isPreviewing && (
+					<ImportFile
+						text={form.text}
+						onTextChange={form.setText}
+						onLoad={form.load}
+					/>
+				)}
 				{!result && form.isPreviewing && (
 					<Skeleton active paragraph={{ rows: 4 }} />
 				)}

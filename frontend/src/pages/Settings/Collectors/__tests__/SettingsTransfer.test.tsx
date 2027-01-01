@@ -38,6 +38,7 @@ const result: ImportSettingsResult = {
 	],
 	missingClusters: [{ name: 'old-prod', canCreate: false }],
 	missingSecrets: ['payments-token'],
+	revision: 'r1',
 };
 
 describe('SettingsTransfer', () => {
@@ -116,6 +117,7 @@ describe('SettingsTransfer', () => {
 				yaml: 'version: 1',
 				clusters: { 'old-prod': 'prod-eu' },
 				secretValues: { 'payments-token': 's3cr3t' },
+				revision: 'r1',
 				dryRun: false,
 			}),
 		);
@@ -136,6 +138,11 @@ describe('SettingsTransfer', () => {
 			'the file has no settings',
 		);
 		expect(screen.getByTestId('import-file')).toBeInTheDocument();
+		expect(screen.getByTestId('import-text-field')).toHaveValue('version: 1');
+
+		api.importSettings.mockResolvedValue(result);
+		await user.click(screen.getByTestId('import-preview'));
+		expect(await screen.findByTestId('import-changes')).toBeInTheDocument();
 	});
 
 	it('is not offered to a viewer', async () => {

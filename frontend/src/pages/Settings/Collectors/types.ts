@@ -144,6 +144,9 @@ export interface UseSettingsImportReturn {
 	isSaving: boolean;
 	missing: string | null;
 	error: string | null;
+	/** What is typed or was loaded, so that it can be corrected. */
+	text: string;
+	setText: (text: string) => void;
 	/** An empty text goes back to choosing a file. */
 	load: (yaml: string) => void;
 	/** An empty name creates the cluster. */

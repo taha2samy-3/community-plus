@@ -570,6 +570,8 @@ export interface ImportSettingsInput {
 	/** From the name of a cluster that is not here to the name of one that is. */
 	clusters?: Record<string, string>;
 	secretValues?: Record<string, string>;
+	/** Of the dry run. The import is refused when the settings changed after it. */
+	revision?: string;
 	dryRun: boolean;
 }
 
@@ -578,6 +580,7 @@ export interface ImportSettingsResult {
 	changes: SettingsChange[];
 	missingClusters: MissingCluster[];
 	missingSecrets: string[];
+	revision: string;
 }
 
 /** Everything, or only the pipelines of a signal. */

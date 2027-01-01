@@ -10,12 +10,13 @@ import (
 
 func TestSettingsFile_KeepsEveryValue(t *testing.T) {
 	low, high := 0.0, 1e21
+	on := true
 	file := SettingsFile{
 		Version:  1,
 		Clusters: []SettingsCluster{{Name: "123", DataEndpoint: "https://in:4318", Labels: map[string]string{"on": "true", "zip": "007", "empty": "~", "text": "a: b # c"}}},
 		Secrets:  []SettingsSecret{{Name: "null", Kind: "ui", FileName: "1e3"}},
 		Pipelines: []SettingsPipeline{{
-			Signal: "logs", Name: "yes", Description: "two\nlines\n", Enabled: true, Clusters: []string{"123"},
+			Signal: "logs", Name: "yes", Description: "two\nlines\n", Enabled: &on, Clusters: []string{"123"},
 			LogRules: []LogProcessingRule{
 				{Type: LogRuleDrop, BodyMatch: `^\d+ "<&>" \\x ` + "\t é 😀 $"},
 				{Type: LogRuleDrop, AttributeCondition: AttributeCondition{Attribute: "status", AttributeMin: &low, AttributeMax: &high}},
@@ -46,5 +47,18 @@ func TestParseSettingsFile_RefusesWhatItWouldIgnore(t *testing.T) {
 			_, err := ParseSettingsFile(raw)
 			require.Error(t, err)
 		})
+	}
+}
+
+func TestSettingsFile_IsNotExportedWithAPassword(t *testing.T) {
+	require.Error(t, SettingsFile{}.Validate())
+	require.NoError(t, SettingsFile{Clusters: []SettingsCluster{{Name: "a", DataEndpoint: "https://in:4318"}}}.Validate())
+	for _, file := range []SettingsFile{
+		{Clusters: []SettingsCluster{{Name: "a", DataEndpoint: "https://me:hunter2@in:4318"}}},
+		{Sources: []SettingsSource{{Name: "a", Spec: PrometheusSourceSpec{TokenURL: "https://me:hunter2@idp/token"}}}},
+	} {
+		err := file.Validate()
+		require.ErrorContains(t, err, `"a"`)
+		assert.NotContains(t, err.Error(), "hunter2")
 	}
 }

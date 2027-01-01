@@ -126,7 +126,7 @@ function SignalPipelines({ signal }: SignalPipelinesProps): JSX.Element {
 					action={
 						<div className={styles.actions}>
 							{addButton}
-							{isAdmin && <SettingsTransfer signal={signal} />}
+							{isAdmin && <SettingsTransfer signal={signal} canExport={false} />}
 						</div>
 					}
 				/>

@@ -2,6 +2,7 @@ package collectorfleet
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
 	"github.com/SigNoz/signoz/pkg/errors"
@@ -12,6 +13,7 @@ import (
 )
 
 type Store interface {
+	// RunInTx fails when a row that cb writes was changed after cb started.
 	RunInTx(ctx context.Context, cb func(ctx context.Context) error) error
 
 	CreateCluster(ctx context.Context, cluster *collectorfleettypes.CollectorCluster) error
@@ -86,7 +88,7 @@ func NewStore(store sqlstore.SQLStore) Store {
 }
 
 func (s *sqlStore) RunInTx(ctx context.Context, cb func(ctx context.Context) error) error {
-	return s.sqlstore.RunInTxCtx(ctx, nil, cb)
+	return s.sqlstore.RunInTxCtx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable}, cb)
 }
 
 func (s *sqlStore) CreateCluster(ctx context.Context, cluster *collectorfleettypes.CollectorCluster) error {

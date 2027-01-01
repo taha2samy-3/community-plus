@@ -2,8 +2,14 @@ package collectorfleet
 
 import (
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/SigNoz/signoz/pkg/errors"
+	"github.com/SigNoz/signoz/pkg/types/authtypes"
 	"github.com/SigNoz/signoz/pkg/types/collectorfleettypes"
 	"github.com/SigNoz/signoz/pkg/valuer"
 	"github.com/stretchr/testify/assert"
@@ -172,14 +178,88 @@ func TestSettings_RefusesAFileThatWouldNotWork(t *testing.T) {
 		"cluster twice":        {`{version: 1, clusters: [{name: a}, {name: a}]}`, "twice"},
 		"unknown secret":       {`{version: 1, sources: [{name: s, spec: {targets: ["a:1"], authKind: bearer, secretName: nope}}]}`, "nope"},
 		"bad rule":             {`{version: 1, pipelines: [{signal: logs, name: p, allClusters: true, logRules: [{type: drop_log, bodyMatch: "("}]}]}`, `logs pipeline "p"`},
+		"bad cluster":          {`{version: 1, clusters: [{name: first}, {name: second, dataEndpoint: nope}]}`, `cluster "second"`},
 		"on without clusters":  {`{version: 1, pipelines: [{signal: logs, name: p, enabled: true, logRules: [{type: drop_log, bodyMatch: x}]}]}`, "must have clusters"},
-		"rules of another one": {`{version: 1, pipelines: [{signal: logs, name: p, metricRules: [{type: drop_metric, match: x}]}]}`, "can only have rules for logs"},
+		"rules of another one": {`{version: 1, pipelines: [{signal: logs, name: p, enabled: false, metricRules: [{type: drop_metric, match: x}]}]}`, "can only have rules for logs"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := svc.ImportSettings(t.Context(), org, "importer", &collectorfleettypes.SettingsImportRequest{YAML: test.yaml, DryRun: true})
 			require.ErrorContains(t, err, test.message)
 		})
 	}
+}
+
+func TestSettings_RefusesToSaveAfterAnotherChange(t *testing.T) {
+	svc, org, _ := newFleetWithSecrets(t)
+	ctx := t.Context()
+	fillFleet(t, svc, org)
+	exported, err := svc.ExportSettings(ctx, org, "")
+	require.NoError(t, err)
+	preview, err := svc.ImportSettings(ctx, org, "importer", &collectorfleettypes.SettingsImportRequest{YAML: exported.YAML, DryRun: true})
+	require.NoError(t, err)
+
+	pipelines, err := svc.ListPipelines(ctx, org, "logs")
+	require.NoError(t, err)
+	_, err = svc.SwitchPipeline(ctx, org, pipelines[0].ID, "somebody", true)
+	require.NoError(t, err)
+	req := &collectorfleettypes.SettingsImportRequest{YAML: exported.YAML, Revision: preview.Revision}
+	_, err = svc.ImportSettings(ctx, org, "importer", req)
+	require.True(t, errors.Ast(err, errors.TypeAlreadyExists), err)
+
+	preview, err = svc.ImportSettings(ctx, org, "importer", &collectorfleettypes.SettingsImportRequest{YAML: exported.YAML, DryRun: true})
+	require.NoError(t, err)
+	req.Revision = preview.Revision
+	_, err = svc.ImportSettings(ctx, org, "importer", req)
+	require.NoError(t, err)
+}
+
+func TestSettings_SecretsOfAnotherPlace(t *testing.T) {
+	svc, org, _ := newFleetWithSecrets(t)
+	ctx := t.Context()
+	prod, err := svc.CreateCluster(ctx, org, &collectorfleettypes.PostableCluster{Name: "prod", DataEndpoint: "http://ingest:4318"})
+	require.NoError(t, err)
+	_, err = svc.CreateSecret(ctx, org, &collectorfleettypes.PostableSecret{Name: "ca", Kind: collectorfleettypes.SecretKindUI, FileName: "here.pem", Value: "x"})
+	require.NoError(t, err)
+	_, err = svc.ImportSettings(ctx, org, "importer", &collectorfleettypes.SettingsImportRequest{YAML: `
+version: 1
+secrets: [{name: ca, kind: ui, fileName: there.pem}]
+sources:
+  - {name: api, clusters: [prod], spec: {targets: ["api:1"], scheme: https, authKind: mtls, caFile: /etc/signoz-secrets/there.pem, certFile: /etc/signoz-secrets/mounted.crt, keyFile: /etc/signoz-secrets/mounted.key}}
+`})
+	require.NoError(t, err)
+	sources, err := svc.ListSources(ctx, org)
+	require.NoError(t, err)
+	assert.Equal(t, "/etc/signoz-secrets/here.pem", sources[0].Spec.CAFile)
+	assert.Equal(t, "/etc/signoz-secrets/mounted.crt", sources[0].Spec.CertFile)
+	assert.True(t, sources[0].Enabled, "on when the file does not say")
+
+	_, err = svc.ApplyClusterConfig(ctx, org, "admin", prod.ID)
+	require.NoError(t, err)
+	early := &collectorfleettypes.SettingsImportRequest{DryRun: true, YAML: `{version: 1, secrets: [{name: new, kind: ui, fileName: mounted.key}]}`}
+	_, err = svc.ImportSettings(ctx, org, "importer", early)
+	require.ErrorContains(t, err, "before you apply")
+
+	svc.SetSecretCipher(nil)
+	early.YAML = `{version: 1, secrets: [{name: new, kind: ui, fileName: new}]}`
+	_, err = svc.ImportSettings(ctx, org, "importer", early)
+	require.ErrorContains(t, err, EnvSecretsKey)
+}
+
+func TestImportHandler_RefusesMoreThanOneObject(t *testing.T) {
+	svc, handler, org, _ := newTestFleet(t)
+	ctx := authtypes.NewContextWithClaims(t.Context(), authtypes.Claims{OrgID: org.StringValue(), Email: "admin@example.com"})
+	send := func(body io.Reader) int {
+		recorder := httptest.NewRecorder()
+		handler.ImportSettings(recorder, httptest.NewRequest(http.MethodPost, "/", body).WithContext(ctx))
+		return recorder.Code
+	}
+	valid := `{"yaml": "{version: 1, clusters: [{name: a}]}"}`
+	assert.Equal(t, http.StatusBadRequest, send(strings.NewReader(valid+" {}")))
+	assert.Equal(t, http.StatusBadRequest, send(strings.NewReader(`{"yaml": "`+strings.Repeat("x", maxImportBodySize)+`"}`)))
+	clusters, err := svc.ListClusters(ctx, org)
+	require.NoError(t, err)
+	assert.Empty(t, clusters)
+	assert.Equal(t, http.StatusOK, send(strings.NewReader(valid)))
 }
 
 func TestMergeOrder(t *testing.T) {

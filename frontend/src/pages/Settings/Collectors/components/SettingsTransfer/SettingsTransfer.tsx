@@ -16,9 +16,13 @@ import styles from '../../Collectors.module.scss';
 interface SettingsTransferProps {
 	/** Exports only the pipelines of this signal. */
 	signal?: PipelineSignal;
+	canExport?: boolean;
 }
 
-function SettingsTransfer({ signal }: SettingsTransferProps): JSX.Element {
+function SettingsTransfer({
+	signal,
+	canExport = true,
+}: SettingsTransferProps): JSX.Element {
 	const [isExporting, setIsExporting] = useState(false);
 	const [isImporting, setIsImporting] = useState(false);
 
@@ -55,17 +59,19 @@ function SettingsTransfer({ signal }: SettingsTransferProps): JSX.Element {
 			>
 				Import
 			</Button>
-			<Button
-				variant="outlined"
-				color="secondary"
-				size="sm"
-				prefix={<Download size={14} />}
-				loading={isExporting}
-				onClick={handleExport}
-				testId="export-settings"
-			>
-				{signal ? 'Export' : 'Export all'}
-			</Button>
+			{canExport && (
+				<Button
+					variant="outlined"
+					color="secondary"
+					size="sm"
+					prefix={<Download size={14} />}
+					loading={isExporting}
+					onClick={handleExport}
+					testId="export-settings"
+				>
+					{signal ? 'Export' : 'Export all'}
+				</Button>
+			)}
 			{isImporting && <ImportDialog onClose={(): void => setIsImporting(false)} />}
 		</div>
 	);

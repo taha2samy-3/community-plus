@@ -14,6 +14,7 @@ import { useCollectorMutation } from './useCollectors';
 export function useSettingsImport(
 	onSaved: (result: ImportSettingsResult) => void,
 ): UseSettingsImportReturn {
+	const [text, setText] = useState('');
 	const [yaml, setYaml] = useState('');
 	const [clusters, setClusters] = useState<Record<string, string>>({});
 	const [secretValues, setSecretValues] = useState<Record<string, string>>({});
@@ -49,6 +50,8 @@ export function useSettingsImport(
 		result,
 		clusters,
 		secretValues,
+		text,
+		setText,
 		isPreviewing: preview.isFetching,
 		isSaving: isLoading,
 		missing,
@@ -59,7 +62,11 @@ export function useSettingsImport(
 			reset();
 			setClusters({});
 			setSecretValues({});
+			setText(next);
 			setYaml(next);
+			if (next !== '' && next === yaml) {
+				void preview.refetch();
+			}
 		},
 		chooseCluster: (name, instead): void => {
 			reset();
@@ -69,8 +76,17 @@ export function useSettingsImport(
 			setSecretValues((prev) => ({ ...prev, [name]: value })),
 		save: (): void =>
 			mutate(
-				{ yaml, clusters, secretValues, dryRun: false },
-				{ onSuccess: onSaved },
+				{
+					yaml,
+					clusters,
+					secretValues,
+					revision: result?.revision,
+					dryRun: false,
+				},
+				{
+					onSuccess: onSaved,
+					onError: (): void => void preview.refetch(),
+				},
 			),
 	};
 }
