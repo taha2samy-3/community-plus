@@ -8,6 +8,7 @@ import { rest } from 'msw';
 
 import { choiceControl, toggleControl } from '@/storybook/controls/controls';
 import { defineStoryMocks } from '@/storybook/controls/defineStoryMocks';
+import type { MockResolver } from '@/storybook/msw/types';
 import type { PageStoryArgs } from '@/storybook/runtime/resolveStory';
 
 import {
@@ -69,42 +70,57 @@ export const accountMocks = defineStoryMocks({
 			value: 'success',
 		}),
 	},
-	handlers: (values, response) => [
-		rest.put(
-			'http://localhost/api/v2/users/me',
-			mutationResolver(values.nameUpdate, updatedUserResponse()),
-		),
+	handlers: (values, response) => {
+		let isTwoFactorOn = values.twoFactor;
+		const switchTwoFactor =
+			(isOn: boolean, resolve: MockResolver): MockResolver =>
+			(req, res, ctx) => {
+				if (values.twoFactorUpdate === 'success') {
+					isTwoFactorOn = isOn;
+				}
+				return resolve(req, res, ctx);
+			};
 
-		rest.put(
-			'http://localhost/api/v2/users/me/factor_password',
-			mutationResolver(values.passwordUpdate, updatedUserResponse()),
-		),
+		return [
+			rest.put(
+				'http://localhost/api/v2/users/me',
+				mutationResolver(values.nameUpdate, updatedUserResponse()),
+			),
 
-		rest.get(
-			TWO_FACTOR_URL,
-			response.json(() => twoFactorResponse(values.twoFactor)),
-		),
+			rest.put(
+				'http://localhost/api/v2/users/me/factor_password',
+				mutationResolver(values.passwordUpdate, updatedUserResponse()),
+			),
 
-		rest.post(
-			TWO_FACTOR_URL,
-			mutationResolver(values.twoFactorUpdate, twoFactorSetupResponse()),
-		),
+			rest.get(
+				TWO_FACTOR_URL,
+				response.json(() => twoFactorResponse(isTwoFactorOn)),
+			),
 
-		rest.post(
-			`${TWO_FACTOR_URL}/confirm`,
-			mutationResolver(values.twoFactorUpdate, twoFactorRecoveryCodesResponse()),
-		),
+			rest.post(
+				TWO_FACTOR_URL,
+				mutationResolver(values.twoFactorUpdate, twoFactorSetupResponse()),
+			),
 
-		rest.post(
-			`${TWO_FACTOR_URL}/recovery_codes`,
-			mutationResolver(values.twoFactorUpdate, twoFactorRecoveryCodesResponse()),
-		),
+			rest.post(
+				`${TWO_FACTOR_URL}/confirm`,
+				switchTwoFactor(
+					true,
+					mutationResolver(values.twoFactorUpdate, twoFactorRecoveryCodesResponse()),
+				),
+			),
 
-		rest.post(
-			`${TWO_FACTOR_URL}/disable`,
-			mutationResolver(values.twoFactorUpdate),
-		),
-	],
+			rest.post(
+				`${TWO_FACTOR_URL}/recovery_codes`,
+				mutationResolver(values.twoFactorUpdate, twoFactorRecoveryCodesResponse()),
+			),
+
+			rest.post(
+				`${TWO_FACTOR_URL}/disable`,
+				switchTwoFactor(false, mutationResolver(values.twoFactorUpdate)),
+			),
+		];
+	},
 	config: () => ({ route: ROUTES.MY_SETTINGS }),
 	effect: ({ timezone }) => seedTimezone(timezone),
 });

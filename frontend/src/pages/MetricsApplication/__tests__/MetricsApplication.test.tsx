@@ -64,6 +64,18 @@ describe('MetricsApplication', () => {
 		);
 	});
 
+	it.each(['100%', 'a%20b', 'api/worker'])(
+		'shows the service name %j as it is',
+		(name) => {
+			render(<MetricsApplication />, undefined, {
+				initialRoute: `/services/${encodeURIComponent(name)}`,
+				routePath: ROUTES.SERVICE_METRICS,
+			});
+
+			expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(name);
+		},
+	);
+
 	it('sends the service and the tab a deep link opens', () => {
 		render(<MetricsApplication />, undefined, {
 			initialRoute: '/services/checkout?tab=DB_CALL_METRICS',

@@ -96,6 +96,9 @@ describe('RemoveTwoFactorButton', () => {
 			screen.findByText('two-factor codes are not turned on'),
 		).resolves.toBeInTheDocument();
 		expect(toast.success).not.toHaveBeenCalled();
+		expect(
+			screen.getByTestId('member-remove-two-factor-confirm'),
+		).toBeInTheDocument();
 	});
 
 	it('is disabled without the permission to reset the password', async () => {
