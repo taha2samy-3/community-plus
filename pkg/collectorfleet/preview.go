@@ -66,7 +66,11 @@ func (s *service) PreviewMetricsRules(ctx context.Context, orgID valuer.UUID, re
 	if c := strings.TrimSpace(req.ClusterName); c != "" {
 		matchers = append(matchers, `"k8s.cluster.name"=`+strconv.Quote(c))
 	}
-	names, err := chosenClusters(clusters, req.ClusterIDs)
+	delivered, err := s.store.ListDeliveredClusters(ctx, orgID)
+	if err != nil {
+		return nil, err
+	}
+	names, clusterNote, err := chosenClusters(clusters, delivered, req.ClusterIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -123,40 +127,77 @@ func (s *service) PreviewMetricsRules(ctx context.Context, orgID valuer.UUID, re
 			break
 		}
 	}
-	return collectorfleettypes.SimulateMetricsPreview(samples, req.Rules, collectorfleettypes.SampleSourceLive, clusters...)
+	resp, err := collectorfleettypes.SimulateMetricsPreview(samples, req.Rules, collectorfleettypes.SampleSourceLive, slices.Concat(clusters, delivered)...)
+	if err != nil {
+		return nil, err
+	}
+	resp.Notes = append(resp.Notes, clusterNotes(clusterNote)...)
+	return resp, nil
 }
 
-// chosenClusters returns the names of the clusters with these IDs.
-func chosenClusters(clusters []collectorfleettypes.CollectorCluster, ids []string) ([]string, error) {
-	names := make([]string, 0, len(ids))
+// chosenClusters returns the names of the clusters with these IDs, also those that their
+// collectors had before or still have. The note tells when another cluster had a name too,
+// because stored data only has the name.
+func chosenClusters(clusters, delivered []collectorfleettypes.CollectorCluster, ids []string) ([]string, string, error) {
+	isChosen := func(c collectorfleettypes.CollectorCluster) bool { return slices.Contains(ids, c.ID.StringValue()) }
+	var names, shared []string
 	for _, id := range ids {
 		index := slices.IndexFunc(clusters, func(c collectorfleettypes.CollectorCluster) bool { return c.ID.StringValue() == id })
 		if index < 0 {
-			return nil, errors.NewNotFoundf(errors.CodeNotFound, "collector cluster %q not found", id)
+			return nil, "", errors.NewNotFoundf(errors.CodeNotFound, "collector cluster %q not found", id)
 		}
 		names = append(names, clusters[index].Name)
 	}
-	return names, nil
+	for _, c := range delivered {
+		if isChosen(c) {
+			names = append(names, c.Name)
+		}
+	}
+	slices.Sort(names)
+	names = slices.Compact(names)
+	for _, name := range names {
+		if slices.ContainsFunc(delivered, func(c collectorfleettypes.CollectorCluster) bool { return c.Name == name && !isChosen(c) }) {
+			shared = append(shared, name)
+		}
+	}
+	if len(shared) == 0 {
+		return names, "", nil
+	}
+	return names, fmt.Sprintf("Another cluster has used the name %s too, so some of this data can be from there.", strings.Join(shared, ", ")), nil
 }
 
-// clusterFilter limits logs and traces to these clusters. It is empty for all of them.
-func (s *service) clusterFilter(ctx context.Context, orgID valuer.UUID, ids []string) (string, error) {
+// inClusters limits a filter for logs or traces to these clusters. No IDs mean all of them.
+func (s *service) inClusters(ctx context.Context, orgID valuer.UUID, ids []string, filter string) (string, []string, error) {
 	if len(ids) == 0 {
-		return "", nil
+		return filter, nil, nil
 	}
 	clusters, err := s.store.ListClusters(ctx, orgID)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	names, err := chosenClusters(clusters, ids)
+	delivered, err := s.store.ListDeliveredClusters(ctx, orgID)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	escape := strings.NewReplacer(`\`, `\\`, `'`, `\'`)
+	names, note, err := chosenClusters(clusters, delivered, ids)
+	if err != nil {
+		return "", nil, err
+	}
 	for i, name := range names {
-		names[i] = "'" + escape.Replace(name) + "'"
+		names[i] = collectorfleettypes.QuoteFilterValue(name)
 	}
-	return "resource.k8s.cluster.name IN (" + strings.Join(names, ", ") + ")", nil
+	chosen := "resource.k8s.cluster.name IN (" + strings.Join(names, ", ") + ")"
+	if filter != "" {
+		chosen = filter + " AND " + chosen
+	}
+	return chosen, clusterNotes(note), nil
+}
+
+func clusterNotes(note string) []string {
+	if note == "" {
+		return nil
+	}
+	return []string{note}
 }
 
 func (s *service) PreviewTracesRules(ctx context.Context, orgID valuer.UUID, req *collectorfleettypes.TracePreviewRequest) (*collectorfleettypes.TracePreviewResponse, error) {
@@ -195,24 +236,12 @@ func (s *service) PreviewTracesRules(ctx context.Context, orgID valuer.UUID, req
 		return resp, nil
 	}
 
-	var filterParts []string
-	if svcName := strings.TrimSpace(req.Service); svcName != "" {
-		escaped := strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(svcName)
-		filterParts = append(filterParts, fmt.Sprintf(`service.name = '%s'`, escaped))
-	}
-	if extra := strings.TrimSpace(req.Filter); extra != "" {
-		filterParts = append(filterParts, "("+extra+")")
-	}
-
-	inClusters, err := s.clusterFilter(ctx, orgID, req.ClusterIDs)
+	now := s.now()
+	filter, notes, err := s.inClusters(ctx, orgID, req.ClusterIDs, req.FilterExpression())
 	if err != nil {
 		return nil, err
 	}
-	if inClusters != "" {
-		filterParts = append(filterParts, inClusters)
-	}
 
-	now := s.now()
 	res, err := q.QueryRange(ctx, orgID, &qbtypes.QueryRangeRequest{
 		SchemaVersion: "v1",
 		Start:         uint64(now.Add(-duration).UnixMilli()),
@@ -225,7 +254,7 @@ func (s *service) PreviewTracesRules(ctx context.Context, orgID valuer.UUID, req
 				Spec: qbtypes.QueryBuilderQuery[qbtypes.TraceAggregation]{
 					Name:   "A",
 					Signal: telemetrytypes.SignalTraces,
-					Filter: &qbtypes.Filter{Expression: strings.Join(filterParts, " AND ")},
+					Filter: &qbtypes.Filter{Expression: filter},
 					// Without selected fields, a span comes with its IDs and all attributes.
 					Limit: limit,
 				},
@@ -242,7 +271,12 @@ func (s *service) PreviewTracesRules(ctx context.Context, orgID valuer.UUID, req
 	}
 
 	spans := extractRawSpans(res, limit)
-	return collectorfleettypes.SimulateTracesPreview(spans, req.Rules, collectorfleettypes.SampleSourceLive)
+	resp, err := collectorfleettypes.SimulateTracesPreview(spans, req.Rules, collectorfleettypes.SampleSourceLive)
+	if err != nil {
+		return nil, err
+	}
+	resp.Notes = append(resp.Notes, notes...)
+	return resp, nil
 }
 
 func extractRawSpans(res *qbtypes.QueryRangeResponse, limit int) []collectorfleettypes.TraceSampleSpan {
@@ -272,6 +306,7 @@ func extractRawSpans(res *qbtypes.QueryRangeResponse, limit int) []collectorflee
 				case "resource":
 					if resource, ok := v.(map[string]string); ok {
 						span.ServiceName = resource["service.name"]
+						span.Resource = resource
 					}
 				case "attributes":
 					if attrs, ok := v.(map[string]any); ok && len(attrs) > 0 {
@@ -324,6 +359,8 @@ func toFloat64(v any) (float64, bool) {
 	case float32:
 		return float64(n), true
 	case int:
+		return float64(n), true
+	case uint8:
 		return float64(n), true
 	case int64:
 		return float64(n), true

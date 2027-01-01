@@ -90,15 +90,16 @@ type MetricPreviewResponse struct {
 }
 
 type TraceSampleSpan struct {
-	TraceID     string         `json:"traceId"`
-	SpanID      string         `json:"spanId"`
-	ServiceName string         `json:"serviceName"`
-	Name        string         `json:"name"`
-	Kind        string         `json:"kind,omitempty"`
-	DurationMs  float64        `json:"durationMs"`
-	StatusCode  string         `json:"statusCode"`
-	Attributes  map[string]any `json:"attributes,omitempty"`
-	Timestamp   time.Time      `json:"timestamp"`
+	TraceID     string            `json:"traceId"`
+	SpanID      string            `json:"spanId"`
+	ServiceName string            `json:"serviceName"`
+	Name        string            `json:"name"`
+	Kind        string            `json:"kind,omitempty"`
+	DurationMs  float64           `json:"durationMs"`
+	StatusCode  string            `json:"statusCode"`
+	Attributes  map[string]any    `json:"attributes,omitempty"`
+	Resource    map[string]string `json:"resource,omitempty"`
+	Timestamp   time.Time         `json:"timestamp"`
 }
 
 type TraceProcessingRule struct {
@@ -111,6 +112,7 @@ type TraceProcessingRule struct {
 	KeepErrors    bool    `json:"keepErrors,omitempty"`
 	MinDurationMs float64 `json:"minDurationMs,omitempty"`
 	SamplePercent float64 `json:"samplePercent,omitempty"`
+	AttributeCondition
 }
 
 type TracePreviewRequest struct {
@@ -122,6 +124,22 @@ type TracePreviewRequest struct {
 	ClusterIDs []string              `json:"clusterIds,omitempty"`
 	Spans      []TraceSampleSpan     `json:"spans,omitempty"`
 	Rules      []TraceProcessingRule `json:"rules"`
+}
+
+// FilterExpression chooses the stored spans that the preview reads.
+func (r TracePreviewRequest) FilterExpression() string {
+	return previewFilter(r.Service, r.Filter)
+}
+
+func previewFilter(service, filter string) string {
+	var parts []string
+	if name := strings.TrimSpace(service); name != "" {
+		parts = append(parts, "service.name = "+QuoteFilterValue(name))
+	}
+	if extra := strings.TrimSpace(filter); extra != "" {
+		parts = append(parts, "("+extra+")")
+	}
+	return strings.Join(parts, " AND ")
 }
 
 type TraceSpanDiff struct {
@@ -161,6 +179,9 @@ type compiledMetricRule struct {
 }
 
 func compileMetricRules(rules []MetricProcessingRule) ([]compiledMetricRule, error) {
+	if err := checkRuleCount(len(rules)); err != nil {
+		return nil, err
+	}
 	out := make([]compiledMetricRule, 0, len(rules))
 	for i, r := range rules {
 		for _, field := range []string{r.Type, r.Match, r.Label, r.Target, r.Value} {
@@ -233,20 +254,24 @@ func compileMetricRules(rules []MetricProcessingRule) ([]compiledMetricRule, err
 }
 
 // restoreClusterLabels does what a collector does after the rules: it sets the labels of
-// its cluster again. Only those that the sample had are known to come from there.
-func restoreClusterLabels(before MetricSample, after *MetricSample, clusters []CollectorCluster) []string {
-	index := slices.IndexFunc(clusters, func(c CollectorCluster) bool { return c.Name == before.Labels[clusterNameAttribute] })
-	if index < 0 {
-		return nil
+// its cluster again. In stored samples they are known by their value, because settings can
+// have changed since.
+func restoreClusterLabels(before MetricSample, after *MetricSample, isStored bool, clusters []CollectorCluster) []string {
+	labels := map[string]string{}
+	for _, cluster := range clusters {
+		if cluster.Name != before.Labels[clusterNameAttribute] {
+			continue
+		}
+		labels[clusterNameAttribute] = cluster.Name
+		for key, value := range cluster.Labels {
+			if stored, ok := before.Labels[key]; ok && (!isStored || stored == value) {
+				labels[key] = value
+			}
+		}
 	}
-	labels := maps.Clone(clusters[index].Labels)
-	if labels == nil {
-		labels = map[string]string{}
-	}
-	labels[clusterNameAttribute] = clusters[index].Name
 	var changes []string
 	for _, key := range slices.Sorted(maps.Keys(labels)) {
-		if _, ok := before.Labels[key]; !ok || after.Labels[key] == labels[key] {
+		if after.Labels[key] == labels[key] {
 			continue
 		}
 		if after.Labels == nil {
@@ -258,7 +283,8 @@ func restoreClusterLabels(before MetricSample, after *MetricSample, clusters []C
 	return changes
 }
 
-// SimulateMetricsPreview needs the clusters to keep their labels, as collectors do.
+// SimulateMetricsPreview needs the clusters to keep their labels, as collectors do. A cluster
+// can be there several times, with names and labels that it had.
 func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule, sampleSource string, clusters ...CollectorCluster) (*MetricPreviewResponse, error) {
 	compiled, err := compileMetricRules(rules)
 	if err != nil {
@@ -352,7 +378,7 @@ func SimulateMetricsPreview(samples []MetricSample, rules []MetricProcessingRule
 		}
 
 		if !dropped {
-			changes = append(changes, restoreClusterLabels(beforeCopy, &cur, clusters)...)
+			changes = append(changes, restoreClusterLabels(beforeCopy, &cur, sampleSource == SampleSourceLive, clusters)...)
 		}
 		if len(cur.Labels) == 0 {
 			cur.Labels = nil
@@ -520,9 +546,13 @@ func processorsYAML(processors []NamedProcessor) (string, error) {
 type compiledTraceRule struct {
 	rule   TraceProcessingRule
 	nameRe *regexp.Regexp
+	attrRe *regexp.Regexp
 }
 
 func compileTraceRules(rules []TraceProcessingRule) ([]compiledTraceRule, error) {
+	if err := checkRuleCount(len(rules)); err != nil {
+		return nil, err
+	}
 	out := make([]compiledTraceRule, 0, len(rules))
 	for i, r := range rules {
 		for _, field := range []string{r.Type, r.Service, r.NameMatch, r.Key, r.Target, r.Value} {
@@ -538,10 +568,15 @@ func compileTraceRules(rules []TraceProcessingRule) ([]compiledTraceRule, error)
 			}
 			cr.nameRe = re
 		}
+		attrRe, err := r.compile()
+		if err != nil {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "rule %d (%s): %v", i+1, r.Type, err)
+		}
+		cr.attrRe = attrRe
 		switch r.Type {
 		case TraceRuleDropSpan, TraceRuleKeepSpan:
-			if strings.TrimSpace(r.Service) == "" && strings.TrimSpace(r.NameMatch) == "" {
-				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "rule %d (%s): service or nameMatch is required", i+1, r.Type)
+			if strings.TrimSpace(r.Service) == "" && strings.TrimSpace(r.NameMatch) == "" && r.Attribute == "" {
+				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "rule %d (%s): choose a service, a span name or an attribute", i+1, r.Type)
 			}
 		case TraceRuleSetAttribute:
 			if strings.TrimSpace(r.Key) == "" {
@@ -556,6 +591,9 @@ func compileTraceRules(rules []TraceProcessingRule) ([]compiledTraceRule, error)
 				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "rule %d (rename_attribute): key and target are required", i+1)
 			}
 		case TraceRuleTailSample:
+			if r.AttributeCondition != (AttributeCondition{}) {
+				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "rule %d (tail_sample): whole traces cannot be chosen by an attribute", i+1)
+			}
 			if r.MinDurationMs < 0 {
 				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "rule %d (tail_sample): minDurationMs cannot be negative", i+1)
 			}
@@ -583,7 +621,7 @@ func spanMatches(span TraceSampleSpan, cr compiledTraceRule) bool {
 	if cr.nameRe != nil && !cr.nameRe.MatchString(span.Name) {
 		return false
 	}
-	return true
+	return cr.rule.AttributeCondition.matches(cr.attrRe, span.Attributes, span.Resource)
 }
 
 func SimulateTracesPreview(spans []TraceSampleSpan, rules []TraceProcessingRule, sampleSource string) (*TracePreviewResponse, error) {
@@ -800,13 +838,16 @@ func latencyThresholdMs(r TraceProcessingRule) int64 {
 }
 
 // spanCondition is the OTTL form of spanMatches. Empty when the rule covers every span.
-func spanCondition(r TraceProcessingRule, nameField string) string {
+func spanCondition(r TraceProcessingRule, prefix string) string {
 	var parts []string
 	if r.Service != "" {
 		parts = append(parts, fmt.Sprintf(`resource.attributes["service.name"] == %q`, r.Service))
 	}
 	if r.NameMatch != "" {
-		parts = append(parts, fmt.Sprintf(`IsMatch(%s, %q)`, nameField, r.NameMatch))
+		parts = append(parts, fmt.Sprintf(`IsMatch(%sname, %q)`, prefix, r.NameMatch))
+	}
+	if attribute := r.ottl(prefix); attribute != "" {
+		parts = append(parts, attribute)
 	}
 	return strings.Join(parts, " and ")
 }
@@ -871,10 +912,10 @@ func spanRuleProcessors(rules []TraceProcessingRule, suffix string) []NamedProce
 	}
 	for _, r := range rules {
 		attribute := fmt.Sprintf("span.attributes[%q]", r.Key)
-		scope := spanCondition(r, "span.name")
+		scope := spanCondition(r, "span.")
 		switch r.Type {
 		case TraceRuleDropSpan, TraceRuleKeepSpan:
-			expr := EscapeCollectorDollar(spanCondition(r, "name"))
+			expr := EscapeCollectorDollar(spanCondition(r, ""))
 			if r.Type == TraceRuleKeepSpan {
 				expr = "not (" + expr + ")"
 			}

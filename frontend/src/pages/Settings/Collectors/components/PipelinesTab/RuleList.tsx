@@ -4,6 +4,7 @@ import { Button } from '@signozhq/ui/button';
 import { SelectField } from '@signozhq/ui/select';
 
 import type { RuleTypeDefinition, UseRuleDraftsReturn } from '../../types';
+import { isFieldShown } from '../../utils';
 import RuleField from './RuleField';
 
 import styles from '../../Collectors.module.scss';
@@ -51,20 +52,22 @@ function RuleList<TType extends string>({
 							testId={`rule-type-${rule.id}`}
 						/>
 						<div className={styles.ruleFields}>
-							{definition?.fields.map((field) => (
-								<RuleField
-									key={field.name}
-									field={field}
-									value={rule.values[field.name] ?? ''}
-									onChange={(value): void =>
-										drafts.change({
-											...rule,
-											values: { ...rule.values, [field.name]: value },
-										})
-									}
-									testId={`rule-${field.name}-${rule.id}`}
-								/>
-							))}
+							{definition?.fields
+								.filter((field) => isFieldShown(field, rule.values))
+								.map((field) => (
+									<RuleField
+										key={field.name}
+										field={field}
+										value={rule.values[field.name] ?? ''}
+										onChange={(value): void =>
+											drafts.change({
+												...rule,
+												values: { ...rule.values, [field.name]: value },
+											})
+										}
+										testId={`rule-${field.name}-${rule.id}`}
+									/>
+								))}
 						</div>
 						<Button
 							variant="ghost"

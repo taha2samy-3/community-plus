@@ -112,6 +112,12 @@ function SignalPipelines({ signal }: SignalPipelinesProps): JSX.Element {
 					.
 				</Text>
 			)}
+			{signal === 'logs' && (
+				<Text>
+					These rules run in the collectors of your clusters, before logs are sent.
+					Logs that reach SigNoz without these collectors are not changed.
+				</Text>
+			)}
 			{pipelines.length === 0 ? (
 				<EmptyState
 					title={`No ${signal} pipelines yet`}

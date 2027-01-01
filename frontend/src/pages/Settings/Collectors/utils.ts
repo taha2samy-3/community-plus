@@ -1,7 +1,10 @@
 import type {
+	AttributeCondition,
 	CollectorCluster,
 	CollectorSource,
 	ConfigVersionState,
+	LogProcessingRule,
+	LogRuleType,
 	MetricProcessingRule,
 	MetricRuleType,
 	PipelineState,
@@ -19,6 +22,7 @@ import { toAPIError } from 'utils/errorUtils';
 
 import type {
 	RuleDraft,
+	RuleFieldDefinition,
 	RuleTypeDefinition,
 	SourceFormValues,
 	SourceSummary,
@@ -332,14 +336,48 @@ export function summarizeRules<TType extends string>(
 		const definition = definitions.find(({ type }) => type === rule.type);
 		const parts = (definition?.fields ?? [])
 			.filter(({ name }) => values[name] && values[name] !== 'false')
-			.map(({ name, label, kind }) => {
+			.map(({ name, label, kind, options }) => {
 				if (kind === 'boolean') {
 					return label;
+				}
+				if (kind === 'select') {
+					return (
+						options?.find(({ value }) => value === values[name])?.label ??
+						values[name]
+					);
 				}
 				return kind === 'number' ? `${label} ${values[name]}` : values[name];
 			});
 		return `${definition?.label ?? rule.type}: ${parts.join(', ')}`;
 	});
+}
+
+export function isFieldShown(
+	{ onlyWhen }: RuleFieldDefinition,
+	values: Record<string, string>,
+): boolean {
+	if (!onlyWhen) {
+		return true;
+	}
+	const value = values[onlyWhen.name];
+	return onlyWhen.value === undefined
+		? Boolean(value)
+		: value === onlyWhen.value;
+}
+
+function toAttributeCondition(
+	values: Record<string, string>,
+): AttributeCondition {
+	const { attribute, attributeMatch, attributeMin, attributeMax } = values;
+	if (!attribute) {
+		return {};
+	}
+	return {
+		attribute,
+		attributeMatch,
+		attributeMin: attributeMin ? Number(attributeMin) : undefined,
+		attributeMax: attributeMax ? Number(attributeMax) : undefined,
+	};
 }
 
 export function toMetricRule(
@@ -355,7 +393,7 @@ export function toTraceRule(
 	const { service, nameMatch, key, target, value } = draft.values;
 	const rule = { type: draft.type, service, nameMatch, key, target, value };
 	if (draft.type !== 'tail_sample') {
-		return rule;
+		return { ...rule, ...toAttributeCondition(draft.values) };
 	}
 	return {
 		...rule,
@@ -363,6 +401,31 @@ export function toTraceRule(
 		samplePercent: Number(draft.values.samplePercent ?? 0),
 		keepErrors: draft.values.keepErrors === 'true',
 	};
+}
+
+export function toLogRule(draft: RuleDraft<LogRuleType>): LogProcessingRule {
+	const { service, bodyMatch, belowSeverity, data, pattern, key } = draft.values;
+	const rule = {
+		type: draft.type,
+		service,
+		bodyMatch,
+		belowSeverity,
+		...toAttributeCondition(draft.values),
+	};
+	switch (draft.type) {
+		case 'sample_log':
+			return { ...rule, samplePercent: Number(draft.values.samplePercent ?? 0) };
+		case 'hide_data':
+			return {
+				type: draft.type,
+				data,
+				pattern: data === 'custom' ? pattern : undefined,
+			};
+		case 'redact_attribute':
+			return { ...rule, key };
+		default:
+			return rule;
+	}
 }
 
 const LOCAL_ADDRESS =

@@ -102,6 +102,10 @@ func ClickHouseSQLResources(coretypes.ExtractorContext) ([]coretypes.ResourceWit
 	}, nil
 }
 
+func BuilderQueryResources(resource coretypes.Resource, expression string) ([]coretypes.ResourceWithID, error) {
+	return builderResources(qbtypes.QueryTypeBuilder.StringValue(), resource, expression, nil)
+}
+
 func BuilderQueryWithFilterExpressionResources(resource coretypes.Resource, bodyPath string) coretypes.ResourceExtractor {
 	return func(ec coretypes.ExtractorContext) ([]coretypes.ResourceWithID, error) {
 		return builderResources(qbtypes.QueryTypeBuilder.StringValue(), resource, gjson.GetBytes(ec.RequestBody, bodyPath).String(), nil)

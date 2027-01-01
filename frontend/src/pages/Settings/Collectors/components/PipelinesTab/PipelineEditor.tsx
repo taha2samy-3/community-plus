@@ -7,14 +7,23 @@ import type {
 	PipelineSignal,
 } from 'api/collectors';
 
-import { METRIC_RULES, RULE_ORDER, TRACE_RULES } from '../../constants';
+import {
+	LOG_RULES,
+	LOG_TEMPLATES,
+	METRIC_RULES,
+	METRIC_TEMPLATES,
+	RULE_ORDER,
+	TRACE_RULES,
+	TRACE_TEMPLATES,
+} from '../../constants';
 import { usePipelineForm } from '../../hooks/usePipelineForm';
-import { toMetricRule, toTraceRule } from '../../utils';
+import { toLogRule, toMetricRule, toTraceRule } from '../../utils';
 import ErrorCallout from '../ErrorCallout';
 import FormFooter from '../FormFooter';
 import Text from '../Text';
+import LogsPreview from './LogsPreview';
 import MetricsPreview from './MetricsPreview';
-import RuleList from './RuleList';
+import RuleSection from './RuleSection';
 import TracesPreview from './TracesPreview';
 
 import styles from '../../Collectors.module.scss';
@@ -36,7 +45,12 @@ function PipelineEditor({
 	onClose,
 }: PipelineEditorProps): JSX.Element {
 	const form = usePipelineForm({ signal, pipeline, onSaved: onClose });
-	const { values, change, metricDrafts, traceDrafts } = form;
+	const { values, change, metricDrafts, traceDrafts, logDrafts } = form;
+	const section = {
+		order: RULE_ORDER[signal],
+		showTemplates: !pipeline,
+		onNameChange: (name: string): void => change({ name }),
+	};
 
 	const toggleCluster = (id: string, isChosen: boolean): void =>
 		change({
@@ -46,7 +60,7 @@ function PipelineEditor({
 		});
 
 	const targets = values.allClusters
-		? []
+		? undefined
 		: clusters.filter(({ id }) => values.clusterIds.includes(id));
 
 	let title = pipeline ? `Edit ${pipeline.name}` : `New ${signal} pipeline`;
@@ -128,24 +142,44 @@ function PipelineEditor({
 					</div>
 				</div>
 			)}
-			<div className={styles.card}>
-				<Text>{RULE_ORDER[signal]}</Text>
-				{signal === 'metrics' ? (
-					<RuleList definitions={METRIC_RULES} drafts={metricDrafts} />
-				) : (
-					<RuleList definitions={TRACE_RULES} drafts={traceDrafts} />
-				)}
-			</div>
-			{signal === 'metrics' ? (
-				<MetricsPreview
-					clusters={targets}
-					rules={metricDrafts.rules.map(toMetricRule)}
-				/>
-			) : (
-				<TracesPreview
-					clusters={targets}
-					rules={traceDrafts.rules.map(toTraceRule)}
-				/>
+			{signal === 'metrics' && (
+				<>
+					<RuleSection
+						definitions={METRIC_RULES}
+						templates={METRIC_TEMPLATES}
+						drafts={metricDrafts}
+						{...section}
+					/>
+					<MetricsPreview
+						clusters={targets}
+						rules={metricDrafts.rules.map(toMetricRule)}
+					/>
+				</>
+			)}
+			{signal === 'traces' && (
+				<>
+					<RuleSection
+						definitions={TRACE_RULES}
+						templates={TRACE_TEMPLATES}
+						drafts={traceDrafts}
+						{...section}
+					/>
+					<TracesPreview
+						clusters={targets}
+						rules={traceDrafts.rules.map(toTraceRule)}
+					/>
+				</>
+			)}
+			{signal === 'logs' && (
+				<>
+					<RuleSection
+						definitions={LOG_RULES}
+						templates={LOG_TEMPLATES}
+						drafts={logDrafts}
+						{...section}
+					/>
+					<LogsPreview clusters={targets} rules={logDrafts.rules.map(toLogRule)} />
+				</>
 			)}
 		</div>
 	);

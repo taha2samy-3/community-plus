@@ -291,10 +291,21 @@ export interface TraceSampleSpan {
 	durationMs: number;
 	statusCode: string;
 	attributes?: Record<string, unknown>;
+	resource?: Record<string, string>;
 	timestamp?: string;
 }
 
-export interface TraceProcessingRule {
+/** Limits a rule to data with an attribute, on the record or on its resource. */
+export interface AttributeCondition {
+	attribute?: string;
+	/** A regex. Any value when it is empty. */
+	attributeMatch?: string;
+	/** Inclusive limits. Only numbers are within them. */
+	attributeMin?: number;
+	attributeMax?: number;
+}
+
+export interface TraceProcessingRule extends AttributeCondition {
 	type: TraceRuleType;
 	service?: string;
 	nameMatch?: string;
@@ -336,7 +347,73 @@ export interface TracePreviewResponse {
 	error?: string;
 }
 
-export type PipelineSignal = 'metrics' | 'traces';
+export type LogRuleType =
+	| 'drop_log'
+	| 'keep_log'
+	| 'sample_log'
+	| 'hide_data'
+	| 'redact_attribute';
+
+export interface LogSample {
+	timestamp: string;
+	serviceName: string;
+	severity: string;
+	severityNumber: number;
+	body: string;
+	attributes?: Record<string, unknown>;
+	resource?: Record<string, string>;
+}
+
+export interface LogProcessingRule extends AttributeCondition {
+	type: LogRuleType;
+	service?: string;
+	bodyMatch?: string;
+	belowSeverity?: string;
+	samplePercent?: number;
+	data?: string;
+	pattern?: string;
+	key?: string;
+}
+
+export interface LogPreviewRequest {
+	window?: SourceStatusWindow;
+	limit?: number;
+	service?: string;
+	filter?: string;
+	clusterIds?: string[];
+	logs?: LogSample[];
+	rules: LogProcessingRule[];
+}
+
+export interface LogSampleDiff {
+	before: LogSample;
+	after?: LogSample;
+	dropped: boolean;
+	reason?: string;
+	changes?: string[];
+}
+
+/** Counts all logs of the time range, not only the samples. */
+export interface LogEffect {
+	total: number;
+	dropped: number;
+	reductionPercent: number;
+}
+
+export interface LogPreviewResponse {
+	sampleSource: 'live' | 'provided';
+	beforeCount: number;
+	afterCount: number;
+	droppedCount: number;
+	reductionPercent: number;
+	effect?: LogEffect;
+	diffs: LogSampleDiff[];
+	generatedYaml?: string;
+	notes?: string[];
+	error?: string;
+}
+
+export type PipelineSignal = 'metrics' | 'traces' | 'logs';
 
 /**
  * `not_applied` means that the cluster does not have the current rules yet, and `removing`
@@ -362,6 +439,7 @@ export interface UpdatePipelineInput {
 	enabled: boolean;
 	metricRules?: MetricProcessingRule[];
 	traceRules?: TraceProcessingRule[];
+	logRules?: LogProcessingRule[];
 	allClusters: boolean;
 	clusterIds?: string[];
 }
@@ -467,3 +545,8 @@ export const replaceSecret = async (
 export const deleteSecret = async (id: string): Promise<void> => {
 	await axios.delete(`/collectors/secrets/${id}`);
 };
+
+export const previewLogsRules = async (
+	input: LogPreviewRequest,
+): Promise<LogPreviewResponse> =>
+	unwrap(await axios.post('/collectors/preview/logs', input));

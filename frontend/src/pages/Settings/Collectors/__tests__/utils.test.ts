@@ -3,12 +3,15 @@ import {
 	formatDurationMs,
 	formatMetricValue,
 	formatSampleCount,
+	isFieldShown,
 	parseLabelsInput,
 	parseTargetsInput,
 	summarizeSource,
 	toContainerAddress,
+	toLogRule,
 	toSourceFormValues,
 	toSourceSpec,
+	toTraceRule,
 } from '../utils';
 import { cluster, source, status } from './fixtures';
 
@@ -111,5 +114,44 @@ describe('Collectors formatting helpers', () => {
 		expect(
 			toSourceSpec({ ...values, authKind: 'none' }, source.spec),
 		).not.toHaveProperty('secretName');
+	});
+});
+
+describe('Attribute conditions of rules', () => {
+	const values = {
+		attribute: 'http.status_code',
+		attributeMin: '500',
+		attributeMax: '',
+	};
+
+	it('sends the numbers that are set', () => {
+		expect(toLogRule({ id: 1, type: 'drop_log', values })).toMatchObject({
+			attribute: 'http.status_code',
+			attributeMin: 500,
+			attributeMax: undefined,
+		});
+	});
+
+	it('leaves out limits without an attribute, and conditions on whole traces', () => {
+		expect(
+			toLogRule({
+				id: 1,
+				type: 'drop_log',
+				values: { ...values, attribute: '' },
+			}),
+		).not.toHaveProperty('attributeMin');
+		expect(
+			toTraceRule({ id: 1, type: 'tail_sample', values }),
+		).not.toHaveProperty('attribute');
+	});
+
+	it('shows the value fields once there is an attribute', () => {
+		const field = {
+			name: 'attributeMin',
+			label: 'Is at least',
+			onlyWhen: { name: 'attribute' },
+		};
+		expect(isFieldShown(field, {})).toBe(false);
+		expect(isFieldShown(field, { attribute: 'a' })).toBe(true);
 	});
 });

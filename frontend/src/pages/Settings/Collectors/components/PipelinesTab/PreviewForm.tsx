@@ -15,11 +15,21 @@ interface PreviewFormProps {
 	filters: ReactNode;
 	window: SourceStatusWindow;
 	onWindowChange: (window: SourceStatusWindow) => void;
-	/** All when it is empty. */
-	clusters: CollectorCluster[];
+	/** Undefined for all clusters. */
+	clusters?: CollectorCluster[];
 	error: string | null | undefined;
 	isRunning: boolean;
 	onRun: () => void;
+}
+
+function describeScope(clusters?: CollectorCluster[]): string {
+	if (!clusters) {
+		return 'Data of all clusters.';
+	}
+	if (clusters.length === 0) {
+		return 'Choose a cluster to try the rules.';
+	}
+	return `Only data of ${clusters.map(({ name }) => name).join(' or ')}.`;
 }
 
 function PreviewForm({
@@ -51,11 +61,7 @@ function PreviewForm({
 					testId="preview-window"
 				/>
 			</div>
-			<Text testId="preview-scope">
-				{clusters.length > 0
-					? `Only data of ${clusters.map(({ name }) => name).join(', ')}.`
-					: 'Data of all clusters.'}
-			</Text>
+			<Text testId="preview-scope">{describeScope(clusters)}</Text>
 			<div className={styles.formRow}>{filters}</div>
 			<ErrorCallout message={error} testId="preview-error" />
 			<div className={styles.actionsEnd}>
@@ -64,6 +70,8 @@ function PreviewForm({
 					color="primary"
 					size="sm"
 					loading={isRunning}
+					disabled={clusters?.length === 0}
+					disabledTooltip="Choose a cluster first"
 					onClick={onRun}
 					testId="preview-run"
 				>

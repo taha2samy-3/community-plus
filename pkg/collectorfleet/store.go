@@ -53,6 +53,9 @@ type Store interface {
 	CreateNextConfigVersion(ctx context.Context, ver *collectorfleettypes.CollectorConfigVersion) error
 	GetLatestConfigVersion(ctx context.Context, clusterID valuer.UUID) (*collectorfleettypes.CollectorConfigVersion, error)
 	GetConfigVersion(ctx context.Context, clusterID valuer.UUID, version int) (*collectorfleettypes.CollectorConfigVersion, error)
+	// ListDeliveredClusters returns the clusters with each name and labels that were sent to
+	// their collectors.
+	ListDeliveredClusters(ctx context.Context, orgID valuer.UUID) ([]collectorfleettypes.CollectorCluster, error)
 	ListConfigVersions(ctx context.Context, clusterID valuer.UUID) ([]collectorfleettypes.CollectorConfigVersion, error)
 	GetLatestAppliedConfigVersion(ctx context.Context, clusterID valuer.UUID) (*collectorfleettypes.CollectorConfigVersion, error)
 	MarkConfigVersionSent(ctx context.Context, id valuer.UUID, updatedAt time.Time) error
@@ -532,6 +535,28 @@ func (s *sqlStore) ListConfigVersions(ctx context.Context, clusterID valuer.UUID
 		return nil, err
 	}
 	return versions, nil
+}
+
+func (s *sqlStore) ListDeliveredClusters(ctx context.Context, orgID valuer.UUID) ([]collectorfleettypes.CollectorCluster, error) {
+	var versions []collectorfleettypes.CollectorConfigVersion
+	err := s.sqlstore.BunDBCtx(ctx).NewSelect().
+		Model(&versions).
+		Distinct().
+		Column("cluster_id", "cluster_name", "cluster_labels").
+		Where("cluster_id IN (SELECT id FROM collector_cluster WHERE org_id = ?)", orgID).
+		Where("state <> ?", collectorfleettypes.VersionStatePending).
+		Where("cluster_name <> ''").
+		Scan(ctx)
+	if err != nil {
+		return nil, err
+	}
+	clusters := make([]collectorfleettypes.CollectorCluster, len(versions))
+	for i, version := range versions {
+		clusters[i] = collectorfleettypes.CollectorCluster{
+			Identifiable: types.Identifiable{ID: version.ClusterID}, OrgID: orgID, Name: version.ClusterName, Labels: version.ClusterLabels,
+		}
+	}
+	return clusters, nil
 }
 
 func (s *sqlStore) GetLatestAppliedConfigVersion(ctx context.Context, clusterID valuer.UUID) (*collectorfleettypes.CollectorConfigVersion, error) {

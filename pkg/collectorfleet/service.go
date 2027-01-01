@@ -41,6 +41,7 @@ type Service interface {
 	DeleteSource(ctx context.Context, orgID, id valuer.UUID) error
 	PreviewSource(ctx context.Context, orgID valuer.UUID, req *collectorfleettypes.PreviewSourceRequest) *collectorfleettypes.PreviewSourceResponse
 	GetSourceStatus(ctx context.Context, orgID, id valuer.UUID, window, cluster string) (*collectorfleettypes.SourceStatusResponse, error)
+	PreviewLogsRules(ctx context.Context, orgID valuer.UUID, req *collectorfleettypes.LogPreviewRequest) (*collectorfleettypes.LogPreviewResponse, error)
 	PreviewMetricsRules(ctx context.Context, orgID valuer.UUID, req *collectorfleettypes.MetricPreviewRequest) (*collectorfleettypes.MetricPreviewResponse, error)
 	PreviewTracesRules(ctx context.Context, orgID valuer.UUID, req *collectorfleettypes.TracePreviewRequest) (*collectorfleettypes.TracePreviewResponse, error)
 
@@ -401,6 +402,7 @@ func (s *service) renderClusterConfig(ctx context.Context, cluster collectorflee
 	}
 	return &collectorfleettypes.CollectorConfigVersion{
 		ClusterID: cluster.ID, YAML: yamlStr, Hash: hash, Pipelines: collectorfleettypes.SnapshotPipelines(pipelines, cluster.ID),
+		ClusterName: cluster.Name, ClusterLabels: cluster.Labels,
 	}, nil
 }
 
@@ -479,6 +481,7 @@ func (s *service) RestoreClusterVersion(ctx context.Context, orgID valuer.UUID, 
 	}
 	return s.saveAndPushConfigVersion(ctx, &collectorfleettypes.CollectorConfigVersion{
 		ClusterID: clusterID, YAML: target.YAML, Hash: target.Hash, Pipelines: target.Pipelines,
+		ClusterName: target.ClusterName, ClusterLabels: target.ClusterLabels,
 	}, userID)
 }
 

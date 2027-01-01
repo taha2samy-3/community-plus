@@ -6,7 +6,7 @@ import {
 	updatePipeline,
 } from 'api/collectors';
 
-import { METRIC_RULES, TRACE_RULES } from '../constants';
+import { LOG_RULES, METRIC_RULES, TRACE_RULES } from '../constants';
 import type {
 	PipelineFormValues,
 	UsePipelineFormArgs,
@@ -14,6 +14,7 @@ import type {
 } from '../types';
 import {
 	getErrorMessage,
+	toLogRule,
 	toMetricRule,
 	toRuleDrafts,
 	toTraceRule,
@@ -43,6 +44,9 @@ export function usePipelineForm({
 	const traceDrafts = useRuleDrafts(
 		toRuleDrafts(pipeline?.traceRules, TRACE_RULES[0].type),
 	);
+	const logDrafts = useRuleDrafts(
+		toRuleDrafts(pipeline?.logRules, LOG_RULES[0].type),
+	);
 	const { mutateAsync: persist, isLoading: isSaving } = useCollectorMutation(
 		(input: UpdatePipelineInput) =>
 			pipeline
@@ -50,8 +54,11 @@ export function usePipelineForm({
 				: createPipeline({ ...input, signal }),
 	);
 
-	const ruleCount = (signal === 'metrics' ? metricDrafts : traceDrafts).rules
-		.length;
+	const ruleCount = {
+		metrics: metricDrafts.rules.length,
+		traces: traceDrafts.rules.length,
+		logs: logDrafts.rules.length,
+	}[signal];
 	let missing: string | null = null;
 	if (!values.name.trim()) {
 		missing = 'Enter a name';
@@ -70,9 +77,11 @@ export function usePipelineForm({
 			await persist({
 				...values,
 				enabled: pipeline?.enabled ?? true,
-				...(signal === 'metrics'
-					? { metricRules: metricDrafts.rules.map(toMetricRule) }
-					: { traceRules: traceDrafts.rules.map(toTraceRule) }),
+				...{
+					metrics: { metricRules: metricDrafts.rules.map(toMetricRule) },
+					traces: { traceRules: traceDrafts.rules.map(toTraceRule) },
+					logs: { logRules: logDrafts.rules.map(toLogRule) },
+				}[signal],
 			});
 			onSaved();
 		} catch (err) {
@@ -85,6 +94,7 @@ export function usePipelineForm({
 		change,
 		metricDrafts,
 		traceDrafts,
+		logDrafts,
 		missing,
 		error,
 		isSaving,

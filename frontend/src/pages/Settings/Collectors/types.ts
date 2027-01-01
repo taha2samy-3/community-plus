@@ -2,6 +2,7 @@ import type {
 	CollectorCluster,
 	CollectorPipeline,
 	CollectorSource,
+	LogRuleType,
 	MetricRuleType,
 	PipelineSignal,
 	PrometheusAuthKind,
@@ -67,7 +68,10 @@ export interface RuleFieldDefinition {
 	name: string;
 	label: string;
 	placeholder?: string;
-	kind?: 'number' | 'boolean';
+	kind?: 'number' | 'boolean' | 'select';
+	options?: { value: string; label: string }[];
+	/** Shows the field only while another one has this value, or any value without one. */
+	onlyWhen?: { name: string; value?: string };
 }
 
 export interface RuleTypeDefinition<TType extends string> {
@@ -82,11 +86,19 @@ export interface RuleDraft<TType extends string> {
 	values: Record<string, string>;
 }
 
+/** A ready pipeline to start from. */
+export interface PipelineTemplate<TType extends string> {
+	name: string;
+	description: string;
+	rules: Omit<RuleDraft<TType>, 'id'>[];
+}
+
 export interface UseRuleDraftsReturn<TType extends string> {
 	rules: RuleDraft<TType>[];
 	add: (type: TType) => void;
 	change: (rule: RuleDraft<TType>) => void;
 	remove: (id: number) => void;
+	replace: (rules: Omit<RuleDraft<TType>, 'id'>[]) => void;
 }
 
 export interface UsePreviewReturn<TResult> {
@@ -114,6 +126,7 @@ export interface UsePipelineFormReturn {
 	change: (patch: Partial<PipelineFormValues>) => void;
 	metricDrafts: UseRuleDraftsReturn<MetricRuleType>;
 	traceDrafts: UseRuleDraftsReturn<TraceRuleType>;
+	logDrafts: UseRuleDraftsReturn<LogRuleType>;
 	missing: string | null;
 	error: string | null;
 	isSaving: boolean;
