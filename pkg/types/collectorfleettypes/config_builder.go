@@ -2,7 +2,7 @@ package collectorfleettypes
 
 import (
 	"maps"
-	"path/filepath"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -111,7 +111,7 @@ func secretFileNames(paths []string) []string {
 		if p == "" || err != nil {
 			continue
 		}
-		if name := filepath.Base(clean); !slices.Contains(names, name) {
+		if name := path.Base(clean); !slices.Contains(names, name) {
 			names = append(names, name)
 		}
 	}

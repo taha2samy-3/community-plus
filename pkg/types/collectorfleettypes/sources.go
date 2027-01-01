@@ -3,7 +3,7 @@ package collectorfleettypes
 import (
 	"fmt"
 	"net/url"
-	"path/filepath"
+	"path"
 	"regexp"
 	"strings"
 	"time"
@@ -188,8 +188,8 @@ func ValidateSecretFileName(name string) (string, error) {
 	return trimmed, nil
 }
 
-func ValidateSecretPath(path string) (string, error) {
-	trimmed := strings.TrimSpace(path)
+func ValidateSecretPath(text string) (string, error) {
+	trimmed := strings.TrimSpace(text)
 	if trimmed == "" {
 		return "", errors.NewInvalidInputf(errors.CodeInvalidInput, "secret path is required")
 	}
@@ -199,7 +199,7 @@ func ValidateSecretPath(path string) (string, error) {
 	if !strings.HasPrefix(trimmed, SecretBaseDir) {
 		return "", errors.NewInvalidInputf(errors.CodeInvalidInput, "secret paths must live under %s", SecretBaseDir)
 	}
-	clean := filepath.Clean(trimmed)
+	clean := path.Clean(trimmed)
 	if !strings.HasPrefix(clean, SecretBaseDir) {
 		return "", errors.NewInvalidInputf(errors.CodeInvalidInput, "secret paths must live under %s", SecretBaseDir)
 	}

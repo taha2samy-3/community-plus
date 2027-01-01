@@ -54,8 +54,12 @@ def call(method, url, body=None):
         headers["Authorization"] = f"Bearer {token}"
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request(url, method=method, data=data, headers=headers)
-    with urllib.request.urlopen(request, timeout=10) as response:
-        return json.loads(response.read() or b"{}").get("data")
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return json.loads(response.read() or b"{}").get("data")
+    except urllib.error.HTTPError as error:
+        error.msg = f"{error.msg}: {error.read().decode(errors='replace')}"
+        raise
 
 
 def wait_for(what, check, seconds=90):
