@@ -210,7 +210,10 @@ function DataPane({
 					<RefreshCw size={14} />
 				</Button>
 			</div>
-			{(error || activeSnapshot || (result?.notes?.length ?? 0) > 0) && (
+			{(error ||
+				activeSnapshot ||
+				isShownFromDifferentSource ||
+				(result?.notes?.length ?? 0) > 0) && (
 				<div className={styles.notes}>
 					<ErrorCallout message={error} testId="preview-error" />
 					{error && result && (

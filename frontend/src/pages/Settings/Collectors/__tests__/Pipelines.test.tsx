@@ -177,6 +177,60 @@ describe('SignalPipelines', () => {
 		);
 	});
 
+	it('explains stale snapshot samples while switching back to live data', async () => {
+		const savedSnapshot: collectorsApi.CollectorSnapshot = {
+			id: 'snap-1',
+			signal: 'logs',
+			name: 'baseline-logs',
+			sampleCount: preview.samples.length,
+			createdBy: 'admin@example.com',
+			createdAt: '2027-01-01T00:00:00Z',
+		};
+		let shouldHoldLive = false;
+		let resolveLive: ((value: collectorsApi.PreviewResponse) => void) | undefined;
+		api.listSnapshots.mockResolvedValue([savedSnapshot]);
+		api.previewPipeline.mockImplementation(async (_signal, req) => {
+			if (req.snapshotId) {
+				return { ...preview, sampleSource: 'snapshot', notes: [] };
+			}
+			if (shouldHoldLive) {
+				return new Promise((resolve) => {
+					resolveLive = resolve;
+				});
+			}
+			return { ...preview, sampleSource: 'live', notes: [] };
+		});
+		open('pipeline=p1');
+
+		await user.click(await screen.findByTestId('preview-source'));
+		await user.click(
+			await screen.findByRole('option', {
+				name: `baseline-logs (${preview.samples.length})`,
+			}),
+		);
+		await waitFor(() =>
+			expect(screen.getByTestId('snapshot-active-note')).toHaveTextContent(
+				'Replaying saved snapshot "baseline-logs"',
+			),
+		);
+
+		shouldHoldLive = true;
+		await user.click(screen.getByTestId('preview-source'));
+		await user.click(await screen.findByRole('option', { name: 'Live data' }));
+
+		expect(
+			await screen.findByTestId('snapshot-switching-note'),
+		).toHaveTextContent(
+			'Loading live data… Below is the last result from the previous source.',
+		);
+		act(() => resolveLive?.({ ...preview, sampleSource: 'live', notes: [] }));
+		await waitFor(() =>
+			expect(
+				screen.queryByTestId('snapshot-switching-note'),
+			).not.toBeInTheDocument(),
+		);
+	});
+
 	it('starts from the ClickHouse Log Hygiene blueprint', async () => {
 		api.createPipeline.mockResolvedValue(pipeline);
 		open('pipeline=new');
