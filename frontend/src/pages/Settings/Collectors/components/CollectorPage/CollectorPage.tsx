@@ -1,7 +1,16 @@
 import { useState } from 'react';
+import { Trash2 } from '@signozhq/icons';
+import { Button } from '@signozhq/ui/button';
+import { Dialog } from '@signozhq/ui/dialog';
 import { Skeleton } from '@signozhq/ui/skeleton';
 import { ToggleGroup } from '@signozhq/ui/toggle-group';
-import type { CollectorCluster, SourceStatusWindow } from 'api/collectors';
+import {
+	CollectorCluster,
+	deleteCollectorInstance,
+	SourceStatusWindow,
+} from 'api/collectors';
+import CodeBlock from 'components/CodeBlock/CodeBlock';
+import { useSafeNavigate } from 'hooks/useSafeNavigate';
 
 import { STATUS_WINDOWS } from '../../constants';
 import {
@@ -10,9 +19,14 @@ import {
 	formatBytes,
 	formatCpu,
 } from '../../fleet/roles';
-import { useCluster, useTelemetry } from '../../hooks/useCollectors';
+import {
+	useCluster,
+	useCollectorMutation,
+	useTelemetry,
+} from '../../hooks/useCollectors';
 import { tabLink } from '../../links';
 import { formatCount, formatRelativeTime, getErrorMessage } from '../../utils';
+import ConfirmDialog from '../ConfirmDialog';
 import ErrorCallout from '../ErrorCallout';
 import PageHeader from '../PageHeader';
 import StatusBadge from '../StatusBadge';
@@ -35,12 +49,23 @@ const ROLE_TEXTS: Record<string, string> = {
 interface CollectorPageProps {
 	cluster: CollectorCluster;
 	uid: string;
+	isAdmin?: boolean;
 }
 
-function CollectorPage({ cluster, uid }: CollectorPageProps): JSX.Element {
+function CollectorPage({
+	cluster,
+	uid,
+	isAdmin = false,
+}: CollectorPageProps): JSX.Element {
+	const { safeNavigate } = useSafeNavigate();
 	const [window, setWindow] = useState<SourceStatusWindow>('1h');
+	const [isYamlOpen, setIsYamlOpen] = useState(false);
+	const [isRemoving, setIsRemoving] = useState(false);
 	const { data: details, error } = useCluster(cluster.id);
 	const { data: telemetry } = useTelemetry(window, { collector: uid });
+	const { mutateAsync: removeInstance } = useCollectorMutation(() =>
+		deleteCollectorInstance(cluster.id, uid),
+	);
 	const collector = details?.collectors?.find(
 		({ instanceUid }) => instanceUid === uid,
 	);
@@ -102,6 +127,29 @@ function CollectorPage({ cluster, uid }: CollectorPageProps): JSX.Element {
 				actions={
 					<>
 						<StatusBadge status={describeCollector(collector)} />
+						{collector.effectiveYaml && (
+							<Button
+								variant="ghost"
+								color="secondary"
+								size="sm"
+								onClick={(): void => setIsYamlOpen(true)}
+								testId="collector-effective-yaml"
+							>
+								View YAML
+							</Button>
+						)}
+						{isAdmin && collector.state === 'disconnected' && (
+							<Button
+								variant="link"
+								color="danger"
+								size="sm"
+								prefix={<Trash2 size={14} />}
+								onClick={(): void => setIsRemoving(true)}
+								testId="collector-remove"
+							>
+								Remove
+							</Button>
+						)}
 						<ToggleGroup
 							type="single"
 							variant="outlined"
@@ -169,6 +217,31 @@ function CollectorPage({ cluster, uid }: CollectorPageProps): JSX.Element {
 					{!role && <Text>It did not tell more about itself yet.</Text>}
 				</section>
 			</div>
+			{isYamlOpen && collector.effectiveYaml && (
+				<Dialog
+					open
+					title={`Effective YAML — ${collectorName(collector)}`}
+					description="The configuration this collector is currently running. Secret values are never included."
+					width="wide"
+					onClose={(): void => setIsYamlOpen(false)}
+					testId="collector-yaml-dialog"
+				>
+					<CodeBlock code={collector.effectiveYaml} language="yaml" />
+				</Dialog>
+			)}
+			{isRemoving && (
+				<ConfirmDialog
+					title={`Remove ${collectorName(collector)}`}
+					description="Removes this disconnected collector from the cluster list now instead of waiting 7 days. If it reconnects later, it will appear again."
+					confirmText="Remove collector"
+					onConfirm={async (): Promise<void> => {
+						await removeInstance(undefined);
+						safeNavigate(tabLink('clusters'));
+					}}
+					onClose={(): void => setIsRemoving(false)}
+					testId="remove-collector"
+				/>
+			)}
 		</div>
 	);
 }

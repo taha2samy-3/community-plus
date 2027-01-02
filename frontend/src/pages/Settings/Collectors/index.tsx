@@ -10,6 +10,7 @@ import AddCollectors from './components/AddCollectors/AddCollectors';
 import ClustersTab from './components/ClustersTab/ClustersTab';
 import CollectorPage from './components/CollectorPage/CollectorPage';
 import OverviewTab from './components/OverviewTab/OverviewTab';
+import ApplyBar from './components/PipelinesTab/ApplyBar';
 import PipelinesTab from './components/PipelinesTab/PipelinesTab';
 import ReviewPage from './components/ReviewPage/ReviewPage';
 import SettingsTransfer from './components/SettingsTransfer/SettingsTransfer';
@@ -24,8 +25,10 @@ import styles from './Collectors.module.scss';
 function CollectorsPage(): JSX.Element {
 	const { user } = useAppContext();
 	const isAdmin = user.role === USER_ROLES.ADMIN;
-	const [{ tab, view, cluster: clusterId, collector, version }, setParams] =
-		usePageParams();
+	const [
+		{ tab, from, view, cluster: clusterId, collector, version },
+		setParams,
+	] = usePageParams();
 	const clustersQuery = useClusters();
 	const sourcesQuery = useSources();
 	const secretsQuery = useSecrets(isAdmin);
@@ -65,7 +68,7 @@ function CollectorsPage(): JSX.Element {
 			{
 				key: 'pipelines',
 				label: 'Pipelines',
-				children: <PipelinesTab />,
+				children: <PipelinesTab hideApplyBar />,
 			},
 		];
 		if (isAdmin) {
@@ -88,11 +91,12 @@ function CollectorsPage(): JSX.Element {
 				key={cluster.id}
 				cluster={cluster}
 				version={version ?? undefined}
+				fromTab={from ?? 'clusters'}
 				isAdmin={isAdmin}
 			/>
 		);
 	} else if (view === 'collector' && cluster && collector) {
-		page = <CollectorPage cluster={cluster} uid={collector} />;
+		page = <CollectorPage cluster={cluster} uid={collector} isAdmin={isAdmin} />;
 	} else if (view === 'add' && isAdmin && clusters && sources) {
 		page = (
 			<AddCollectors key={clusterId ?? ''} cluster={cluster} sources={sources} />
@@ -139,6 +143,15 @@ function CollectorsPage(): JSX.Element {
 				>
 					{getErrorMessage(error, 'The collector settings could not be loaded.')}
 				</Callout>
+			)}
+
+			{clusters && clusters.length > 0 && (
+				<ApplyBar
+					clusters={clusters}
+					isAdmin={isAdmin}
+					fromTab={tab}
+					showNoClustersNotice={false}
+				/>
 			)}
 
 			<Tabs

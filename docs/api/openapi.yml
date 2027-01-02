@@ -3223,6 +3223,8 @@ components:
           type: integer
         details:
           $ref: '#/components/schemas/CollectorfleettypesCollectorDetails'
+        effectiveYaml:
+          type: string
         firstSeenAt:
           format: date-time
           type: string
@@ -3313,6 +3315,10 @@ components:
         createdAt:
           format: date-time
           type: string
+        deployedBy:
+          items:
+            type: string
+          type: array
         fileName:
           type: string
         filePath:
@@ -17244,7 +17250,8 @@ paths:
       x-signoz-stability: alpha
     get:
       deprecated: false
-      description: Returns one collector cluster and its collector instances.
+      description: Returns one collector cluster and its collector instances. Effective
+        YAML is omitted for viewers.
       operationId: GetCollectorCluster
       parameters:
       - in: path
@@ -17521,6 +17528,62 @@ paths:
       security:
       - tokenizer: []
       summary: Compare config versions of a cluster
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/clusters/{id}/collectors/{uid}:
+    delete:
+      deprecated: false
+      description: Deletes a disconnected collector record from the cluster before
+        automatic retention expires.
+      operationId: DeleteCollectorInstance
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: uid
+        required: true
+        schema:
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Remove a disconnected collector instance
       tags:
       - collectors
       x-signoz-stability: alpha

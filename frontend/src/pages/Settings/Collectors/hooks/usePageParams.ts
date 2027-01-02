@@ -17,6 +17,7 @@ export const SIGNAL_KEYS: PipelineSignal[] = ['logs', 'traces', 'metrics'];
 
 const PARSERS = {
 	tab: parseAsStringLiteral(COLLECTORS_TABS).withDefault('overview'),
+	from: parseAsStringLiteral(COLLECTORS_TABS),
 	view: parseAsStringLiteral(COLLECTORS_VIEWS),
 	cluster: parseAsString,
 	collector: parseAsString,

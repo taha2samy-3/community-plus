@@ -76,6 +76,12 @@ func TestBuildClusterConfigs_MergeAndDollarEscaping(t *testing.T) {
 	assert.Contains(t, raw, "k=$$a")
 
 	// Processors and pipeline order: memory_limiter first, then resource/cluster, then batch.
+	processors := doc["processors"].(map[string]any)
+	batch := processors["batch"].(map[string]any)
+	assert.Equal(t, 8192, batch["send_batch_size"])
+	assert.Equal(t, 10000, batch["send_batch_max_size"])
+	assert.Equal(t, "5s", batch["timeout"])
+
 	svc := doc["service"].(map[string]any)
 	metricsPipeline := svc["pipelines"].(map[string]any)["metrics"].(map[string]any)
 	assert.Equal(t, []any{"memory_limiter", "resource/cluster", "batch"}, metricsPipeline["processors"])

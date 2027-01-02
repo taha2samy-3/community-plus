@@ -321,3 +321,71 @@
 .contents {
 	display: contents;
 }
+
+.yamlDiff {
+	max-height: 60vh;
+	overflow: auto;
+	margin: 0;
+	padding: var(--spacing-4) 0;
+	border: 1px solid var(--l1-border);
+	border-radius: var(--radius-2);
+	background: var(--l2-background);
+	font-family: var(--code-base-400-font-family);
+	font-size: var(--code-small-400-font-size);
+	line-height: 1.5;
+}
+
+.diffLine {
+	display: grid;
+	grid-template-columns: 44px 44px 20px minmax(0, 1fr);
+	padding: 0 var(--spacing-4);
+	white-space: pre;
+}
+
+.diffAdded {
+	background: var(--callout-success-background);
+	color: var(--callout-success-title);
+}
+
+.diffRemoved {
+	background: var(--callout-error-background);
+	color: var(--callout-error-title);
+}
+
+.diffNum {
+	color: var(--l3-foreground);
+	text-align: right;
+	padding-right: var(--spacing-3);
+	user-select: none;
+}
+
+.diffSign {
+	text-align: center;
+	user-select: none;
+}
+
+.clusterMeta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--spacing-3);
+}
+
+.healthStrip {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--spacing-6);
+	padding: var(--spacing-4) var(--spacing-6);
+	border: 1px solid var(--l1-border);
+	border-radius: var(--radius-2);
+	background: var(--l2-background);
+}
+
+.healthItems {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--spacing-6);
+}

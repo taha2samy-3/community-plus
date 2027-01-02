@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { CircleAlert } from '@signozhq/icons';
+import { Callout } from '@signozhq/ui/callout';
 import { Dialog } from '@signozhq/ui/dialog';
 import { InputField } from '@signozhq/ui/input';
 import {
@@ -90,6 +92,17 @@ function ClusterFormDialog({
 					onChange={(e): void => setName(e.target.value)}
 					testId="cluster-name"
 				/>
+				{name.trim() !== '' && name.trim() !== cluster.name && (
+					<Callout
+						color="warning"
+						size="sm"
+						icon={<CircleAlert />}
+						testId="cluster-rename-warning"
+					>
+						Renaming changes k8s.cluster.name on new data. Historical data stays under{' '}
+						{cluster.name}.
+					</Callout>
+				)}
 				<InputField
 					label="Send data to"
 					description={

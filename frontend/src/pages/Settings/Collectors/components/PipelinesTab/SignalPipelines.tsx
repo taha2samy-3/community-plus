@@ -36,10 +36,14 @@ import styles from '../../Collectors.module.scss';
 
 interface SignalPipelinesProps {
 	signal: PipelineSignal;
+	hideApplyBar?: boolean;
 }
 
 /** The saved pipelines of one signal, and what became of them in each cluster. */
-function SignalPipelines({ signal }: SignalPipelinesProps): JSX.Element {
+function SignalPipelines({
+	signal,
+	hideApplyBar = false,
+}: SignalPipelinesProps): JSX.Element {
 	const { user } = useAppContext();
 	const isAdmin = user.role === USER_ROLES.ADMIN;
 	const [{ pipeline: openId }, setParams] = usePageParams();
@@ -104,7 +108,12 @@ function SignalPipelines({ signal }: SignalPipelinesProps): JSX.Element {
 	return (
 		<div className={styles.stack} data-testid={`${signal}-pipelines`}>
 			{errorCallout}
-			<ApplyBar clusters={clusters} isAdmin={isAdmin} />
+			<ApplyBar
+				clusters={clusters}
+				isAdmin={isAdmin}
+				fromTab="pipelines"
+				showPendingChanges={!hideApplyBar}
+			/>
 			{signal === 'metrics' && (
 				<Text>
 					Pipelines change metrics that collectors already receive. To read metrics

@@ -12,6 +12,7 @@ import {
 } from '../../hooks/useCollectors';
 import { reviewLink, tabLink } from '../../links';
 import { describeRollout } from '../../review/rounds';
+import type { CollectorsTab } from '../../types';
 import { getErrorMessage } from '../../utils';
 import ErrorCallout from '../ErrorCallout';
 import PageHeader from '../PageHeader';
@@ -24,10 +25,19 @@ import VersionsTable from './VersionsTable';
 
 import styles from '../../Collectors.module.scss';
 
+const TAB_LABELS: Record<CollectorsTab, string> = {
+	overview: 'Overview',
+	clusters: 'Collectors',
+	sources: 'Sources',
+	pipelines: 'Pipelines',
+	secrets: 'Secrets',
+};
+
 interface ReviewPageProps {
 	cluster: CollectorCluster;
 	/** An old version to go back to, instead of what is saved. */
 	version?: number;
+	fromTab?: CollectorsTab;
 	isAdmin: boolean;
 }
 
@@ -35,6 +45,7 @@ interface ReviewPageProps {
 function ReviewPage({
 	cluster,
 	version,
+	fromTab = 'clusters',
 	isAdmin,
 }: ReviewPageProps): JSX.Element {
 	const { safeNavigate } = useSafeNavigate();
@@ -92,8 +103,8 @@ function ReviewPage({
 	return (
 		<div className={styles.stack} data-testid="review-page">
 			<PageHeader
-				backTo={tabLink('clusters')}
-				backText="Collectors"
+				backTo={tabLink(fromTab)}
+				backText={TAB_LABELS[fromTab]}
 				title={
 					version
 						? `Go back to version ${version} in ${cluster.name}`
@@ -119,7 +130,7 @@ function ReviewPage({
 									? `What changes from version ${data.fromVersion}`
 									: 'What the first version has'}
 							</h2>
-							<SettingsYaml yaml={data.toYaml} />
+							<SettingsYaml fromYaml={data.fromYaml} yaml={data.toYaml} />
 						</div>
 						{data.changes.length === 0 ? (
 							<Text testId="no-changes">

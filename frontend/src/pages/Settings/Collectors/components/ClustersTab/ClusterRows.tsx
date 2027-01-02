@@ -54,7 +54,7 @@ function ClusterRows({
 				type: 'item' as const,
 				value: 'versions',
 				label: 'Versions',
-				onClick: (): void => safeNavigate(reviewLink(id)),
+				onClick: (): void => safeNavigate(reviewLink(id, undefined, 'clusters')),
 				testId: `versions-${name}`,
 			},
 			{
@@ -96,6 +96,20 @@ function ClusterRows({
 		status = { label: 'Changes to apply', color: 'warning' };
 	}
 
+	const versions = [
+		...new Set(
+			(details?.collectors ?? []).map(({ version }) => version).filter(Boolean),
+		),
+	];
+	let versionSummary = '';
+	if (versions.length === 1) {
+		versionSummary = `v${versions[0]}`;
+	} else if (versions.length > 1) {
+		versionSummary = `${versions.length} versions`;
+	}
+	const labelSummary =
+		Object.keys(labels).length > 0 ? formatLabels(labels) : '';
+
 	return (
 		<>
 			<tr className={styles.clusterRow} data-testid={`cluster-${name}`}>
@@ -107,14 +121,24 @@ function ClusterRows({
 				<td>
 					<StatusBadge status={status} testId={`cluster-settings-${name}`} />
 				</td>
-				<td colSpan={4} className={styles.code}>
-					{formatLabels(labels)}
+				<td colSpan={4}>
+					<div className={styles.clusterMeta}>
+						<Text>
+							{`${cluster.connectedCount}/${cluster.collectorCount} connected`}
+						</Text>
+						{versionSummary && (
+							<span className={styles.code} data-testid={`cluster-version-${name}`}>
+								{versionSummary}
+							</span>
+						)}
+						{labelSummary && <span className={styles.code}>{labelSummary}</span>}
+					</div>
 				</td>
 				<td colSpan={2}>
 					<div className={styles.actionsEnd}>
 						{canReview && (
 							<AppLink
-								to={reviewLink(id)}
+								to={reviewLink(id, undefined, 'clusters')}
 								className={styles.link}
 								data-testid={`review-${name}`}
 							>

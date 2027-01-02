@@ -7,18 +7,36 @@ import type {
 	UseSourceFormReturn,
 } from '../types';
 import { changeSource } from '../sources/change';
-import { toSourceFormValues, toSourceSpec } from '../sources/form';
+import {
+	freeName,
+	resetSourceValuesForKind,
+	toSourceFormValues,
+	toSourceSpec,
+} from '../sources/form';
 import { getErrorMessage } from '../utils';
 import { useCollectorMutation } from './useCollectors';
 
 export function useSourceForm({
 	source,
+	duplicateFrom,
+	takenNames = [],
 	clusters,
 	onSaved,
 }: UseSourceFormArgs): UseSourceFormReturn {
-	const [values, setValues] = useState(() =>
-		toSourceFormValues(source, clusters.length === 1 ? [clusters[0].id] : []),
-	);
+	const [values, setValues] = useState(() => {
+		const defaultClusters = clusters.length === 1 ? [clusters[0].id] : [];
+		if (source) {
+			return toSourceFormValues(source, defaultClusters);
+		}
+		if (duplicateFrom) {
+			const cloned = toSourceFormValues(duplicateFrom, defaultClusters);
+			return {
+				...cloned,
+				name: freeName(duplicateFrom.kind, takenNames),
+			};
+		}
+		return toSourceFormValues(null, defaultClusters);
+	});
 	const [error, setError] = useState<string | null>(null);
 	const [previewYaml, setPreviewYaml] = useState('');
 	const [isPreviewing, setIsPreviewing] = useState(false);
@@ -36,7 +54,18 @@ export function useSourceForm({
 	);
 
 	const change = (patch: Partial<SourceFormValues>): void => {
-		setValues((prev) => ({ ...prev, ...patch }));
+		setValues((prev) => {
+			if (!source && patch.kind && patch.kind !== prev.kind) {
+				return {
+					...resetSourceValuesForKind(prev, patch.kind),
+					...patch,
+					scrapeInterval:
+						patch.scrapeInterval ??
+						resetSourceValuesForKind(prev, patch.kind).scrapeInterval,
+				};
+			}
+			return { ...prev, ...patch };
+		});
 		setPreviewYaml('');
 	};
 

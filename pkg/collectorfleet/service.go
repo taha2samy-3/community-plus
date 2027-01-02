@@ -26,6 +26,7 @@ type Service interface {
 	GetCluster(ctx context.Context, orgID, id valuer.UUID) (*collectorfleettypes.GettableCluster, error)
 	UpdateCluster(ctx context.Context, orgID, id valuer.UUID, req *collectorfleettypes.UpdatableCluster) (*collectorfleettypes.GettableCluster, error)
 	DeleteCluster(ctx context.Context, orgID, id valuer.UUID) error
+	DeleteCollectorInstance(ctx context.Context, orgID, clusterID valuer.UUID, instanceUID string) error
 	RotateClusterToken(ctx context.Context, orgID, id valuer.UUID) (*collectorfleettypes.GettableClusterWithToken, error)
 	AuthenticateBearerToken(ctx context.Context, authHeader string) (*collectorfleettypes.CollectorCluster, error)
 	OpAMPHandler() http.Handler
@@ -263,6 +264,27 @@ func (s *service) DeleteCluster(ctx context.Context, orgID, id valuer.UUID) erro
 	return nil
 }
 
+func (s *service) DeleteCollectorInstance(ctx context.Context, orgID, clusterID valuer.UUID, instanceUID string) error {
+	if _, err := s.store.GetCluster(ctx, orgID, clusterID); err != nil {
+		return err
+	}
+	instances, err := s.store.ListInstancesByCluster(ctx, clusterID)
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	for _, inst := range instances {
+		if inst.InstanceUID != instanceUID {
+			continue
+		}
+		if collectorfleettypes.EffectiveInstanceState(inst.State, inst.LastSeenAt, now, s.staleAfter) != collectorfleettypes.StateDisconnected {
+			return errors.NewInvalidInputf(errors.CodeInvalidInput, "cannot remove a connected collector; stop it first")
+		}
+		return s.store.DeleteInstance(ctx, clusterID, instanceUID)
+	}
+	return errors.NewNotFoundf(errors.CodeNotFound, "collector %q not found", instanceUID)
+}
+
 func (s *service) RotateClusterToken(ctx context.Context, orgID, id valuer.UUID) (*collectorfleettypes.GettableClusterWithToken, error) {
 	cluster, err := s.store.GetCluster(ctx, orgID, id)
 	if err != nil {
@@ -394,7 +416,19 @@ func (s *service) addConfigStatus(ctx context.Context, cluster collectorfleettyp
 		}
 	}
 	for i := range view.Collectors {
-		view.Collectors[i].ConfigVersion = numbers[view.Collectors[i].ConfigHash]
+		verNum := numbers[view.Collectors[i].ConfigHash]
+		view.Collectors[i].ConfigVersion = verNum
+		if verNum == 0 {
+			continue
+		}
+		variant := collectorfleettypes.RoleVariant(view.Collectors[i].Details.Role, view.Collectors[i].Details.OS)
+		if verNum == latest.Version {
+			view.Collectors[i].EffectiveYAML = latest.Config(variant)
+			continue
+		}
+		if ver, verErr := s.store.GetConfigVersion(ctx, cluster.ID, verNum); verErr == nil && ver != nil {
+			view.Collectors[i].EffectiveYAML = ver.Config(variant)
+		}
 	}
 	return nil
 }

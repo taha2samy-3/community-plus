@@ -39,6 +39,7 @@ type Handler interface {
 	GetCluster(http.ResponseWriter, *http.Request)
 	UpdateCluster(http.ResponseWriter, *http.Request)
 	DeleteCluster(http.ResponseWriter, *http.Request)
+	DeleteCollectorInstance(http.ResponseWriter, *http.Request)
 	RotateClusterToken(http.ResponseWriter, *http.Request)
 	ApplyClusterConfig(http.ResponseWriter, *http.Request)
 	ListClusterVersions(http.ResponseWriter, *http.Request)
@@ -142,6 +143,11 @@ func (h *handler) GetCluster(rw http.ResponseWriter, r *http.Request) {
 		render.Error(rw, err)
 		return
 	}
+	if !canViewYAML(ctx) {
+		for i := range cluster.Collectors {
+			cluster.Collectors[i].EffectiveYAML = ""
+		}
+	}
 	render.Success(rw, http.StatusOK, cluster)
 }
 
@@ -182,6 +188,28 @@ func (h *handler) DeleteCluster(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.auditHTTP(r, http.StatusNoContent, coretypes.VerbDelete, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, clusterID.StringValue(), nil)
+	render.Success(rw, http.StatusNoContent, nil)
+}
+
+func (h *handler) DeleteCollectorInstance(rw http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	uid := mux.Vars(r)["uid"]
+	orgID, clusterID, err := orgAndClusterID(ctx, r)
+	if err != nil {
+		h.renderErrorAndAudit(rw, r, coretypes.VerbDelete, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, uid, err)
+		return
+	}
+	if uid == "" {
+		h.renderErrorAndAudit(rw, r, coretypes.VerbDelete, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, clusterID.StringValue(), errors.NewInvalidInputf(errors.CodeInvalidInput, "collector uid is required"))
+		return
+	}
+	if err := h.service.DeleteCollectorInstance(ctx, orgID, clusterID, uid); err != nil {
+		h.renderErrorAndAudit(rw, r, coretypes.VerbDelete, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, uid, err)
+		return
+	}
+	h.auditHTTP(r, http.StatusNoContent, coretypes.VerbDelete, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, uid, nil)
 	render.Success(rw, http.StatusNoContent, nil)
 }
 

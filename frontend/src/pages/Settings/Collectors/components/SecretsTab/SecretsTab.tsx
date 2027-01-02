@@ -84,7 +84,16 @@ function SecretsTab({ secrets }: SecretsTabProps): JSX.Element {
 										<td>{secret.name}</td>
 										<td>{secret.kind === 'ui' ? 'SigNoz' : 'The cluster'}</td>
 										<td className={styles.code}>{secret.filePath}</td>
-										<td>{secret.usedBy.join(', ') || '-'}</td>
+										<td>
+											<div className={styles.lines}>
+												<span>{secret.usedBy.join(', ') || '-'}</span>
+												{secret.deployedBy && secret.deployedBy.length > 0 && (
+													<Text testId={`secret-deployed-${secret.name}`}>
+														{`Deployed on: ${secret.deployedBy.join(', ')}`}
+													</Text>
+												)}
+											</div>
+										</td>
 										<td className={styles.numeric}>
 											{formatRelativeTime(secret.updatedAt)}
 										</td>
