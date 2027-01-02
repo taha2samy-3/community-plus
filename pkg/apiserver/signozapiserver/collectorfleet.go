@@ -166,13 +166,93 @@ func (provider *provider) addCollectorFleetRoutes(router *mux.Router) error {
 		return err
 	}
 
+	if err := router.Handle("/api/v1/collectors/clusters/{id}/options", handler.New(
+		provider.authzMiddleware.AdminAccess(provider.collectorFleetHandler.UpdateClusterOptions),
+		handler.OpenAPIDef{
+			ID:                  "UpdateCollectorClusterOptions",
+			Tags:                []string{"collectors"},
+			Summary:             "Update cluster health and rollout options",
+			Description:         "Configures opt-in health checks, max error tolerance, and optional progressive rollout label stages.",
+			Request:             new(collectorfleettypes.ClusterOptionsPayload),
+			RequestContentType:  "application/json",
+			Response:            new(collectorfleettypes.GettableCluster),
+			ResponseContentType: "application/json",
+			SuccessStatusCode:   http.StatusOK,
+			ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusNotFound, http.StatusForbidden},
+			SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+		},
+	)).Methods(http.MethodPut).GetError(); err != nil {
+		return err
+	}
+
+	if err := router.Handle("/api/v1/collectors/clusters/{id}/collectors/{uid}/restart", handler.New(
+		provider.authzMiddleware.AdminAccess(provider.collectorFleetHandler.RestartCollector),
+		handler.OpenAPIDef{
+			ID:                "RestartCollectorInstance",
+			Tags:              []string{"collectors"},
+			Summary:           "Request remote restart of a connected collector",
+			Description:       "Sends an OpAMP Restart command to a collector connected over WebSocket.",
+			SuccessStatusCode: http.StatusAccepted,
+			ErrorStatusCodes:  []int{http.StatusBadRequest, http.StatusNotFound, http.StatusForbidden},
+			SecuritySchemes:   []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+		},
+	)).Methods(http.MethodPost).GetError(); err != nil {
+		return err
+	}
+
+	if err := router.Handle("/api/v1/collectors/clusters/{id}/versions/{version}/preflight", handler.New(
+		provider.authzMiddleware.ViewAccess(provider.collectorFleetHandler.CheckRestorePreflight),
+		handler.OpenAPIDef{
+			ID:                  "CheckCollectorRestorePreflight",
+			Tags:                []string{"collectors"},
+			Summary:             "Check if secrets referenced by a historical version still exist",
+			Description:         "Verifies every secret file referenced by the config version exists before restoring it.",
+			Response:            new(collectorfleettypes.RestorePreflightResponse),
+			ResponseContentType: "application/json",
+			SuccessStatusCode:   http.StatusOK,
+			ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusNotFound, http.StatusForbidden},
+			SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+		},
+	)).Methods(http.MethodGet).GetError(); err != nil {
+		return err
+	}
+
+	for _, action := range []struct {
+		path, id, summary, desc string
+		fn                      http.HandlerFunc
+	}{
+		{"/api/v1/collectors/clusters/{id}/rollout/pause", "PauseCollectorRollout", "Pause active rollout", "Stops delivering the latest version to additional waiting collectors.", provider.collectorFleetHandler.PauseRollout},
+		{"/api/v1/collectors/clusters/{id}/rollout/resume", "ResumeCollectorRollout", "Resume paused rollout", "Continues delivering the latest version to waiting collectors.", provider.collectorFleetHandler.ResumeRollout},
+		{"/api/v1/collectors/clusters/{id}/rollout/continue", "ContinueCollectorRolloutStage", "Advance progressive rollout stage", "Moves the active progressive rollout to the next label stage.", provider.collectorFleetHandler.ContinueRolloutStage},
+		{"/api/v1/collectors/clusters/{id}/rollout/abort", "AbortCollectorRollout", "Abort active rollout", "Cancels delivery of the latest version to remaining waiting collectors.", provider.collectorFleetHandler.AbortRollout},
+	} {
+		if err := router.Handle(action.path, handler.New(
+			provider.authzMiddleware.AdminAccess(action.fn),
+			handler.OpenAPIDef{
+				ID:                  action.id,
+				Tags:                []string{"collectors"},
+				Summary:             action.summary,
+				Description:         action.desc,
+				Response:            new(collectorfleettypes.GettableCluster),
+				ResponseContentType: "application/json",
+				SuccessStatusCode:   http.StatusOK,
+				ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusNotFound, http.StatusForbidden},
+				SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+			},
+		)).Methods(http.MethodPost).GetError(); err != nil {
+			return err
+		}
+	}
+
 	if err := router.Handle("/api/v1/collectors/clusters/{id}/token", handler.New(
 		provider.authzMiddleware.AdminAccess(provider.collectorFleetHandler.RotateClusterToken),
 		handler.OpenAPIDef{
 			ID:                  "RotateCollectorClusterToken",
 			Tags:                []string{"collectors"},
 			Summary:             "Rotate collector cluster token",
-			Description:         "Replaces the cluster's OpAMP token, disconnects active collectors, and returns the new token once.",
+			Description:         "Replaces the cluster's OpAMP token, optionally keeping the previous token valid during a grace period, and returns the new token once.",
+			Request:             new(collectorfleettypes.RotateTokenRequest),
+			RequestContentType:  "application/json",
 			Response:            new(collectorfleettypes.GettableClusterWithToken),
 			ResponseContentType: "application/json",
 			SuccessStatusCode:   http.StatusOK,

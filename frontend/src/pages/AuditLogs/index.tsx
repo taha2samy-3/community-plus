@@ -24,9 +24,12 @@ import { QueryResults } from './components/QueryResults';
 import { useAuditLogsQuery } from './hooks/useAuditLogsQuery';
 import { useAuditLogsOptionsStore } from './store/useAuditLogsOptionsStore';
 import QuickFiltersLayout from '@/components/QuickFilters/QuickFiltersLayout/QuickFiltersLayout';
+import { Download } from '@signozhq/icons';
+import { Button } from '@signozhq/ui/button';
 import { QuickFiltersSource } from '@/components/QuickFilters/types';
 import { SavedviewtypesSourceDTO } from '@/api/generated/services/sigNoz.schemas';
 import { useSignalFieldApis } from '@/components/QuickFilters/hooks/useSignalFieldApis';
+import { downloadAuditLogsCsv } from './csvExport';
 
 function AuditLogs(): JSX.Element {
 	const [cancelledKey, setCancelledKey] = useState<QueryKey>();
@@ -118,6 +121,18 @@ function AuditLogs(): JSX.Element {
 								sourcePage={ExplorerActionsSource.AUDIT_LOGS_EXPLORER}
 							/>
 							<OrderBy />
+							<Button
+								variant="outlined"
+								color="secondary"
+								size="sm"
+								prefix={<Download size={14} />}
+								disabled={logs.length === 0}
+								disabledTooltip="No loaded audit log rows to export"
+								onClick={(): void => downloadAuditLogsCsv(logs)}
+								testId="audit-logs-export-csv"
+							>
+								Export CSV
+							</Button>
 							<DownloadOptionsMenu
 								dataSource={DataSource.LOGS}
 								selectedColumns={options.selectColumns}

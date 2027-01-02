@@ -11,6 +11,7 @@ import (
 	"github.com/SigNoz/signoz/pkg/types"
 	"github.com/SigNoz/signoz/pkg/types/collectorfleettypes"
 	"github.com/SigNoz/signoz/pkg/valuer"
+	"github.com/uptrace/bun"
 )
 
 type Store interface {
@@ -19,16 +20,20 @@ type Store interface {
 
 	CreateCluster(ctx context.Context, cluster *collectorfleettypes.CollectorCluster) error
 	GetCluster(ctx context.Context, orgID, id valuer.UUID) (*collectorfleettypes.CollectorCluster, error)
+	GetClusterByID(ctx context.Context, id valuer.UUID) (*collectorfleettypes.CollectorCluster, error)
 	GetClusterByTokenHash(ctx context.Context, tokenHash string) (*collectorfleettypes.CollectorCluster, error)
 	ListClusters(ctx context.Context, orgID valuer.UUID) ([]collectorfleettypes.CollectorCluster, error)
 	UpdateCluster(ctx context.Context, cluster *collectorfleettypes.CollectorCluster) error
 	UpdateClusterTokenHash(ctx context.Context, orgID, id valuer.UUID, tokenHash string, updatedAt time.Time) error
+	UpdateClusterTokenHashWithGrace(ctx context.Context, orgID, id valuer.UUID, tokenHash, prevTokenHash string, prevExpiresAt *time.Time, updatedAt time.Time) error
+	UpdateClusterOptions(ctx context.Context, orgID, id valuer.UUID, healthOpts *collectorfleettypes.HealthOptions, rolloutOpts *collectorfleettypes.RolloutOptions, updatedAt time.Time) error
 	DeleteCluster(ctx context.Context, orgID, id valuer.UUID) error
 
 	ListInstancesByCluster(ctx context.Context, clusterID valuer.UUID) ([]collectorfleettypes.CollectorInstance, error)
 	ListInstancesByClusters(ctx context.Context, clusterIDs []valuer.UUID) ([]collectorfleettypes.CollectorInstance, error)
 	UpsertInstance(ctx context.Context, update InstanceHeartbeat) error
 	MarkInstanceDisconnected(ctx context.Context, clusterID valuer.UUID, instanceUID string, at time.Time) error
+	DeleteExpiredEphemeralInstances(ctx context.Context, clusterID valuer.UUID, now time.Time, staleAfter time.Duration) error
 	DeleteInstance(ctx context.Context, clusterID valuer.UUID, instanceUID string) error
 
 	CreateSource(ctx context.Context, source *collectorfleettypes.CollectorSource, clusterIDs []valuer.UUID) error
@@ -72,6 +77,7 @@ type Store interface {
 	GetLatestAppliedConfigVersion(ctx context.Context, clusterID valuer.UUID) (*collectorfleettypes.CollectorConfigVersion, error)
 	MarkConfigVersionSent(ctx context.Context, id valuer.UUID, updatedAt time.Time) error
 	UpdateConfigVersionStateByID(ctx context.Context, id valuer.UUID, state string, updatedAt time.Time) error
+	UpdateConfigVersionRollout(ctx context.Context, id valuer.UUID, paused, aborted bool, currentStage int, updatedAt time.Time) error
 	UpdateConfigVersionPipelines(ctx context.Context, ver *collectorfleettypes.CollectorConfigVersion) error
 }
 
@@ -88,8 +94,12 @@ type InstanceHeartbeat struct {
 	ConfigState string
 	ConfigError string
 	// Details is nil when the collector did not describe itself.
-	Details *collectorfleettypes.CollectorDetails
-	SeenAt  time.Time
+	Details                 *collectorfleettypes.CollectorDetails
+	Labels                  map[string]string
+	AvailableComponents     []string
+	HasAvailableComponents  bool
+	AvailableComponentsHash string
+	SeenAt                  time.Time
 }
 
 const (
@@ -135,11 +145,23 @@ func (s *sqlStore) GetCluster(ctx context.Context, orgID, id valuer.UUID) (*coll
 	return cluster, nil
 }
 
+func (s *sqlStore) GetClusterByID(ctx context.Context, id valuer.UUID) (*collectorfleettypes.CollectorCluster, error) {
+	cluster := new(collectorfleettypes.CollectorCluster)
+	err := s.sqlstore.BunDBCtx(ctx).NewSelect().
+		Model(cluster).
+		Where("id = ?", id).
+		Scan(ctx)
+	if err != nil {
+		return nil, s.sqlstore.WrapNotFoundErrf(err, errors.CodeNotFound, "collector cluster %q not found", id.StringValue())
+	}
+	return cluster, nil
+}
+
 func (s *sqlStore) GetClusterByTokenHash(ctx context.Context, tokenHash string) (*collectorfleettypes.CollectorCluster, error) {
 	cluster := new(collectorfleettypes.CollectorCluster)
 	err := s.sqlstore.BunDBCtx(ctx).NewSelect().
 		Model(cluster).
-		Where("token_hash = ?", tokenHash).
+		Where("token_hash = ? OR prev_token_hash = ?", tokenHash, tokenHash).
 		Scan(ctx)
 	if err != nil {
 		return nil, s.sqlstore.WrapNotFoundErrf(err, errors.CodeNotFound, "collector cluster not found")
@@ -177,9 +199,33 @@ func (s *sqlStore) UpdateCluster(ctx context.Context, cluster *collectorfleettyp
 }
 
 func (s *sqlStore) UpdateClusterTokenHash(ctx context.Context, orgID, id valuer.UUID, tokenHash string, updatedAt time.Time) error {
+	return s.UpdateClusterTokenHashWithGrace(ctx, orgID, id, tokenHash, "", nil, updatedAt)
+}
+
+func (s *sqlStore) UpdateClusterTokenHashWithGrace(ctx context.Context, orgID, id valuer.UUID, tokenHash, prevTokenHash string, prevExpiresAt *time.Time, updatedAt time.Time) error {
 	res, err := s.sqlstore.BunDBCtx(ctx).NewUpdate().
 		Model((*collectorfleettypes.CollectorCluster)(nil)).
 		Set("token_hash = ?", tokenHash).
+		Set("prev_token_hash = ?", prevTokenHash).
+		Set("prev_token_expires_at = ?", prevExpiresAt).
+		Set("updated_at = ?", updatedAt).
+		Where("org_id = ?", orgID).
+		Where("id = ?", id).
+		Exec(ctx)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return errors.NewNotFoundf(errors.CodeNotFound, "collector cluster %q not found", id.StringValue())
+	}
+	return nil
+}
+
+func (s *sqlStore) UpdateClusterOptions(ctx context.Context, orgID, id valuer.UUID, healthOpts *collectorfleettypes.HealthOptions, rolloutOpts *collectorfleettypes.RolloutOptions, updatedAt time.Time) error {
+	res, err := s.sqlstore.BunDBCtx(ctx).NewUpdate().
+		Model((*collectorfleettypes.CollectorCluster)(nil)).
+		Set("health_options = ?", healthOpts).
+		Set("rollout_options = ?", rolloutOpts).
 		Set("updated_at = ?", updatedAt).
 		Where("org_id = ?", orgID).
 		Where("id = ?", id).
@@ -238,7 +284,10 @@ func (s *sqlStore) ListInstancesByClusters(ctx context.Context, clusterIDs []val
 	return instances, nil
 }
 
-const forgetInstanceAfter = 7 * 24 * time.Hour
+const (
+	forgetInstanceAfter          = collectorfleettypes.DefaultForgetAfter
+	forgetEphemeralInstanceAfter = collectorfleettypes.EphemeralForgetAfter
+)
 
 func (s *sqlStore) UpsertInstance(ctx context.Context, update InstanceHeartbeat) error {
 	return s.sqlstore.RunInTxCtx(ctx, nil, func(txCtx context.Context) error {
@@ -259,24 +308,32 @@ func (s *sqlStore) UpsertInstance(ctx context.Context, update InstanceHeartbeat)
 				state = collectorfleettypes.StateConnected
 			}
 			inst := &collectorfleettypes.CollectorInstance{
-				Identifiable:  types.Identifiable{ID: valuer.GenerateUUID()},
-				TimeAuditable: types.TimeAuditable{CreatedAt: update.SeenAt, UpdatedAt: update.SeenAt},
-				ClusterID:     update.ClusterID,
-				InstanceUID:   update.InstanceUID,
-				Version:       update.Version,
-				State:         state,
-				LastSeenAt:    update.SeenAt,
-				LastError:     update.LastError,
-				ConfigHash:    update.ConfigHash,
-				ConfigState:   update.ConfigState,
-				ConfigError:   update.ConfigError,
-				Details:       update.Details,
+				Identifiable:            types.Identifiable{ID: valuer.GenerateUUID()},
+				TimeAuditable:           types.TimeAuditable{CreatedAt: update.SeenAt, UpdatedAt: update.SeenAt},
+				ClusterID:               update.ClusterID,
+				InstanceUID:             update.InstanceUID,
+				Version:                 update.Version,
+				State:                   state,
+				LastSeenAt:              update.SeenAt,
+				LastError:               update.LastError,
+				ConfigHash:              update.ConfigHash,
+				ConfigState:             update.ConfigState,
+				ConfigError:             update.ConfigError,
+				Details:                 update.Details,
+				AvailableComponents:     update.AvailableComponents,
+				AvailableComponentsHash: update.AvailableComponentsHash,
+				Labels:                  update.Labels,
+				Ephemeral:               collectorfleettypes.IsEphemeralLabel(update.Labels),
 			}
 			// Pods and containers that were replaced never come back under their old ID.
 			if _, err := db.NewDelete().Model((*collectorfleettypes.CollectorInstance)(nil)).
 				Where("cluster_id = ?", update.ClusterID).
 				Where("last_seen_at < ?", update.SeenAt.Add(-forgetInstanceAfter)).
 				Exec(txCtx); err != nil {
+				return err
+			}
+			// Ephemeral collectors (autoscaling VMs / jobs / HTTP-polling agents) are purged after 15m disconnected or silent.
+			if err := deleteExpiredEphemeralTx(txCtx, db, update.ClusterID, update.SeenAt, collectorfleettypes.DefaultStaleAfter); err != nil {
 				return err
 			}
 			_, insertErr := db.NewInsert().Model(inst).Exec(txCtx)
@@ -288,6 +345,19 @@ func (s *sqlStore) UpsertInstance(ctx context.Context, update InstanceHeartbeat)
 		}
 		if update.Details != nil {
 			existing.Details = update.Details
+		}
+		if update.Labels != nil {
+			existing.Labels = update.Labels
+			existing.Ephemeral = collectorfleettypes.IsEphemeralLabel(update.Labels)
+		}
+		if update.HasAvailableComponents {
+			existing.AvailableComponents = update.AvailableComponents
+			existing.AvailableComponentsHash = update.AvailableComponentsHash
+		} else if len(update.AvailableComponents) > 0 {
+			existing.AvailableComponents = update.AvailableComponents
+			existing.AvailableComponentsHash = update.AvailableComponentsHash
+		} else if update.AvailableComponentsHash != "" && len(existing.AvailableComponents) > 0 && existing.AvailableComponentsHash == "" {
+			existing.AvailableComponentsHash = update.AvailableComponentsHash
 		}
 		if update.HasHealth {
 			existing.LastError = update.LastError
@@ -308,11 +378,26 @@ func (s *sqlStore) UpsertInstance(ctx context.Context, update InstanceHeartbeat)
 		existing.UpdatedAt = update.SeenAt
 		_, err = db.NewUpdate().
 			Model(existing).
-			Column("version", "state", "last_seen_at", "last_error", "config_hash", "config_state", "config_error", "details", "updated_at").
+			Column("version", "state", "last_seen_at", "last_error", "config_hash", "config_state", "config_error", "details", "available_components", "available_components_hash", "labels", "ephemeral", "updated_at").
 			Where("id = ?", existing.ID).
 			Exec(txCtx)
 		return err
 	})
+}
+
+func deleteExpiredEphemeralTx(ctx context.Context, db bun.IDB, clusterID valuer.UUID, now time.Time, staleAfter time.Duration) error {
+	discCutoff := now.Add(-forgetEphemeralInstanceAfter)
+	silentCutoff := now.Add(-(forgetEphemeralInstanceAfter + staleAfter))
+	_, err := db.NewDelete().Model((*collectorfleettypes.CollectorInstance)(nil)).
+		Where("cluster_id = ?", clusterID).
+		Where("ephemeral = ?", true).
+		Where("(state = ? AND last_seen_at < ?) OR last_seen_at < ?", collectorfleettypes.StateDisconnected, discCutoff, silentCutoff).
+		Exec(ctx)
+	return err
+}
+
+func (s *sqlStore) DeleteExpiredEphemeralInstances(ctx context.Context, clusterID valuer.UUID, now time.Time, staleAfter time.Duration) error {
+	return deleteExpiredEphemeralTx(ctx, s.sqlstore.BunDBCtx(ctx), clusterID, now, staleAfter)
 }
 
 func (s *sqlStore) MarkInstanceDisconnected(ctx context.Context, clusterID valuer.UUID, instanceUID string, at time.Time) error {
@@ -647,6 +732,18 @@ func (s *sqlStore) UpdateConfigVersionStateByID(ctx context.Context, id valuer.U
 	_, err := s.sqlstore.BunDBCtx(ctx).NewUpdate().
 		Model((*collectorfleettypes.CollectorConfigVersion)(nil)).
 		Set("state = ?", state).
+		Set("updated_at = ?", updatedAt).
+		Where("id = ?", id).
+		Exec(ctx)
+	return err
+}
+
+func (s *sqlStore) UpdateConfigVersionRollout(ctx context.Context, id valuer.UUID, paused, aborted bool, currentStage int, updatedAt time.Time) error {
+	_, err := s.sqlstore.BunDBCtx(ctx).NewUpdate().
+		Model((*collectorfleettypes.CollectorConfigVersion)(nil)).
+		Set("rollout_paused = ?", paused).
+		Set("rollout_aborted = ?", aborted).
+		Set("current_stage = ?", currentStage).
 		Set("updated_at = ?", updatedAt).
 		Where("id = ?", id).
 		Exec(ctx)

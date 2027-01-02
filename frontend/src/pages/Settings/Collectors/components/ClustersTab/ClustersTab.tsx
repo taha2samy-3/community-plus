@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Plus } from '@signozhq/icons';
 import { Button } from '@signozhq/ui/button';
 import { Input } from '@signozhq/ui/input';
@@ -6,16 +6,28 @@ import { Skeleton } from '@signozhq/ui/skeleton';
 import { CollectorCluster, deleteCluster } from 'api/collectors';
 import { useSafeNavigate } from 'hooks/useSafeNavigate';
 
+import { parseFleetQuery } from '../../fleet/querySyntax';
 import { useCollectorMutation, useTelemetry } from '../../hooks/useCollectors';
 import { addCollectorsLink } from '../../links';
 import ConfirmDialog from '../ConfirmDialog';
 import EmptyState from '../EmptyState';
+import RolloutOptionsDialog from '../ReviewPage/RolloutOptionsDialog';
 import Text from '../Text';
 import ClusterFormDialog from './ClusterFormDialog';
 import ClusterRows from './ClusterRows';
+import HealthOptionsDialog from './HealthOptionsDialog';
 import RotateTokenDialog from './RotateTokenDialog';
 
 import styles from '../../Collectors.module.scss';
+
+const QUICK_FILTERS: { label: string; token: string }[] = [
+	{ label: 'All', token: '' },
+	{ label: 'Error', token: 'status:error' },
+	{ label: 'Warning', token: 'health:warning' },
+	{ label: 'Disconnected', token: 'status:disconnected' },
+	{ label: 'Incompatible', token: 'incompatible:true' },
+	{ label: 'Ephemeral', token: 'ephemeral:true' },
+];
 
 interface ClustersTabProps {
 	clusters?: CollectorCluster[];
@@ -26,10 +38,18 @@ function ClustersTab({ clusters, isAdmin }: ClustersTabProps): JSX.Element {
 	const { safeNavigate } = useSafeNavigate();
 	const [search, setSearch] = useState('');
 	const [editing, setEditing] = useState<CollectorCluster | null>(null);
+	const [healthTarget, setHealthTarget] = useState<CollectorCluster | null>(
+		null,
+	);
+	const [rolloutTarget, setRolloutTarget] = useState<CollectorCluster | null>(
+		null,
+	);
 	const [rotating, setRotating] = useState<CollectorCluster | null>(null);
 	const [deleting, setDeleting] = useState<CollectorCluster | null>(null);
 	const { mutateAsync: remove } = useCollectorMutation(deleteCluster);
 	const { data: telemetry } = useTelemetry('1h');
+	const parsedQuery = useMemo(() => parseFleetQuery(search), [search]);
+
 	const handleRotate = useCallback(
 		(target: CollectorCluster): void => setRotating(target),
 		[],
@@ -75,15 +95,47 @@ function ClustersTab({ clusters, isAdmin }: ClustersTabProps): JSX.Element {
 								: `${connected} connected, ${total - connected} not`}
 						</Text>
 						<div className={styles.actions}>
-							<Input
-								aria-label="Search collectors"
-								placeholder="Name, host or address"
-								value={search}
-								onChange={(event): void => setSearch(event.target.value)}
-								testId="search-collectors"
-							/>
+							<div className={styles.queryInput}>
+								<Input
+									aria-label="Search collectors"
+									placeholder="status:error platform:linux -version:0.167.0"
+									value={search}
+									onChange={(event): void => setSearch(event.target.value)}
+									testId="search-collectors"
+								/>
+							</div>
 							{addButton}
 						</div>
+					</div>
+					<div className={styles.filterRow} data-testid="fleet-quick-filters">
+						{QUICK_FILTERS.map(({ label, token }) => {
+							const active = search.trim() === token;
+							const testId = `quick-filter-${label.toLowerCase()}`;
+							const onClick = (): void => setSearch(token);
+							return active ? (
+								<Button
+									key={label}
+									size="sm"
+									variant="solid"
+									color="primary"
+									onClick={onClick}
+									testId={testId}
+								>
+									{label}
+								</Button>
+							) : (
+								<Button
+									key={label}
+									size="sm"
+									variant="outlined"
+									color="secondary"
+									onClick={onClick}
+									testId={testId}
+								>
+									{label}
+								</Button>
+							);
+						})}
 					</div>
 					<div className={styles.tableWrap}>
 						<table className={styles.table} data-testid="clusters-table">
@@ -105,9 +157,11 @@ function ClustersTab({ clusters, isAdmin }: ClustersTabProps): JSX.Element {
 										key={cluster.id}
 										cluster={cluster}
 										usages={telemetry?.collectors ?? []}
-										search={search}
+										query={parsedQuery}
 										isAdmin={isAdmin}
 										onEdit={setEditing}
+										onHealthOptions={setHealthTarget}
+										onRolloutOptions={setRolloutTarget}
 										onRotate={handleRotate}
 										onDelete={setDeleting}
 									/>
@@ -122,6 +176,19 @@ function ClustersTab({ clusters, isAdmin }: ClustersTabProps): JSX.Element {
 				<ClusterFormDialog
 					cluster={editing}
 					onClose={(): void => setEditing(null)}
+				/>
+			)}
+			{healthTarget && (
+				<HealthOptionsDialog
+					cluster={healthTarget}
+					onClose={(): void => setHealthTarget(null)}
+				/>
+			)}
+			{rolloutTarget && (
+				<RolloutOptionsDialog
+					cluster={rolloutTarget}
+					clusters={clusters}
+					onClose={(): void => setRolloutTarget(null)}
 				/>
 			)}
 			{rotating && (

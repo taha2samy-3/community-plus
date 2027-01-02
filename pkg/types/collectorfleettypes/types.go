@@ -50,7 +50,11 @@ type CollectorCluster struct {
 	TokenHash    string      `bun:"token_hash,type:text,notnull"`
 	DataEndpoint string      `bun:"data_endpoint,type:text,notnull"`
 	// Added as resource attributes to the metrics, logs and traces of the cluster.
-	Labels map[string]string `bun:"labels,type:text,notnull"`
+	Labels             map[string]string `bun:"labels,type:text,notnull"`
+	PrevTokenHash      string            `bun:"prev_token_hash,type:text"`
+	PrevTokenExpiresAt *time.Time        `bun:"prev_token_expires_at"`
+	HealthOptions      *HealthOptions    `bun:"health_options,type:text"`
+	RolloutOptions     *RolloutOptions   `bun:"rollout_options,type:text"`
 }
 
 type CollectorInstance struct {
@@ -69,7 +73,11 @@ type CollectorInstance struct {
 	ConfigState string `bun:"config_state,type:text,notnull"`
 	ConfigError string `bun:"config_error,type:text,notnull"`
 	// Details is what the collector told about itself. Nil before its first description.
-	Details *CollectorDetails `bun:"details,type:text"`
+	Details                 *CollectorDetails `bun:"details,type:text"`
+	AvailableComponents     []string          `bun:"available_components,type:text"`
+	AvailableComponentsHash string            `bun:"available_components_hash,type:text"`
+	Labels                  map[string]string `bun:"labels,type:text"`
+	Ephemeral               bool              `bun:"ephemeral"`
 }
 
 // CollectorDetails is where a collector runs, and what it does there.
@@ -151,7 +159,10 @@ type CollectorConfigVersion struct {
 	PipelineRules []VersionPipeline `bun:"pipeline_rules,type:text"`
 	// RoleYAML holds the config of each role that does not run YAML. Nil in versions from
 	// before collectors had roles. Lists of versions leave it out.
-	RoleYAML map[string]string `bun:"role_yaml,type:text"`
+	RoleYAML       map[string]string `bun:"role_yaml,type:text"`
+	RolloutPaused  bool              `bun:"rollout_paused"`
+	RolloutAborted bool              `bun:"rollout_aborted"`
+	CurrentStage   int               `bun:"current_stage"`
 }
 
 // Config is what a collector with this role runs.
@@ -175,8 +186,13 @@ type Rollout struct {
 	Failed  int `json:"failed"`
 	// Waiting collectors did not get the version yet.
 	Waiting int `json:"waiting"`
-	// Stopped tells that a collector refused the version, so the waiting ones do not get it.
-	Stopped bool `json:"stopped"`
+	// Stopped tells that rollout halted (due to errors exceeding MaxErrors, pause, or abort).
+	Stopped      bool          `json:"stopped"`
+	Paused       bool          `json:"paused,omitempty"`
+	Aborted      bool          `json:"aborted,omitempty"`
+	MaxErrors    int           `json:"maxErrors,omitempty"`
+	CurrentStage int           `json:"currentStage,omitempty"`
+	Stages       []StageStatus `json:"stages,omitempty"`
 }
 
 // RoundSize is how many collectors may have a version that this many run.
@@ -193,7 +209,17 @@ func RoundSize(applied int) int {
 
 // Rollout counts the connected collectors that take settings.
 func (v CollectorConfigVersion) Rollout(instances []CollectorInstance, now time.Time, staleAfter time.Duration) Rollout {
-	var out Rollout
+	return v.RolloutWithOptions(instances, now, staleAfter, RolloutOptions{})
+}
+
+// RolloutWithOptions applies MaxErrors, Pause, Abort, and optional progressive stages.
+func (v CollectorConfigVersion) RolloutWithOptions(instances []CollectorInstance, now time.Time, staleAfter time.Duration, opts RolloutOptions) Rollout {
+	out := Rollout{
+		Paused:       v.RolloutPaused,
+		Aborted:      v.RolloutAborted,
+		MaxErrors:    opts.MaxErrors,
+		CurrentStage: v.CurrentStage,
+	}
 	gone := 0
 	for _, inst := range instances {
 		if inst.IsReadOnly() {
@@ -221,7 +247,10 @@ func (v CollectorConfigVersion) Rollout(instances []CollectorInstance, now time.
 		out.Total += gone
 		out.Failed += gone
 	}
-	out.Stopped = out.Failed > 0 && out.Waiting > 0
+	out.Stopped = (out.Failed > out.MaxErrors && out.Waiting > 0) || out.Paused || out.Aborted
+	if len(opts.Stages) > 0 {
+		out.Stages = v.BuildStageStatuses(opts.Stages, instances, now, staleAfter)
+	}
 	return out
 }
 
@@ -263,16 +292,21 @@ func (i CollectorInstance) RejectedConfig() bool {
 	return i.ConfigState == VersionStateFailed || i.ConfigState == VersionStateApplied && i.LastError != ""
 }
 
-// RolloutState derives what became of a version from the connected collectors: failed if
-// one refused it, applied once all of them run it.
+// RolloutState derives what became of a version from the connected collectors.
 func (v CollectorConfigVersion) RolloutState(instances []CollectorInstance, now time.Time, staleAfter time.Duration) string {
-	rollout := v.Rollout(instances, now, staleAfter)
+	return v.RolloutStateWithOptions(instances, now, staleAfter, RolloutOptions{})
+}
+
+func (v CollectorConfigVersion) RolloutStateWithOptions(instances []CollectorInstance, now time.Time, staleAfter time.Duration, opts RolloutOptions) string {
+	rollout := v.RolloutWithOptions(instances, now, staleAfter, opts)
 	switch {
 	case rollout.Total == 0:
 		return v.State
-	case rollout.Failed > 0:
+	case rollout.Failed > rollout.MaxErrors:
 		return VersionStateFailed
 	case rollout.Applied == rollout.Total:
+		return VersionStateApplied
+	case rollout.Waiting == 0 && rollout.Failed <= rollout.MaxErrors && rollout.Applied+rollout.Failed == rollout.Total:
 		return VersionStateApplied
 	case rollout.Waiting == rollout.Total && v.State == VersionStatePending:
 		return VersionStatePending
@@ -303,12 +337,17 @@ type GettableCollectorInstance struct {
 	LastError   string      `json:"lastError"`
 	ConfigHash  string      `json:"configHash"`
 	// ConfigVersion is 0 when the collector did not report a version of this cluster.
-	ConfigVersion int              `json:"configVersion"`
-	ConfigState   string           `json:"configState"`
-	ConfigError   string           `json:"configError"`
-	EffectiveYAML string           `json:"effectiveYaml,omitempty"`
-	Details       CollectorDetails `json:"details"`
-	FirstSeenAt   time.Time        `json:"firstSeenAt"`
+	ConfigVersion     int               `json:"configVersion"`
+	ConfigState       string            `json:"configState"`
+	ConfigError       string            `json:"configError"`
+	EffectiveYAML     string            `json:"effectiveYaml,omitempty"`
+	Details           CollectorDetails  `json:"details"`
+	Labels            map[string]string `json:"labels,omitempty"`
+	Ephemeral         bool              `json:"ephemeral,omitempty"`
+	Drifted           bool              `json:"drifted,omitempty"`
+	Incompatible      bool              `json:"incompatible,omitempty"`
+	MissingComponents []string          `json:"missingComponents,omitempty"`
+	FirstSeenAt       time.Time         `json:"firstSeenAt"`
 }
 
 type GettableCluster struct {
@@ -327,9 +366,13 @@ type GettableCluster struct {
 	ConfigState   string   `json:"configState"`
 	Rollout       *Rollout `json:"rollout,omitempty"`
 	// UnappliedChanges tells that the sources or the cluster changed after ConfigVersion.
-	UnappliedChanges bool      `json:"unappliedChanges"`
-	CreatedAt        time.Time `json:"createdAt"`
-	UpdatedAt        time.Time `json:"updatedAt"`
+	UnappliedChanges   bool           `json:"unappliedChanges"`
+	Health             *ClusterHealth `json:"health,omitempty"`
+	HealthOptions      HealthOptions  `json:"healthOptions"`
+	RolloutOptions     RolloutOptions `json:"rolloutOptions"`
+	PrevTokenExpiresAt *time.Time     `json:"prevTokenExpiresAt,omitempty"`
+	CreatedAt          time.Time      `json:"createdAt"`
+	UpdatedAt          time.Time      `json:"updatedAt"`
 }
 
 type GettableClusterWithToken struct {

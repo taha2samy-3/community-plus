@@ -32,9 +32,10 @@ const maxDetailLength = 256
 const opampProtobufContentType = "application/x-protobuf"
 
 type opampSession struct {
-	cluster *collectorfleettypes.CollectorCluster
-	isHTTP  bool
-	address string
+	cluster   *collectorfleettypes.CollectorCluster
+	tokenHash string
+	isHTTP    bool
+	address   string
 
 	mu sync.Mutex
 	// knownHash is the config last sent to or reported by the collector on this connection.
@@ -43,7 +44,43 @@ type opampSession struct {
 	// offeredHash is the version last sent on this connection, whatever the collector reports later.
 	offeredHash string
 	// variant is the role that the collector told, which it does only once.
-	variant string
+	variant             string
+	componentsChecked   bool
+	componentsRequested bool
+	componentsHash      string
+}
+
+func (s *opampSession) takeComponentsRequested() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	was := s.componentsRequested
+	s.componentsRequested = false
+	return was
+}
+
+func (s *opampSession) markComponentsRequested() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.componentsRequested = true
+}
+
+func (s *opampSession) hasCheckedComponents() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.componentsChecked
+}
+
+func (s *opampSession) knownComponentsHash() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.componentsHash
+}
+
+func (s *opampSession) markComponentsChecked(hash string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.componentsChecked = true
+	s.componentsHash = hash
 }
 
 func (s *opampSession) role() string {
@@ -130,7 +167,8 @@ func (s *service) OpAMPConnContext() server.ConnContext {
 }
 
 func (s *service) onConnecting(req *http.Request) opampTypes.ConnectionResponse {
-	cluster, err := s.AuthenticateBearerToken(req.Context(), req.Header.Get("Authorization"))
+	authHeader := req.Header.Get("Authorization")
+	cluster, err := s.AuthenticateBearerToken(req.Context(), authHeader)
 	if err != nil {
 		s.emitOpAMPAuthFailure(req.Context(), req, "/api/v1/collectors/opamp")
 		return opampTypes.ConnectionResponse{
@@ -138,10 +176,12 @@ func (s *service) onConnecting(req *http.Request) opampTypes.ConnectionResponse 
 			HTTPStatusCode: http.StatusUnauthorized,
 		}
 	}
+	rawToken, _ := collectorfleettypes.ParseBearerToken(authHeader)
 	session := &opampSession{
-		cluster: cluster,
-		address: clientAddress(req),
-		isHTTP:  req.Header.Get("Content-Type") == opampProtobufContentType,
+		cluster:   cluster,
+		tokenHash: collectorfleettypes.HashClusterToken(rawToken),
+		address:   clientAddress(req),
+		isHTTP:    req.Header.Get("Content-Type") == opampProtobufContentType,
 	}
 	return opampTypes.ConnectionResponse{
 		Accept: true,
@@ -168,6 +208,26 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 	}
 
 	if !session.isHTTP {
+		if session.tokenHash != "" {
+			// Revalidate session token on every WebSocket message and fail closed on lookup error.
+			current, err := s.store.GetClusterByID(ctx, session.cluster.ID)
+			now := s.now()
+			valid := err == nil && (session.tokenHash == current.TokenHash ||
+				(current.PrevTokenHash != "" && current.PrevTokenExpiresAt != nil && now.Before(*current.PrevTokenExpiresAt) && session.tokenHash == current.PrevTokenHash))
+			if !valid {
+				_ = conn.Disconnect()
+				msgText := "cluster token expired"
+				if err != nil {
+					msgText = "unable to validate cluster token"
+				}
+				return &protobufs.ServerToAgent{
+					ErrorResponse: &protobufs.ServerErrorResponse{
+						Type:         protobufs.ServerErrorResponseType_ServerErrorResponseType_BadRequest,
+						ErrorMessage: msgText,
+					},
+				}
+			}
+		}
 		s.trackConnection(session, conn, uid, msg.GetInstanceUid())
 	}
 
@@ -181,19 +241,34 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 	}
 
 	details := collectorDetails(msg, session.address)
+	labels := collectorLabels(msg)
+	ac := msg.GetAvailableComponents()
+	available := extractAvailableComponents(ac)
+	// Always consume the pending-request marker when an AvailableComponents message arrives
+	// so a later hash-only heartbeat cannot erase stored components.
+	wasRequested := ac != nil && session.takeComponentsRequested()
+	hasAvailableComponents := len(available) > 0 || wasRequested
+	reportedComponentsHash := ""
+	if ac != nil && len(ac.GetHash()) > 0 {
+		reportedComponentsHash = hex.EncodeToString(ac.GetHash())
+	}
 	if details != nil {
 		session.setRole(collectorfleettypes.RoleVariant(details.Role, details.OS))
 	}
 	heartbeat := InstanceHeartbeat{
-		ClusterID:   session.cluster.ID,
-		InstanceUID: uid,
-		Version:     version,
-		HasVersion:  hasVersion,
-		State:       state,
-		LastError:   lastError,
-		HasHealth:   hasHealth,
-		Details:     details,
-		SeenAt:      s.now(),
+		ClusterID:               session.cluster.ID,
+		InstanceUID:             uid,
+		Version:                 version,
+		HasVersion:              hasVersion,
+		State:                   state,
+		LastError:               lastError,
+		HasHealth:               hasHealth,
+		Details:                 details,
+		Labels:                  labels,
+		AvailableComponents:     available,
+		HasAvailableComponents:  hasAvailableComponents,
+		AvailableComponentsHash: reportedComponentsHash,
+		SeenAt:                  s.now(),
 	}
 	if rcStatus := msg.GetRemoteConfigStatus(); rcStatus != nil && len(rcStatus.GetLastRemoteConfigHash()) > 0 {
 		if configState, ok := mapRemoteConfigStatus(rcStatus.GetStatus()); ok {
@@ -208,8 +283,21 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 	}
 	rejected := ""
 	var stored collectorfleettypes.CollectorInstance
+	storedLoaded := false
+	loadStored := func() error {
+		if storedLoaded {
+			return nil
+		}
+		var loadErr error
+		stored, loadErr = s.storedInstance(ctx, session.cluster.ID, uid)
+		if loadErr != nil {
+			return loadErr
+		}
+		storedLoaded = true
+		return nil
+	}
 	if latest != nil && (heartbeat.ConfigHash != "" || !session.hasConfig(latest.DeliveryHash(session.role()))) {
-		if stored, err = s.storedInstance(ctx, session.cluster.ID, uid); err != nil {
+		if err = loadStored(); err != nil {
 			return s.skipReport(ctx, session, msg, err)
 		}
 		if session.role() == "" {
@@ -262,6 +350,26 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 	if _, lost := s.lostReports.LoadAndDelete(lostReportKey{session.cluster.ID, uid}); lost {
 		resp.Flags = uint64(protobufs.ServerToAgentFlags_ServerToAgentFlags_ReportFullState)
 		return resp
+	}
+	// Request AvailableComponents only when missing or when the collector's reported hash changed.
+	if msg.GetCapabilities()&uint64(protobufs.AgentCapabilities_AgentCapabilities_ReportsAvailableComponents) != 0 {
+		if hasAvailableComponents {
+			session.markComponentsChecked(reportedComponentsHash)
+		} else {
+			needCheck := !session.hasCheckedComponents() ||
+				(reportedComponentsHash != "" && reportedComponentsHash != session.knownComponentsHash())
+			if needCheck {
+				if err := loadStored(); err == nil {
+					if len(stored.AvailableComponents) == 0 ||
+						(reportedComponentsHash != "" && reportedComponentsHash != stored.AvailableComponentsHash) {
+						session.markComponentsRequested()
+						resp.Flags |= uint64(protobufs.ServerToAgentFlags_ServerToAgentFlags_ReportAvailableComponents)
+					} else {
+						session.markComponentsChecked(cmp.Or(reportedComponentsHash, stored.AvailableComponentsHash))
+					}
+				}
+			}
+		}
 	}
 
 	if !isReadOnly(msg) {
@@ -325,7 +433,11 @@ func (s *service) refreshConfigVersionState(ctx context.Context, clusterID value
 		return err
 	}
 	now := s.now()
-	state := latest.RolloutState(instances, now, s.staleAfter)
+	var opts collectorfleettypes.RolloutOptions
+	if cluster, cErr := s.store.GetClusterByID(ctx, clusterID); cErr == nil && cluster != nil && cluster.RolloutOptions != nil {
+		opts = *cluster.RolloutOptions
+	}
+	state := latest.RolloutStateWithOptions(instances, now, s.staleAfter, opts)
 	if state == latest.State {
 		return nil
 	}
@@ -441,4 +553,59 @@ func collectorDetails(msg *protobufs.AgentToServer, address string) *collectorfl
 		Arch: values["host.arch"], Address: address, Distribution: values["service.name"], Node: values["k8s.node.name"], Pod: values["k8s.pod.name"],
 		ReadOnly: isReadOnly(msg),
 	}
+}
+
+const (
+	maxCollectorLabels     = 64
+	maxAvailableComponents = 500
+)
+
+func collectorLabels(msg *protobufs.AgentToServer) map[string]string {
+	description := msg.GetAgentDescription()
+	if description == nil {
+		return nil
+	}
+	out := map[string]string{}
+	for _, attribute := range slices.Concat(description.GetIdentifyingAttributes(), description.GetNonIdentifyingAttributes()) {
+		if len(out) >= maxCollectorLabels {
+			break
+		}
+		key := attribute.GetKey()
+		if key == "" {
+			continue
+		}
+		text := attribute.GetValue().GetStringValue()
+		out[key] = text[:min(len(text), maxDetailLength)]
+	}
+	return out
+}
+
+func extractAvailableComponents(msg *protobufs.AvailableComponents) []string {
+	if msg == nil || len(msg.GetComponents()) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	var walk func(prefix string, m map[string]*protobufs.ComponentDetails)
+	walk = func(prefix string, m map[string]*protobufs.ComponentDetails) {
+		for k, details := range m {
+			if len(seen) >= maxAvailableComponents {
+				return
+			}
+			key := k
+			if prefix != "" {
+				key = prefix + ":" + k
+			}
+			seen[key] = true
+			if details != nil && len(details.GetSubComponentMap()) > 0 {
+				walk(key, details.GetSubComponentMap())
+			}
+		}
+	}
+	walk("", msg.GetComponents())
+	out := make([]string, 0, len(seen))
+	for item := range seen {
+		out = append(out, item)
+	}
+	slices.Sort(out)
+	return out
 }

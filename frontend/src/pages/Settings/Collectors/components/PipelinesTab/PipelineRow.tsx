@@ -52,7 +52,9 @@ function PipelineRow({
 					{description && <Text>{description}</Text>}
 				</div>
 			</td>
-			<td className={styles.code}>{filter || <Text>Everything</Text>}</td>
+			<td className={filter ? styles.code : styles.nowrap}>
+				{filter || <span className={styles.soft}>Everything</span>}
+			</td>
 			<td>
 				<ol className={styles.ruleLines}>
 					{steps.map((step, index) => (

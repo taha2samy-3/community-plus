@@ -6,10 +6,16 @@ import type { CollectorCluster, CollectorUsage } from 'api/collectors';
 import { useSafeNavigate } from 'hooks/useSafeNavigate';
 import { AppLink } from 'lib/router/AppLink';
 
-import { groupByRole, matchesSearch } from '../../fleet/roles';
+import { describeHealth } from '../../fleet/health';
+import {
+	matchesClusterQuery,
+	matchesCollectorQuery,
+	ParsedFleetQuery,
+} from '../../fleet/querySyntax';
+import { groupByRole } from '../../fleet/roles';
 import { useCluster } from '../../hooks/useCollectors';
 import { addCollectorsLink, reviewLink } from '../../links';
-import { describeCluster, formatLabels } from '../../utils';
+import { describeCluster, formatLabels, formatRelativeTime } from '../../utils';
 import StatusBadge from '../StatusBadge';
 import Text from '../Text';
 import CollectorGroupRows from './CollectorGroupRows';
@@ -21,9 +27,11 @@ const COLUMN_COUNT = 8;
 interface ClusterRowsProps {
 	cluster: CollectorCluster;
 	usages: CollectorUsage[];
-	search: string;
+	query: ParsedFleetQuery;
 	isAdmin: boolean;
 	onEdit: (cluster: CollectorCluster) => void;
+	onHealthOptions: (cluster: CollectorCluster) => void;
+	onRolloutOptions: (cluster: CollectorCluster) => void;
 	onRotate: (cluster: CollectorCluster) => void;
 	onDelete: (cluster: CollectorCluster) => void;
 }
@@ -32,20 +40,25 @@ interface ClusterRowsProps {
 function ClusterRows({
 	cluster,
 	usages,
-	search,
+	query,
 	isAdmin,
 	onEdit,
+	onHealthOptions,
+	onRolloutOptions,
 	onRotate,
 	onDelete,
 }: ClusterRowsProps): JSX.Element | null {
 	const { id, name, labels, dataEndpoint } = cluster;
 	const { safeNavigate } = useSafeNavigate();
 	const { data: details } = useCluster(id);
-	const isWholeCluster = name
-		.toLowerCase()
-		.includes(search.trim().toLowerCase());
+	const hasQuery =
+		query.tokens.length > 0 ||
+		query.terms.length > 0 ||
+		query.excludedTerms.length > 0;
+	const isWholeCluster = matchesClusterQuery(cluster, query);
 	const collectors = (details?.collectors ?? []).filter(
-		(collector) => isWholeCluster || matchesSearch(collector, search),
+		(collector) =>
+			isWholeCluster || matchesCollectorQuery(collector, cluster, query),
 	);
 
 	const actions = useMemo(
@@ -66,6 +79,20 @@ function ClusterRows({
 			},
 			{
 				type: 'item' as const,
+				value: 'health-options',
+				label: 'Health options',
+				onClick: (): void => onHealthOptions(cluster),
+				testId: `health-options-${name}`,
+			},
+			{
+				type: 'item' as const,
+				value: 'rollout-options',
+				label: 'Rollout options',
+				onClick: (): void => onRolloutOptions(cluster),
+				testId: `rollout-options-${name}`,
+			},
+			{
+				type: 'item' as const,
 				value: 'token',
 				label: 'New token',
 				onClick: (): void => onRotate(cluster),
@@ -80,10 +107,20 @@ function ClusterRows({
 				testId: `delete-cluster-${name}`,
 			},
 		],
-		[cluster, id, name, onDelete, onEdit, onRotate, safeNavigate],
+		[
+			cluster,
+			id,
+			name,
+			onDelete,
+			onEdit,
+			onHealthOptions,
+			onRolloutOptions,
+			onRotate,
+			safeNavigate,
+		],
 	);
 
-	if (!isWholeCluster && collectors.length === 0) {
+	if (hasQuery && !isWholeCluster && collectors.length === 0) {
 		return null;
 	}
 	const canReview = cluster.unappliedChanges || cluster.configState === 'failed';
@@ -96,6 +133,9 @@ function ClusterRows({
 		status = { label: 'Changes to apply', color: 'warning' };
 	}
 
+	const healthReasons = (cluster.health?.reasons ?? [])
+		.map((r) => r.message)
+		.join(' ');
 	const versions = [
 		...new Set(
 			(details?.collectors ?? []).map(({ version }) => version).filter(Boolean),
@@ -109,6 +149,9 @@ function ClusterRows({
 	}
 	const labelSummary =
 		Object.keys(labels).length > 0 ? formatLabels(labels) : '';
+	const hasActivePrevToken =
+		Boolean(cluster.prevTokenExpiresAt) &&
+		Date.parse(cluster.prevTokenExpiresAt as string) > Date.now();
 
 	return (
 		<>
@@ -119,7 +162,16 @@ function ClusterRows({
 					</Text>
 				</td>
 				<td>
-					<StatusBadge status={status} testId={`cluster-settings-${name}`} />
+					<div className={styles.tagRow}>
+						<StatusBadge status={status} testId={`cluster-settings-${name}`} />
+						{cluster.health && (
+							<StatusBadge
+								status={describeHealth(cluster.health)}
+								title={healthReasons || undefined}
+								testId={`cluster-health-${name}`}
+							/>
+						)}
+					</div>
 				</td>
 				<td colSpan={4}>
 					<div className={styles.clusterMeta}>
@@ -132,6 +184,15 @@ function ClusterRows({
 							</span>
 						)}
 						{labelSummary && <span className={styles.code}>{labelSummary}</span>}
+						{hasActivePrevToken && (
+							<span
+								className={styles.tag}
+								data-tone="warning"
+								title={`Previous token valid until ${cluster.prevTokenExpiresAt}`}
+							>
+								{`Old token active (${formatRelativeTime(cluster.prevTokenExpiresAt)})`}
+							</span>
+						)}
 					</div>
 				</td>
 				<td colSpan={2}>
@@ -181,7 +242,7 @@ function ClusterRows({
 					key={group.role}
 					group={group}
 					usages={usages}
-					isSearching={search.trim() !== '' && !isWholeCluster}
+					isSearching={hasQuery && !isWholeCluster}
 				/>
 			))}
 			{details && (details.collectors ?? []).length === 0 && (

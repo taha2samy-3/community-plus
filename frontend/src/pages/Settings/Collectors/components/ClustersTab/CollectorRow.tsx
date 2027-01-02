@@ -33,12 +33,41 @@ function CollectorRow({
 	return (
 		<tr data-testid={`collector-${collector.instanceUid}`}>
 			<td className={cx(isInGroup ? styles.indentTwice : styles.indent)}>
-				<AppLink
-					to={collectorLink(collector.clusterId, collector.instanceUid)}
-					className={styles.quietLink}
-				>
-					{name}
-				</AppLink>
+				<div className={styles.tagRow}>
+					<AppLink
+						to={collectorLink(collector.clusterId, collector.instanceUid)}
+						className={styles.quietLink}
+					>
+						{name}
+					</AppLink>
+					{collector.ephemeral && (
+						<span className={styles.tag} title="Forgotten 15m after disconnect">
+							Ephemeral
+						</span>
+					)}
+					{collector.drifted && (
+						<span
+							className={styles.tag}
+							data-tone="warning"
+							title="Running a different config version than the cluster target"
+						>
+							Drifted
+						</span>
+					)}
+					{collector.incompatible && (
+						<span
+							className={styles.tag}
+							data-tone="warning"
+							title={
+								collector.missingComponents?.length
+									? `Missing components: ${collector.missingComponents.join(', ')}`
+									: 'Missing required components for latest config'
+							}
+						>
+							Incompatible
+						</span>
+					)}
+				</div>
 			</td>
 			<td>
 				<div className={styles.lines}>

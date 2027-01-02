@@ -61,6 +61,7 @@ type StepVolume struct {
 
 type CollectorUsage struct {
 	InstanceUID string `json:"instanceUid"`
+	ClusterID   string `json:"clusterId,omitempty"`
 	// CPU is in cores.
 	CPU           float64      `json:"cpu"`
 	MemoryBytes   float64      `json:"memoryBytes"`

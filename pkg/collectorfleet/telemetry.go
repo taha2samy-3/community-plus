@@ -51,7 +51,7 @@ func (s *service) GetTelemetry(ctx context.Context, orgID valuer.UUID, params co
 		Window: window, CheckedAt: now, Signals: []collectorfleettypes.SignalVolume{}, Sources: []collectorfleettypes.SourceVolume{},
 		Pipelines: []collectorfleettypes.PipelineVolume{}, Collectors: []collectorfleettypes.CollectorUsage{},
 	}
-	uids, err := s.telemetryCollectors(ctx, orgID, params, now.Add(-duration))
+	uids, clusterByUID, err := s.telemetryCollectors(ctx, orgID, params, now.Add(-duration))
 	if err != nil || len(uids) == 0 {
 		return out, err
 	}
@@ -124,26 +124,26 @@ func (s *service) GetTelemetry(ctx context.Context, orgID valuer.UUID, params co
 	}
 	addVolumes(out, values, sources)
 	addPipelineVolumes(out, values, pipelines)
-	addUsage(out, values, uids)
+	addUsage(out, values, uids, clusterByUID)
 	return out, nil
 }
 
 // telemetryCollectors leaves out collectors that stopped before the time range.
-func (s *service) telemetryCollectors(ctx context.Context, orgID valuer.UUID, params collectorfleettypes.TelemetryParams, since time.Time) ([]string, error) {
+func (s *service) telemetryCollectors(ctx context.Context, orgID valuer.UUID, params collectorfleettypes.TelemetryParams, since time.Time) ([]string, map[string]string, error) {
 	var clusterIDs []valuer.UUID
 	if params.Cluster != "" {
 		id, err := valuer.NewUUID(params.Cluster)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if _, err := s.store.GetCluster(ctx, orgID, id); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		clusterIDs = []valuer.UUID{id}
 	} else {
 		clusters, err := s.store.ListClusters(ctx, orgID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, cluster := range clusters {
 			clusterIDs = append(clusterIDs, cluster.ID)
@@ -151,15 +151,17 @@ func (s *service) telemetryCollectors(ctx context.Context, orgID valuer.UUID, pa
 	}
 	instances, err := s.store.ListInstancesByClusters(ctx, clusterIDs)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var uids []string
+	clusterByUID := map[string]string{}
 	for _, inst := range instances {
 		if len(uids) < maxTelemetryCollectors && inst.LastSeenAt.After(since) && (params.Collector == "" || params.Collector == inst.InstanceUID) {
 			uids = append(uids, inst.InstanceUID)
+			clusterByUID[inst.InstanceUID] = inst.ClusterID.StringValue()
 		}
 	}
-	return uids, nil
+	return uids, clusterByUID, nil
 }
 
 func telemetryValues(series []*qbtypes.TimeSeries, part string, withPoints bool) []telemetryValue {
@@ -288,9 +290,9 @@ func addPipelineVolumes(out *collectorfleettypes.CollectorTelemetry, values map[
 	}
 }
 
-func addUsage(out *collectorfleettypes.CollectorTelemetry, values map[string][]telemetryValue, uids []string) {
+func addUsage(out *collectorfleettypes.CollectorTelemetry, values map[string][]telemetryValue, uids []string, clusterByUID map[string]string) {
 	for _, uid := range uids {
-		usage := collectorfleettypes.CollectorUsage{InstanceUID: uid}
+		usage := collectorfleettypes.CollectorUsage{InstanceUID: uid, ClusterID: clusterByUID[uid]}
 		sum := func(key string, keep func(part string) bool) (total float64, points []collectorfleettypes.UsagePoint) {
 			for _, value := range values[key] {
 				if value.collector == uid && keep(value.part) {
@@ -313,4 +315,260 @@ func addUsage(out *collectorfleettypes.CollectorTelemetry, values map[string][]t
 		}
 		out.Collectors = append(out.Collectors, usage)
 	}
+}
+
+const healthTelemetryCacheTTL = 45 * time.Second
+
+type cachedHealthTelemetry struct {
+	fetchedAt time.Time
+	data      map[string]*collectorfleettypes.HealthTelemetryInput
+}
+
+// cachedClusterHealthTelemetry caches org-wide exporter health telemetry for 45s and deduplicates
+// concurrent refreshes via singleflight so 10s UI polling never floods the metrics store.
+func (s *service) cachedClusterHealthTelemetry(
+	ctx context.Context,
+	orgID valuer.UUID,
+	clusters []collectorfleettypes.CollectorCluster,
+	instances []collectorfleettypes.CollectorInstance,
+) map[string]*collectorfleettypes.HealthTelemetryInput {
+	s.mu.RLock()
+	q := s.querier
+	entry, ok := s.healthCache[orgID.StringValue()]
+	s.mu.RUnlock()
+	if q == nil {
+		return nil
+	}
+	now := s.now()
+	if ok && now.Sub(entry.fetchedAt) < healthTelemetryCacheTTL {
+		return entry.data
+	}
+
+	val, _, _ := s.healthGroup.Do(orgID.StringValue(), func() (any, error) {
+		s.mu.RLock()
+		cached, hit := s.healthCache[orgID.StringValue()]
+		s.mu.RUnlock()
+		if hit && s.now().Sub(cached.fetchedAt) < healthTelemetryCacheTTL {
+			return cached.data, nil
+		}
+		allClusters := clusters
+		allInstances := instances
+		if len(allClusters) == 0 {
+			var err error
+			allClusters, err = s.store.ListClusters(ctx, orgID)
+			if err != nil || len(allClusters) == 0 {
+				return map[string]*collectorfleettypes.HealthTelemetryInput(nil), nil
+			}
+			ids := make([]valuer.UUID, len(allClusters))
+			for i, c := range allClusters {
+				ids[i] = c.ID
+			}
+			allInstances, err = s.store.ListInstancesByClusters(ctx, ids)
+			if err != nil {
+				return map[string]*collectorfleettypes.HealthTelemetryInput(nil), nil
+			}
+		}
+		data := s.clusterHealthTelemetry(ctx, orgID, allClusters, allInstances)
+		if data != nil {
+			s.mu.Lock()
+			if s.healthCache == nil {
+				s.healthCache = make(map[string]cachedHealthTelemetry)
+			}
+			s.healthCache[orgID.StringValue()] = cachedHealthTelemetry{fetchedAt: s.now(), data: data}
+			s.mu.Unlock()
+		}
+		return data, nil
+	})
+	if res, ok := val.(map[string]*collectorfleettypes.HealthTelemetryInput); ok {
+		return res
+	}
+	return nil
+}
+
+// clusterHealthTelemetry fetches last-hour exporter delivery and per-exporter peak queue
+// utilization per cluster so ComputeClusterHealth reflects real destination drops and saturation.
+func (s *service) clusterHealthTelemetry(
+	ctx context.Context,
+	orgID valuer.UUID,
+	clusters []collectorfleettypes.CollectorCluster,
+	instances []collectorfleettypes.CollectorInstance,
+) map[string]*collectorfleettypes.HealthTelemetryInput {
+	s.mu.RLock()
+	q := s.querier
+	s.mu.RUnlock()
+	if q == nil || len(instances) == 0 {
+		return nil
+	}
+	now := s.now()
+	since := now.Add(-time.Hour)
+	var uids []string
+	uidSeen := map[string]bool{}
+	clustersByUID := map[string][]string{}
+	clusterIDByName := map[string]string{}
+	for _, c := range clusters {
+		clusterIDByName[c.Name] = c.ID.StringValue()
+	}
+	for _, inst := range instances {
+		if !inst.LastSeenAt.After(since) {
+			continue
+		}
+		cid := inst.ClusterID.StringValue()
+		if !uidSeen[inst.InstanceUID] {
+			if len(uids) >= maxTelemetryCollectors {
+				continue
+			}
+			uidSeen[inst.InstanceUID] = true
+			uids = append(uids, inst.InstanceUID)
+		}
+		clustersByUID[inst.InstanceUID] = append(clustersByUID[inst.InstanceUID], cid)
+	}
+	if len(uids) == 0 {
+		return nil
+	}
+
+	hCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	selector := strconv.Quote(instanceLabel) + "=~" + strconv.Quote(strings.Join(uids, "|"))
+	by := strconv.Quote(instanceLabel) + `, "k8s.cluster.name", exporter`
+	type scopedValue struct {
+		uid      string
+		cluster  string
+		exporter string
+		value    float64
+		points   []collectorfleettypes.UsagePoint
+	}
+	values := map[string][]scopedValue{}
+	var mu sync.Mutex
+	group, groupCtx := errgroup.WithContext(hCtx)
+	group.SetLimit(telemetryQueries)
+	read := func(key, expr string, start time.Time, withPoints bool) {
+		group.Go(func() error {
+			series, err := runPromQuery(groupCtx, q, orgID, uint64(start.UnixMilli()), uint64(now.UnixMilli()), expr)
+			if err != nil {
+				return err
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			for _, ts := range series {
+				uid := labelValue(ts.Labels, instanceLabel)
+				cname := labelValue(ts.Labels, "k8s.cluster.name")
+				exp := labelValue(ts.Labels, "exporter")
+				val, _, ok := latestValidPoint(ts)
+				if !ok && !withPoints {
+					continue
+				}
+				var pts []collectorfleettypes.UsagePoint
+				if withPoints {
+					for _, p := range ts.Values {
+						if p != nil && !math.IsNaN(p.Value) {
+							pts = append(pts, collectorfleettypes.UsagePoint{At: time.UnixMilli(p.Timestamp).UTC(), Value: p.Value})
+						}
+					}
+					if len(pts) == 0 {
+						continue
+					}
+				}
+				values[key] = append(values[key], scopedValue{uid: uid, cluster: cname, exporter: exp, value: val, points: pts})
+			}
+			return nil
+		})
+	}
+	recent := now.Add(-2 * time.Minute)
+	for _, signal := range telemetrySignals {
+		unit := telemetryUnits[signal]
+		read("sent "+signal, fmt.Sprintf("sum by (%s) (increase(otelcol_exporter_sent_%s{%s}[1h]))", by, unit, selector), recent, false)
+		read("failed "+signal, fmt.Sprintf("sum by (%s) (increase(otelcol_exporter_send_failed_%s{%s}[1h]))", by, unit, selector), recent, false)
+	}
+	// Read full 1h window per exporter so a single saturated exporter or earlier peak is never diluted.
+	read("queue", fmt.Sprintf("sum by (%s) (otelcol_exporter_queue_size{%s})", by, selector), since, true)
+	read("capacity", fmt.Sprintf("sum by (%s) (otelcol_exporter_queue_capacity{%s})", by, selector), since, true)
+	if err := group.Wait(); err != nil {
+		s.logger.Errorf(ctx, "failed to load cluster health telemetry: %v", err)
+		return nil
+	}
+
+	resolveCluster := func(uid, clusterName string) string {
+		if clusterName != "" {
+			if cid, ok := clusterIDByName[clusterName]; ok && slices.Contains(clustersByUID[uid], cid) {
+				return cid
+			}
+		}
+		if list := clustersByUID[uid]; len(list) == 1 {
+			return list[0]
+		}
+		return ""
+	}
+
+	out := map[string]*collectorfleettypes.HealthTelemetryInput{}
+	ensure := func(cid string) *collectorfleettypes.HealthTelemetryInput {
+		entry := out[cid]
+		if entry == nil {
+			entry = &collectorfleettypes.HealthTelemetryInput{}
+			out[cid] = entry
+		}
+		return entry
+	}
+
+	type expKey struct{ cid, uid, exporter string }
+	queueSeries := map[expKey][]collectorfleettypes.UsagePoint{}
+	capSeries := map[expKey]map[time.Time]float64{}
+	for _, v := range values["queue"] {
+		cid := resolveCluster(v.uid, v.cluster)
+		if cid == "" {
+			continue
+		}
+		ensure(cid).HasData = true
+		k := expKey{cid, v.uid, v.exporter}
+		queueSeries[k] = append(queueSeries[k], v.points...)
+	}
+	for _, v := range values["capacity"] {
+		cid := resolveCluster(v.uid, v.cluster)
+		if cid == "" {
+			continue
+		}
+		ensure(cid).HasData = true
+		k := expKey{cid, v.uid, v.exporter}
+		if capSeries[k] == nil {
+			capSeries[k] = map[time.Time]float64{}
+		}
+		for _, p := range v.points {
+			capSeries[k][p.At] = p.Value
+		}
+	}
+	for k, pts := range queueSeries {
+		caps := capSeries[k]
+		if len(caps) == 0 {
+			continue
+		}
+		entry := ensure(k.cid)
+		for _, p := range pts {
+			if c := caps[p.At]; c > 0 {
+				if pct := (p.Value / c) * 100; pct > entry.QueuePeakPercent {
+					entry.QueuePeakPercent = pct
+				}
+			}
+		}
+	}
+	for _, signal := range telemetrySignals {
+		for _, v := range values["sent "+signal] {
+			if isFinalExporter(v.exporter) {
+				if cid := resolveCluster(v.uid, v.cluster); cid != "" {
+					entry := ensure(cid)
+					entry.HasData = true
+					entry.Sent += v.value
+				}
+			}
+		}
+		for _, v := range values["failed "+signal] {
+			if isFinalExporter(v.exporter) {
+				if cid := resolveCluster(v.uid, v.cluster); cid != "" {
+					entry := ensure(cid)
+					entry.HasData = true
+					entry.Failed += v.value
+				}
+			}
+		}
+	}
+	return out
 }

@@ -45,6 +45,7 @@ interface StepListProps {
 	preview: UsePipelinePreviewReturn;
 	window: SourceStatusWindow;
 	known: KnownField[];
+	isSnapshot?: boolean;
 }
 
 /** The steps from top to bottom, with the data that is left after each. */
@@ -54,6 +55,7 @@ function StepList({
 	preview: { result, stepIds, isOutdated },
 	window,
 	known,
+	isSnapshot = false,
 }: StepListProps): JSX.Element {
 	const { values, drafts, openId, open, add, changeStep, remove, move } = draft;
 	const ids = useMemo(() => drafts.map(({ id }) => id), [drafts]);
@@ -94,103 +96,121 @@ function StepList({
 
 	return (
 		<div className={cx(isOutdated && styles.isOutdated)} data-testid="steps">
-			<div className={styles.stepRow}>
-				<span className={styles.edge}>{`Arrive in ${window}`}</span>
-				<FlowBar total={total} left={total} />
-				<span className={styles.count} data-testid="steps-arrived">
-					{result ? formatCount(total) : ''}
-				</span>
-			</div>
-			<DndContext
-				sensors={sensors}
-				collisionDetection={closestCenter}
-				modifiers={MODIFIERS}
-				onDragEnd={handleDragEnd}
-			>
-				<SortableContext items={ids} strategy={verticalListSortingStrategy}>
-					{drafts.map((item, index) => {
-						const { id, step } = item;
-						return (
-							<StepRow
-								key={id}
-								signal={signal}
-								draft={item}
-								number={index + 1}
-								filter={values.filter}
-								count={counts.find((count) => stepIds[count.step - 1] === id)}
-								total={total}
-								isOpen={openId === id}
-								onToggle={(): void => open(openId === id ? null : id)}
-							>
-								<StepForm
-									signal={signal}
-									step={step}
-									change={(patch): void => changeStep(id, patch)}
-									suggestions={suggestions}
-									testId={`step-${index + 1}`}
-								/>
-								<div className={styles.formActions}>
-									<Button
-										variant="outlined"
-										color="secondary"
-										size="sm"
-										onClick={(): void => open(null)}
-										testId={`step-${index + 1}-done`}
-									>
-										Done
-									</Button>
-									<Button
-										variant="ghost"
-										color="secondary"
-										size="sm"
-										onClick={(): void => changeStep(id, { disabled: !step.disabled })}
-										testId={`step-${index + 1}-off`}
-									>
-										{step.disabled ? 'Turn on' : 'Turn off'}
-									</Button>
-									<Button
-										variant="ghost"
-										color="secondary"
-										size="sm"
-										onClick={(): void => add([step], index + 1)}
-										testId={`step-${index + 1}-copy`}
-									>
-										Duplicate
-									</Button>
-									<Button
-										variant="link"
-										color="danger"
-										size="sm"
-										onClick={(): void => remove(id)}
-										testId={`step-${index + 1}-delete`}
-									>
-										Delete
-									</Button>
-								</div>
-							</StepRow>
-						);
-					})}
-				</SortableContext>
-			</DndContext>
-			<div className={styles.stepRow}>
-				<span className={styles.edge}>
-					<AddStep signal={signal} onAdd={handleAdd} />
-				</span>
-				<FlowBar total={total} left={left} />
-				<span />
-			</div>
-			<div className={styles.stepRow}>
-				<span className={styles.edge}>
-					<span className={styles.edgeTotal}>After this pipeline</span>
-					<span data-testid="steps-reduction">
-						{result && (percent > 0 ? `${percent}% fewer ${UNITS[signal]}` : '')}
+			{drafts.length === 0 ? (
+				<div className={styles.emptyFlow}>
+					<span className={styles.edge}>
+						<span className={styles.edgeTotal}>
+							{isSnapshot ? 'Snapshot records' : `Arrive in ${window}`}
+						</span>
+						<span data-testid="steps-arrived">
+							{result ? `${formatCount(total)} ${UNITS[signal]}` : ''}
+						</span>
 					</span>
-				</span>
-				<FlowBar total={total} left={left} />
-				<span className={styles.count} data-testid="steps-left">
-					{result ? formatCount(left) : ''}
-				</span>
-			</div>
+					<AddStep signal={signal} onAdd={handleAdd} />
+				</div>
+			) : (
+				<>
+					<div className={styles.stepRow}>
+						<span className={styles.edge}>
+							{isSnapshot ? 'Snapshot records' : `Arrive in ${window}`}
+						</span>
+						<FlowBar total={total} left={total} />
+						<span className={styles.count} data-testid="steps-arrived">
+							{result ? formatCount(total) : ''}
+						</span>
+					</div>
+					<DndContext
+						sensors={sensors}
+						collisionDetection={closestCenter}
+						modifiers={MODIFIERS}
+						onDragEnd={handleDragEnd}
+					>
+						<SortableContext items={ids} strategy={verticalListSortingStrategy}>
+							{drafts.map((item, index) => {
+								const { id, step } = item;
+								return (
+									<StepRow
+										key={id}
+										signal={signal}
+										draft={item}
+										number={index + 1}
+										filter={values.filter}
+										count={counts.find((count) => stepIds[count.step - 1] === id)}
+										total={total}
+										isOpen={openId === id}
+										onToggle={(): void => open(openId === id ? null : id)}
+									>
+										<StepForm
+											signal={signal}
+											step={step}
+											change={(patch): void => changeStep(id, patch)}
+											suggestions={suggestions}
+											testId={`step-${index + 1}`}
+										/>
+										<div className={styles.formActions}>
+											<Button
+												variant="outlined"
+												color="secondary"
+												size="sm"
+												onClick={(): void => open(null)}
+												testId={`step-${index + 1}-done`}
+											>
+												Done
+											</Button>
+											<Button
+												variant="ghost"
+												color="secondary"
+												size="sm"
+												onClick={(): void => changeStep(id, { disabled: !step.disabled })}
+												testId={`step-${index + 1}-off`}
+											>
+												{step.disabled ? 'Turn on' : 'Turn off'}
+											</Button>
+											<Button
+												variant="ghost"
+												color="secondary"
+												size="sm"
+												onClick={(): void => add([step], index + 1)}
+												testId={`step-${index + 1}-copy`}
+											>
+												Duplicate
+											</Button>
+											<Button
+												variant="link"
+												color="danger"
+												size="sm"
+												onClick={(): void => remove(id)}
+												testId={`step-${index + 1}-delete`}
+											>
+												Delete
+											</Button>
+										</div>
+									</StepRow>
+								);
+							})}
+						</SortableContext>
+					</DndContext>
+					<div className={styles.stepRow}>
+						<span className={styles.edge}>
+							<AddStep signal={signal} onAdd={handleAdd} />
+						</span>
+						<FlowBar total={total} left={left} />
+						<span />
+					</div>
+					<div className={styles.stepRow}>
+						<span className={styles.edge}>
+							<span className={styles.edgeTotal}>After this pipeline</span>
+							<span data-testid="steps-reduction">
+								{result && (percent > 0 ? `${percent}% fewer ${UNITS[signal]}` : '')}
+							</span>
+						</span>
+						<FlowBar total={total} left={left} />
+						<span className={styles.count} data-testid="steps-left">
+							{result ? formatCount(left) : ''}
+						</span>
+					</div>
+				</>
+			)}
 		</div>
 	);
 }

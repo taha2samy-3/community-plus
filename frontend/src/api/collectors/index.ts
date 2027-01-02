@@ -27,6 +27,11 @@ export interface CollectorInstance {
 	configError: string;
 	effectiveYaml?: string;
 	details: CollectorDetails;
+	labels?: Record<string, string>;
+	ephemeral?: boolean;
+	drifted?: boolean;
+	incompatible?: boolean;
+	missingComponents?: string[];
 	firstSeenAt: string;
 }
 
@@ -45,6 +50,58 @@ export interface CollectorDetails {
 	readOnly?: boolean;
 }
 
+export type HealthState = 'healthy' | 'warning' | 'error' | 'unknown';
+
+export interface HealthOptions {
+	warnDisconnectedPercent?: number;
+	warnRolloutPending?: boolean;
+}
+
+export interface HealthReason {
+	component: string;
+	state: HealthState;
+	message: string;
+}
+
+export interface ClusterHealth {
+	state: HealthState;
+	destinationState: HealthState;
+	dropRatePercent?: number;
+	queuePeakPercent?: number;
+	reasons: HealthReason[];
+}
+
+export interface RolloutStage {
+	name: string;
+	labels: Record<string, string>;
+}
+
+export interface RolloutOptions {
+	maxErrors?: number;
+	stages?: RolloutStage[];
+}
+
+export interface StageStatus {
+	name: string;
+	total: number;
+	applied: number;
+	failed: number;
+	waiting: number;
+	active: boolean;
+	completed: boolean;
+}
+
+export interface ClusterOptionsPayload {
+	healthOptions: HealthOptions;
+	rolloutOptions: RolloutOptions;
+}
+
+export interface RestorePreflightResponse {
+	ok: boolean;
+	version: number;
+	missingSecrets: string[];
+}
+
 /** How far the newest version is. Collectors get it in rounds. */
 export interface ClusterRollout {
 	total: number;
@@ -52,6 +109,11 @@ export interface ClusterRollout {
 	failed: number;
 	waiting: number;
 	stopped: boolean;
+	paused?: boolean;
+	aborted?: boolean;
+	maxErrors?: number;
+	currentStage?: number;
+	stages?: StageStatus[];
 }
 
 export interface CollectorCluster {
@@ -69,6 +131,10 @@ export interface CollectorCluster {
 	configState: ConfigVersionState | '';
 	rollout?: ClusterRollout;
 	unappliedChanges: boolean;
+	health?: ClusterHealth;
+	healthOptions?: HealthOptions;
+	rolloutOptions?: RolloutOptions;
+	prevTokenExpiresAt?: string;
 	createdAt: string;
 	updatedAt: string;
 }
@@ -217,6 +283,7 @@ export interface UsagePoint {
 
 export interface CollectorUsage {
 	instanceUid: string;
+	clusterId?: string;
 	/** In cores. */
 	cpu: number;
 	memoryBytes: number;
@@ -330,10 +397,55 @@ export const updateCluster = async (
 ): Promise<CollectorCluster> =>
 	unwrap(await axios.put(`/collectors/clusters/${id}`, input));
 
+export const updateClusterOptions = async (
+	id: string,
+	payload: ClusterOptionsPayload,
+): Promise<CollectorCluster> =>
+	unwrap(await axios.put(`/collectors/clusters/${id}/options`, payload));
+
 export const rotateClusterToken = async (
 	id: string,
+	graceHours?: number,
 ): Promise<CollectorClusterWithToken> =>
-	unwrap(await axios.post(`/collectors/clusters/${id}/token`));
+	unwrap(
+		await axios.post(
+			`/collectors/clusters/${id}/token`,
+			graceHours && graceHours > 0 ? { graceHours } : {},
+		),
+	);
+
+export const restartCollector = async (
+	clusterId: string,
+	uid: string,
+): Promise<void> => {
+	await axios.post(
+		`/collectors/clusters/${clusterId}/collectors/${encodeURIComponent(uid)}/restart`,
+	);
+};
+
+export const checkRestorePreflight = async (
+	clusterId: string,
+	version: number,
+): Promise<RestorePreflightResponse> =>
+	unwrap(
+		await axios.get(
+			`/collectors/clusters/${clusterId}/versions/${version}/preflight`,
+		),
+	);
+
+export const pauseRollout = async (id: string): Promise<CollectorCluster> =>
+	unwrap(await axios.post(`/collectors/clusters/${id}/rollout/pause`));
+
+export const resumeRollout = async (id: string): Promise<CollectorCluster> =>
+	unwrap(await axios.post(`/collectors/clusters/${id}/rollout/resume`));
+
+export const continueRolloutStage = async (
+	id: string,
+): Promise<CollectorCluster> =>
+	unwrap(await axios.post(`/collectors/clusters/${id}/rollout/continue`));
+
+export const abortRollout = async (id: string): Promise<CollectorCluster> =>
+	unwrap(await axios.post(`/collectors/clusters/${id}/rollout/abort`));
 
 export const deleteCluster = async (id: string): Promise<void> => {
 	await axios.delete(`/collectors/clusters/${id}`);

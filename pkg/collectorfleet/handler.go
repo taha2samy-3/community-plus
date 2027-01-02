@@ -49,13 +49,20 @@ type Handler interface {
 	CreateCluster(http.ResponseWriter, *http.Request)
 	GetCluster(http.ResponseWriter, *http.Request)
 	UpdateCluster(http.ResponseWriter, *http.Request)
+	UpdateClusterOptions(http.ResponseWriter, *http.Request)
 	DeleteCluster(http.ResponseWriter, *http.Request)
 	DeleteCollectorInstance(http.ResponseWriter, *http.Request)
+	RestartCollector(http.ResponseWriter, *http.Request)
 	RotateClusterToken(http.ResponseWriter, *http.Request)
 	ApplyClusterConfig(http.ResponseWriter, *http.Request)
 	ListClusterVersions(http.ResponseWriter, *http.Request)
 	GetClusterChanges(http.ResponseWriter, *http.Request)
+	CheckRestorePreflight(http.ResponseWriter, *http.Request)
 	CreateOrRestoreClusterVersion(http.ResponseWriter, *http.Request)
+	PauseRollout(http.ResponseWriter, *http.Request)
+	ResumeRollout(http.ResponseWriter, *http.Request)
+	ContinueRolloutStage(http.ResponseWriter, *http.Request)
+	AbortRollout(http.ResponseWriter, *http.Request)
 
 	ListSources(http.ResponseWriter, *http.Request)
 	GetSource(http.ResponseWriter, *http.Request)
@@ -238,7 +245,14 @@ func (h *handler) RotateClusterToken(rw http.ResponseWriter, r *http.Request) {
 		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryAccessControl, resourceCollectorCluster, mux.Vars(r)["id"], err)
 		return
 	}
-	rotated, err := h.service.RotateClusterToken(ctx, orgID, clusterID)
+	req := new(collectorfleettypes.RotateTokenRequest)
+	if r.Body != nil && r.ContentLength != 0 {
+		if err := binding.JSON.BindBody(r.Body, req); err != nil {
+			h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryAccessControl, resourceCollectorCluster, clusterID.StringValue(), err)
+			return
+		}
+	}
+	rotated, err := h.service.RotateClusterTokenWithGrace(ctx, orgID, clusterID, req.GraceHours)
 	if err != nil {
 		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryAccessControl, resourceCollectorCluster, clusterID.StringValue(), err)
 		return
@@ -246,6 +260,111 @@ func (h *handler) RotateClusterToken(rw http.ResponseWriter, r *http.Request) {
 	h.auditHTTP(r, http.StatusOK, coretypes.VerbUpdate, coretypes.ActionCategoryAccessControl, resourceCollectorCluster, clusterID.StringValue(), nil)
 	rw.Header().Set("Cache-Control", "no-store")
 	render.Success(rw, http.StatusOK, rotated)
+}
+
+func (h *handler) UpdateClusterOptions(rw http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	orgID, clusterID, err := orgAndClusterID(ctx, r)
+	if err != nil {
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, mux.Vars(r)["id"], err)
+		return
+	}
+	req := new(collectorfleettypes.ClusterOptionsPayload)
+	if err := binding.JSON.BindBody(r.Body, req); err != nil {
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, clusterID.StringValue(), err)
+		return
+	}
+	updated, err := h.service.UpdateClusterOptions(ctx, orgID, clusterID, req)
+	if err != nil {
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, clusterID.StringValue(), err)
+		return
+	}
+	h.auditHTTP(r, http.StatusOK, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, clusterID.StringValue(), nil)
+	render.Success(rw, http.StatusOK, updated)
+}
+
+func (h *handler) RestartCollector(rw http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	uid := mux.Vars(r)["uid"]
+	orgID, clusterID, err := orgAndClusterID(ctx, r)
+	if err != nil {
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, uid, err)
+		return
+	}
+	if uid == "" {
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, clusterID.StringValue(), errors.NewInvalidInputf(errors.CodeInvalidInput, "collector uid is required"))
+		return
+	}
+	if err := h.service.RestartCollector(ctx, orgID, clusterID, uid); err != nil {
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, uid, err)
+		return
+	}
+	h.auditHTTP(r, http.StatusAccepted, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, uid, nil)
+	render.Success(rw, http.StatusAccepted, map[string]string{"status": "restart_requested"})
+}
+
+func (h *handler) CheckRestorePreflight(rw http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	orgID, clusterID, err := orgAndClusterID(ctx, r)
+	if err != nil {
+		render.Error(rw, err)
+		return
+	}
+	version, err := strconv.Atoi(mux.Vars(r)["version"])
+	if err != nil || version < 1 {
+		render.Error(rw, errors.NewInvalidInputf(errors.CodeInvalidInput, "version must be a number from 1"))
+		return
+	}
+	res, err := h.service.CheckRestorePreflight(ctx, orgID, clusterID, version)
+	if err != nil {
+		render.Error(rw, err)
+		return
+	}
+	render.Success(rw, http.StatusOK, res)
+}
+
+func (h *handler) PauseRollout(rw http.ResponseWriter, r *http.Request) {
+	h.handleRolloutAction(rw, r, h.service.PauseRollout)
+}
+
+func (h *handler) ResumeRollout(rw http.ResponseWriter, r *http.Request) {
+	h.handleRolloutAction(rw, r, h.service.ResumeRollout)
+}
+
+func (h *handler) ContinueRolloutStage(rw http.ResponseWriter, r *http.Request) {
+	h.handleRolloutAction(rw, r, h.service.ContinueRolloutStage)
+}
+
+func (h *handler) AbortRollout(rw http.ResponseWriter, r *http.Request) {
+	h.handleRolloutAction(rw, r, h.service.AbortRollout)
+}
+
+func (h *handler) handleRolloutAction(
+	rw http.ResponseWriter,
+	r *http.Request,
+	fn func(ctx context.Context, orgID, clusterID valuer.UUID) (*collectorfleettypes.GettableCluster, error),
+) {
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+
+	orgID, clusterID, err := orgAndClusterID(ctx, r)
+	if err != nil {
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, mux.Vars(r)["id"], err)
+		return
+	}
+	updated, err := fn(ctx, orgID, clusterID)
+	if err != nil {
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, clusterID.StringValue(), err)
+		return
+	}
+	h.auditHTTP(r, http.StatusOK, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, clusterID.StringValue(), nil)
+	render.Success(rw, http.StatusOK, updated)
 }
 
 func (h *handler) ApplyClusterConfig(rw http.ResponseWriter, r *http.Request) {
