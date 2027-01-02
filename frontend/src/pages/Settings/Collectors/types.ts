@@ -2,10 +2,14 @@ import type {
 	CollectorCluster,
 	CollectorSource,
 	ImportSettingsResult,
+	KubernetesSDRole,
+	MetricRelabelRule,
 	PrometheusAuthKind,
 	SourceClusterOverride,
 	SourceKind,
 	SourceSpec,
+	SQLMetricQuery,
+	SQLQueryDriver,
 } from 'api/collectors';
 
 import type { COLLECTORS_TABS } from './constants';
@@ -48,9 +52,13 @@ export interface SourceFormValues {
 	databases: string;
 	excludeDatabases: string;
 	discoveryMode: 'static' | 'kubernetes_pods';
+	k8sRole: KubernetesSDRole;
+	k8sAnnotationScrape: boolean;
 	podNamespaces: string;
 	podSelector: string;
 	podPort: string;
+	sampleLimit: string;
+	metricRelabelConfigs: MetricRelabelRule[];
 	paths: string;
 	excludePaths: string;
 	lineStart: string;
@@ -58,6 +66,18 @@ export interface SourceFormValues {
 	namespaces: string;
 	excludeNamespaces: string;
 	channels: string;
+	units: string;
+	priority: string;
+	listenAddress: string;
+	transport: 'udp' | 'tcp';
+	syslogProtocol: 'rfc5424' | 'rfc3164';
+	sqlDriver: SQLQueryDriver;
+	sqlDatabase: string;
+	sqlQueries: SQLMetricQuery[];
+	scrapers: string[];
+	protocolVersion: string;
+	dockerEndpoint: string;
+	excludedImages: string;
 	clusterIds: string[];
 	clusterOverrides: Record<string, SourceClusterOverride>;
 }

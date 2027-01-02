@@ -3094,6 +3094,8 @@ components:
           type: boolean
         role:
           type: string
+        runtime:
+          type: string
       type: object
     CollectorfleettypesCollectorTelemetry:
       properties:
@@ -3666,6 +3668,8 @@ components:
       type: object
     CollectorfleettypesKubernetesPodDiscovery:
       properties:
+        annotationScrape:
+          type: boolean
         labelSelector:
           type: string
         namespaces:
@@ -3673,6 +3677,23 @@ components:
             type: string
           type: array
         port:
+          type: string
+        role:
+          type: string
+      type: object
+    CollectorfleettypesMetricRelabelRule:
+      properties:
+        action:
+          type: string
+        regex:
+          type: string
+        replacement:
+          type: string
+        sourceLabels:
+          items:
+            type: string
+          type: array
+        targetLabel:
           type: string
       type: object
     CollectorfleettypesMissingCluster:
@@ -4295,6 +4316,21 @@ components:
         signal:
           type: string
       type: object
+    CollectorfleettypesSQLMetricQuery:
+      properties:
+        attributeColumns:
+          items:
+            type: string
+          type: array
+        metricName:
+          type: string
+        sql:
+          type: string
+        valueColumn:
+          type: string
+        valueType:
+          type: string
+      type: object
     CollectorfleettypesSampleMetricPoint:
       properties:
         cluster:
@@ -4431,6 +4467,8 @@ components:
           items:
             type: string
           type: array
+        dockerEndpoint:
+          type: string
         excludeDatabases:
           items:
             type: string
@@ -4440,6 +4478,10 @@ components:
             type: string
           type: array
         excludePaths:
+          items:
+            type: string
+          type: array
+        excludedImages:
           items:
             type: string
           type: array
@@ -4457,6 +4499,12 @@ components:
           type: object
         lineStart:
           type: string
+        listenAddress:
+          type: string
+        metricRelabelConfigs:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesMetricRelabelRule'
+          type: array
         metricsPath:
           type: string
         namespaces:
@@ -4467,13 +4515,33 @@ components:
           items:
             type: string
           type: array
+        priority:
+          type: string
+        protocolVersion:
+          type: string
+        sampleLimit:
+          type: integer
         scheme:
           type: string
         scrapeInterval:
           type: string
         scrapeTimeout:
           type: string
+        scrapers:
+          items:
+            type: string
+          type: array
         secretName:
+          type: string
+        sqlDatabase:
+          type: string
+        sqlDriver:
+          type: string
+        sqlQueries:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesSQLMetricQuery'
+          type: array
+        syslogProtocol:
           type: string
         targetLabels:
           additionalProperties:
@@ -4489,6 +4557,12 @@ components:
           type: boolean
         tokenUrl:
           type: string
+        transport:
+          type: string
+        units:
+          items:
+            type: string
+          type: array
         username:
           type: string
       type: object
@@ -4597,6 +4671,82 @@ components:
           type: number
         step:
           type: integer
+      type: object
+    CollectorfleettypesSupportBundle:
+      properties:
+        cluster:
+          $ref: '#/components/schemas/CollectorfleettypesGettableCluster'
+        collectors:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesGettableCollectorInstance'
+          nullable: true
+          type: array
+        generatedAt:
+          format: date-time
+          type: string
+        pipelines:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesGettablePipeline'
+          nullable: true
+          type: array
+        schemaVersion:
+          type: integer
+        secrets:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesSupportBundleSecret'
+          nullable: true
+          type: array
+        sources:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesGettableSource'
+          nullable: true
+          type: array
+        versions:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesSupportBundleVersion'
+          nullable: true
+          type: array
+      type: object
+    CollectorfleettypesSupportBundleSecret:
+      properties:
+        deployedBy:
+          items:
+            type: string
+          type: array
+        fileName:
+          type: string
+        filePath:
+          type: string
+        hasValue:
+          type: boolean
+        kind:
+          type: string
+        name:
+          type: string
+        usedBy:
+          items:
+            type: string
+          type: array
+      type: object
+    CollectorfleettypesSupportBundleVersion:
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        createdBy:
+          type: string
+        hash:
+          type: string
+        roleYaml:
+          additionalProperties:
+            type: string
+          type: object
+        state:
+          type: string
+        version:
+          type: integer
+        yaml:
+          type: string
       type: object
     CollectorfleettypesTargetScrapeStatus:
       properties:
@@ -18702,6 +18852,70 @@ paths:
       security:
       - tokenizer: []
       summary: Resume paused rollout
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/clusters/{id}/support-bundle:
+    get:
+      deprecated: false
+      description: Returns a redacted diagnostic bundle for a cluster including collector
+        status, sources, pipelines, recent versions, and secret references without
+        secret values or headers.
+      operationId: GetCollectorClusterSupportBundle
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesSupportBundle'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Download redacted collector cluster support bundle
       tags:
       - collectors
       x-signoz-stability: alpha

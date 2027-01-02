@@ -614,6 +614,7 @@ func New(
 		factory.NewNamedService(factory.MustNewName("ruler"), rulerInstance),
 		factory.NewNamedService(factory.MustNewName("systemdashboard"), impldashboard.NewService(providerSettings, dashboard, orgGetter)),
 		factory.NewNamedService(factory.MustNewName("spanmappergroup"), implspanmapper.NewService(providerSettings, spanMapperModule, orgGetter)),
+		factory.NewNamedService(factory.MustNewName("collectorfleet"), modules.CollectorFleet),
 	)
 	if err != nil {
 		return nil, err

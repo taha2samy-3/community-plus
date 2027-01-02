@@ -84,7 +84,7 @@ metadata:
   name: signoz-collector-cluster
 rules:
   - apiGroups: [""]
-    resources: [events, namespaces/status, nodes/spec, persistentvolumeclaims, persistentvolumes, pods/status, replicationcontrollers, replicationcontrollers/status, resourcequotas, services]
+    resources: [endpoints, events, namespaces/status, nodes/spec, persistentvolumeclaims, persistentvolumes, pods/status, replicationcontrollers, replicationcontrollers/status, resourcequotas, services]
     verbs: [get, list, watch]
   - apiGroups: [events.k8s.io]
     resources: [events]
@@ -122,6 +122,18 @@ spec:
   selector: {app: signoz-collector-gateway}
   ports:
     - {name: traces, port: 4319}
+{{- if gt .SyslogPort 0}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: signoz-collector-syslog
+  namespace: {{.Namespace}}
+spec:
+  selector: {app: signoz-collector-cluster}
+  ports:
+    - {name: syslog, port: {{.SyslogPort}}, targetPort: {{.SyslogPort}}, protocol: {{.SyslogK8sProtocol}}}
+{{- end}}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -161,6 +173,7 @@ metadata:
   namespace: {{.Namespace}}
 spec:
   # Two copies would read everything twice.
+  # Note: If you enable a Syslog source, expose its port/protocol via a dedicated Service targeting app: signoz-collector-cluster.
   replicas: 1
   strategy: {type: Recreate}
   selector: {matchLabels: {app: signoz-collector-cluster}}
@@ -176,6 +189,9 @@ spec:
           env:
             - {name: SIGNOZ_COLLECTOR_ROLE, value: cluster}
 {{- template "env"}}
+{{- if gt .SyslogPort 0}}
+          ports: [{containerPort: {{.SyslogPort}}, protocol: {{.SyslogK8sProtocol}}}]
+{{- end}}
           resources: {requests: {cpu: 50m, memory: 192Mi}, limits: {memory: 768Mi}}
           volumeMounts:
             - {name: state, mountPath: /var/lib/otelcol/supervisor}

@@ -48,6 +48,7 @@ type Handler interface {
 	ListClusters(http.ResponseWriter, *http.Request)
 	CreateCluster(http.ResponseWriter, *http.Request)
 	GetCluster(http.ResponseWriter, *http.Request)
+	GetClusterSupportBundle(http.ResponseWriter, *http.Request)
 	UpdateCluster(http.ResponseWriter, *http.Request)
 	UpdateClusterOptions(http.ResponseWriter, *http.Request)
 	UpdateClusterDelivery(http.ResponseWriter, *http.Request)

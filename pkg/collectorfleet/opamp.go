@@ -253,7 +253,7 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 		reportedComponentsHash = hex.EncodeToString(ac.GetHash())
 	}
 	if details != nil {
-		session.setRole(collectorfleettypes.RoleVariant(details.Role, details.OS))
+		session.setRole(collectorfleettypes.RoleVariantForDetails(details))
 	}
 	heartbeat := InstanceHeartbeat{
 		ClusterID:               session.cluster.ID,
@@ -268,6 +268,7 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 		AvailableComponents:     available,
 		HasAvailableComponents:  hasAvailableComponents,
 		AvailableComponentsHash: reportedComponentsHash,
+		WSConnected:             !session.isHTTP,
 		SeenAt:                  s.now(),
 	}
 	if rcStatus := msg.GetRemoteConfigStatus(); rcStatus != nil && len(rcStatus.GetLastRemoteConfigHash()) > 0 {
@@ -549,7 +550,7 @@ func collectorDetails(msg *protobufs.AgentToServer, address string) *collectorfl
 		values[attribute.GetKey()] = text[:min(len(text), maxDetailLength)]
 	}
 	return &collectorfleettypes.CollectorDetails{
-		Role: values["signoz.collector.role"], Host: values["host.name"], OS: values["os.type"], OSDetails: values["os.description"],
+		Role: values["signoz.collector.role"], Runtime: values["signoz.collector.runtime"], Host: values["host.name"], OS: values["os.type"], OSDetails: values["os.description"],
 		Arch: values["host.arch"], Address: address, Distribution: values["service.name"], Node: values["k8s.node.name"], Pod: values["k8s.pod.name"],
 		ReadOnly: isReadOnly(msg),
 	}

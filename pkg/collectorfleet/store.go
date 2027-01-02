@@ -36,6 +36,12 @@ type Store interface {
 	MarkInstanceDisconnected(ctx context.Context, clusterID valuer.UUID, instanceUID string, at time.Time) error
 	DeleteExpiredEphemeralInstances(ctx context.Context, clusterID valuer.UUID, now time.Time, staleAfter time.Duration) error
 	DeleteInstance(ctx context.Context, clusterID valuer.UUID, instanceUID string) error
+	RequestInstanceRestart(ctx context.Context, clusterID valuer.UUID, instanceUID string, at time.Time) error
+	ClaimInstanceRestart(ctx context.Context, clusterID valuer.UUID, instanceUID string, now time.Time, claimTTL time.Duration) (*time.Time, bool, error)
+	CompleteInstanceRestart(ctx context.Context, clusterID valuer.UUID, instanceUID string, requestedAt time.Time) error
+	ReleaseInstanceRestartClaim(ctx context.Context, clusterID valuer.UUID, instanceUID string, claimedAt time.Time) error
+	ClaimRolloutOffers(ctx context.Context, clusterID valuer.UUID, candidateUIDs []string, now time.Time, staleAfter, offerTimeout time.Duration) ([]RolloutClaim, error)
+	ReleaseInstanceOffer(ctx context.Context, clusterID valuer.UUID, instanceUID, configHash string) error
 
 	CreateSource(ctx context.Context, source *collectorfleettypes.CollectorSource, clusterIDs []valuer.UUID) error
 	GetSource(ctx context.Context, orgID, id valuer.UUID) (*collectorfleettypes.CollectorSource, []valuer.UUID, error)
@@ -106,7 +112,15 @@ type InstanceHeartbeat struct {
 	AvailableComponents     []string
 	HasAvailableComponents  bool
 	AvailableComponentsHash string
+	WSConnected             bool
 	SeenAt                  time.Time
+}
+
+type RolloutClaim struct {
+	InstanceUID string
+	Variant     string
+	Version     *collectorfleettypes.CollectorConfigVersion
+	IsLatest    bool
 }
 
 const (
@@ -350,6 +364,7 @@ func (s *sqlStore) UpsertInstance(ctx context.Context, update InstanceHeartbeat)
 				AvailableComponentsHash: update.AvailableComponentsHash,
 				Labels:                  update.Labels,
 				Ephemeral:               collectorfleettypes.IsEphemeralLabel(update.Labels),
+				WSConnected:             update.WSConnected,
 			}
 			// Pods and containers that were replaced never come back under their old ID.
 			if _, err := db.NewDelete().Model((*collectorfleettypes.CollectorInstance)(nil)).
@@ -400,11 +415,12 @@ func (s *sqlStore) UpsertInstance(ctx context.Context, update InstanceHeartbeat)
 			existing.ConfigState = update.ConfigState
 			existing.ConfigError = update.ConfigError
 		}
+		existing.WSConnected = update.WSConnected
 		existing.LastSeenAt = update.SeenAt
 		existing.UpdatedAt = update.SeenAt
 		_, err = db.NewUpdate().
 			Model(existing).
-			Column("version", "state", "last_seen_at", "last_error", "config_hash", "config_state", "config_error", "details", "available_components", "available_components_hash", "labels", "ephemeral", "updated_at").
+			Column("version", "state", "last_seen_at", "last_error", "config_hash", "config_state", "config_error", "details", "available_components", "available_components_hash", "labels", "ephemeral", "ws_connected", "updated_at").
 			Where("id = ?", existing.ID).
 			Exec(txCtx)
 		return err
@@ -430,6 +446,7 @@ func (s *sqlStore) MarkInstanceDisconnected(ctx context.Context, clusterID value
 	_, err := s.sqlstore.BunDBCtx(ctx).NewUpdate().
 		Model((*collectorfleettypes.CollectorInstance)(nil)).
 		Set("state = ?", collectorfleettypes.StateDisconnected).
+		Set("ws_connected = ?", false).
 		Set("last_seen_at = ?", at).
 		Set("updated_at = ?", at).
 		Where("cluster_id = ?", clusterID).
@@ -453,6 +470,247 @@ func (s *sqlStore) DeleteInstance(ctx context.Context, clusterID valuer.UUID, in
 		return errors.NewNotFoundf(errors.CodeNotFound, "collector %q not found", instanceUID)
 	}
 	return nil
+}
+
+func (s *sqlStore) RequestInstanceRestart(ctx context.Context, clusterID valuer.UUID, instanceUID string, at time.Time) error {
+	res, err := s.sqlstore.BunDBCtx(ctx).NewUpdate().
+		Model((*collectorfleettypes.CollectorInstance)(nil)).
+		Set("restart_requested_at = ?", at).
+		Set("restart_claimed_at = NULL").
+		Set("updated_at = ?", at).
+		Where("cluster_id = ?", clusterID).
+		Where("instance_uid = ?", instanceUID).
+		Exec(ctx)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return errors.NewNotFoundf(errors.CodeNotFound, "collector %q not found", instanceUID)
+	}
+	return nil
+}
+
+func (s *sqlStore) ClaimInstanceRestart(ctx context.Context, clusterID valuer.UUID, instanceUID string, now time.Time, claimTTL time.Duration) (*time.Time, bool, error) {
+	var requestedAt *time.Time
+	claimed := false
+	err := s.RunInTx(ctx, func(txCtx context.Context) error {
+		db := s.sqlstore.BunDBCtx(txCtx)
+		inst := new(collectorfleettypes.CollectorInstance)
+		if err := db.NewSelect().
+			Model(inst).
+			Column("id", "restart_requested_at", "restart_claimed_at").
+			Where("cluster_id = ?", clusterID).
+			Where("instance_uid = ?", instanceUID).
+			Scan(txCtx); err != nil {
+			notFound := s.sqlstore.WrapNotFoundErrf(err, errors.CodeNotFound, "collector %q not found", instanceUID)
+			if errors.Ast(notFound, errors.TypeNotFound) {
+				return nil
+			}
+			return err
+		}
+		if inst.RestartRequestedAt == nil {
+			return nil
+		}
+		if inst.RestartClaimedAt != nil && now.Sub(*inst.RestartClaimedAt) < claimTTL {
+			return nil
+		}
+		if _, err := db.NewUpdate().
+			Model((*collectorfleettypes.CollectorInstance)(nil)).
+			Set("restart_claimed_at = ?", now).
+			Where("id = ?", inst.ID).
+			Exec(txCtx); err != nil {
+			return err
+		}
+		reqCopy := *inst.RestartRequestedAt
+		requestedAt = &reqCopy
+		claimed = true
+		return nil
+	})
+	return requestedAt, claimed, err
+}
+
+func (s *sqlStore) CompleteInstanceRestart(ctx context.Context, clusterID valuer.UUID, instanceUID string, requestedAt time.Time) error {
+	_, err := s.sqlstore.BunDBCtx(ctx).NewUpdate().
+		Model((*collectorfleettypes.CollectorInstance)(nil)).
+		Set("restart_requested_at = NULL").
+		Set("restart_claimed_at = NULL").
+		Where("cluster_id = ?", clusterID).
+		Where("instance_uid = ?", instanceUID).
+		Where("restart_requested_at IS NOT NULL").
+		Where("restart_requested_at <= ?", requestedAt).
+		Exec(ctx)
+	return err
+}
+
+func (s *sqlStore) ReleaseInstanceRestartClaim(ctx context.Context, clusterID valuer.UUID, instanceUID string, claimedAt time.Time) error {
+	_, err := s.sqlstore.BunDBCtx(ctx).NewUpdate().
+		Model((*collectorfleettypes.CollectorInstance)(nil)).
+		Set("restart_claimed_at = NULL").
+		Where("cluster_id = ?", clusterID).
+		Where("instance_uid = ?", instanceUID).
+		Where("restart_claimed_at IS NOT NULL").
+		Where("restart_claimed_at <= ?", claimedAt).
+		Exec(ctx)
+	return err
+}
+
+func (s *sqlStore) ClaimRolloutOffers(
+	ctx context.Context,
+	clusterID valuer.UUID,
+	candidateUIDs []string,
+	now time.Time,
+	staleAfter, offerTimeout time.Duration,
+) ([]RolloutClaim, error) {
+	if len(candidateUIDs) == 0 {
+		return nil, nil
+	}
+	var claims []RolloutClaim
+	err := s.RunInTx(ctx, func(txCtx context.Context) error {
+		db := s.sqlstore.BunDBCtx(txCtx)
+		latest := new(collectorfleettypes.CollectorConfigVersion)
+		if err := db.NewSelect().
+			Model(latest).
+			Where("cluster_id = ?", clusterID).
+			OrderExpr("version DESC").
+			Limit(1).
+			Scan(txCtx); err != nil {
+			notFound := s.sqlstore.WrapNotFoundErrf(err, errors.CodeNotFound, "no config version")
+			if errors.Ast(notFound, errors.TypeNotFound) {
+				return nil
+			}
+			return err
+		}
+
+		cluster := new(collectorfleettypes.CollectorCluster)
+		var opts collectorfleettypes.RolloutOptions
+		if err := db.NewSelect().Model(cluster).Where("id = ?", clusterID).Scan(txCtx); err == nil && cluster.RolloutOptions != nil {
+			opts = *cluster.RolloutOptions
+		}
+
+		var instances []collectorfleettypes.CollectorInstance
+		if err := db.NewSelect().
+			Model(&instances).
+			Where("cluster_id = ?", clusterID).
+			OrderExpr("last_seen_at DESC, instance_uid ASC").
+			Scan(txCtx); err != nil {
+			return err
+		}
+
+		byUID := make(map[string]collectorfleettypes.CollectorInstance, len(instances))
+		taken := 0
+		for _, inst := range instances {
+			byUID[inst.InstanceUID] = inst
+			if inst.IsReadOnly() || collectorfleettypes.EffectiveInstanceState(inst.State, inst.LastSeenAt, now, staleAfter) == collectorfleettypes.StateDisconnected {
+				continue
+			}
+			hash := latest.DeliveryHash(inst.RoleVariant())
+			inFlight := inst.OfferedConfigHash == hash && inst.OfferedConfigAt != nil && now.Sub(*inst.OfferedConfigAt) < offerTimeout
+			if inst.ConfigHash == hash || inFlight {
+				taken++
+			}
+		}
+
+		rollout := latest.RolloutWithOptions(instances, now, staleAfter, opts)
+		canRollout := !rollout.Paused && !rollout.Aborted && !rollout.ExceededMaxErrors()
+		roundLimit := collectorfleettypes.RoundSize(rollout.Applied)
+
+		var fallbackApplied *collectorfleettypes.CollectorConfigVersion
+		fallbackLoaded := false
+		loadFallback := func() (*collectorfleettypes.CollectorConfigVersion, error) {
+			if fallbackLoaded {
+				return fallbackApplied, nil
+			}
+			fallbackLoaded = true
+			ver := new(collectorfleettypes.CollectorConfigVersion)
+			if err := db.NewSelect().
+				Model(ver).
+				Where("cluster_id = ?", clusterID).
+				Where("state = ?", collectorfleettypes.VersionStateApplied).
+				OrderExpr("version DESC").
+				Limit(1).
+				Scan(txCtx); err != nil {
+				notFound := s.sqlstore.WrapNotFoundErrf(err, errors.CodeNotFound, "no applied config version")
+				if errors.Ast(notFound, errors.TypeNotFound) {
+					return nil, nil
+				}
+				return nil, err
+			}
+			fallbackApplied = ver
+			return fallbackApplied, nil
+		}
+
+		requiredByVariant := map[string][]string{}
+		for _, uid := range candidateUIDs {
+			self, ok := byUID[uid]
+			if !ok || self.IsReadOnly() {
+				continue
+			}
+			variant := self.RoleVariant()
+			latestHash := latest.DeliveryHash(variant)
+			if self.ConfigHash == latestHash {
+				continue
+			}
+			alreadyClaimedBySelf := self.OfferedConfigHash == latestHash && self.OfferedConfigAt != nil && now.Sub(*self.OfferedConfigAt) < offerTimeout
+			required, cached := requiredByVariant[variant]
+			if !cached {
+				required = collectorfleettypes.RequiredComponents(latest.Config(variant))
+				requiredByVariant[variant] = required
+			}
+			if len(collectorfleettypes.MissingComponents(required, self.AvailableComponents)) > 0 {
+				continue
+			}
+			inActiveStage := len(opts.Stages) == 0 || collectorfleettypes.StageIndexForInstance(opts.Stages, self) <= latest.CurrentStage
+			if canRollout && inActiveStage && (alreadyClaimedBySelf || taken < roundLimit) {
+				if _, err := db.NewUpdate().
+					Model((*collectorfleettypes.CollectorInstance)(nil)).
+					Set("offered_config_hash = ?", latestHash).
+					Set("offered_config_at = ?", now).
+					Where("id = ?", self.ID).
+					Exec(txCtx); err != nil {
+					return err
+				}
+				if !alreadyClaimedBySelf {
+					taken++
+				}
+				claims = append(claims, RolloutClaim{
+					InstanceUID: uid,
+					Variant:     variant,
+					Version:     latest,
+					IsLatest:    true,
+				})
+				continue
+			}
+			if self.ConfigHash != "" {
+				continue
+			}
+			applied, err := loadFallback()
+			if err != nil {
+				return err
+			}
+			if applied != nil {
+				claims = append(claims, RolloutClaim{
+					InstanceUID: uid,
+					Variant:     variant,
+					Version:     applied,
+					IsLatest:    false,
+				})
+			}
+		}
+		return nil
+	})
+	return claims, err
+}
+
+func (s *sqlStore) ReleaseInstanceOffer(ctx context.Context, clusterID valuer.UUID, instanceUID, configHash string) error {
+	_, err := s.sqlstore.BunDBCtx(ctx).NewUpdate().
+		Model((*collectorfleettypes.CollectorInstance)(nil)).
+		Set("offered_config_hash = ''").
+		Set("offered_config_at = NULL").
+		Where("cluster_id = ?", clusterID).
+		Where("instance_uid = ?", instanceUID).
+		Where("offered_config_hash = ?", configHash).
+		Exec(ctx)
+	return err
 }
 
 func (s *sqlStore) CreateSource(ctx context.Context, source *collectorfleettypes.CollectorSource, clusterIDs []valuer.UUID) error {

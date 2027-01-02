@@ -3,6 +3,7 @@ package collectorfleettypes
 import (
 	"cmp"
 	"maps"
+	"net"
 	"net/url"
 	"regexp"
 	"slices"
@@ -22,9 +23,16 @@ const (
 	SourceKindKubernetesEvents  = "kubernetes_events"
 	SourceKindKubernetesObjects = "kubernetes_cluster_metrics"
 	SourceKindHTTPCheck         = "http_check"
+	SourceKindJournald          = "journald"
+	SourceKindSyslog            = "syslog"
+	SourceKindSQLQuery          = "sql_query"
+	SourceKindKafkaMetrics      = "kafka_metrics"
+	SourceKindDockerStats       = "docker_stats"
+	SourceKindHAProxy           = "haproxy"
 
 	platformKubernetes = "kubernetes"
 	platformWindows    = "windows"
+	platformContainer  = "container"
 
 	storageExtension = "file_storage"
 )
@@ -171,6 +179,40 @@ var receiverKinds = map[string]receiverKind{
 	},
 	"nginx":  {receiver: "nginx", signal: PipelineSignalMetrics, runs: runsOnce, address: addressURL, config: webServer("/status")},
 	"apache": {receiver: "apache", signal: PipelineSignalMetrics, runs: runsOnce, address: addressURL, config: webServer("/server-status?auto")},
+	SourceKindJournald: {
+		receiver: "journald", signal: PipelineSignalLogs, runs: runsOnMachine,
+	},
+	SourceKindSyslog: {
+		receiver: "syslog", signal: PipelineSignalLogs, runs: runsOnce,
+	},
+	SourceKindSQLQuery: {
+		receiver: "sql_query", signal: PipelineSignalMetrics, runs: runsOnce, address: addressHost, login: loginPassword,
+	},
+	SourceKindKafkaMetrics: {
+		receiver: "kafka_metrics", signal: PipelineSignalMetrics, runs: runsOnce, address: addressHost,
+	},
+	SourceKindDockerStats: {
+		receiver: "docker_stats", signal: PipelineSignalMetrics, runs: runsOnMachine,
+	},
+	SourceKindHAProxy: {
+		receiver: "haproxy", signal: PipelineSignalMetrics, runs: runsOnce, address: addressURL,
+		config: func(spec SourceSpec, target, _ string) map[string]any {
+			cfg := webServer("/stats")(spec, target, "")
+			if spec.TLS || spec.CAFile != "" || spec.InsecureSkipVerify {
+				tlsCfg := map[string]any{}
+				if spec.CAFile != "" {
+					tlsCfg["ca_file"] = spec.CAFile
+				}
+				if spec.InsecureSkipVerify {
+					tlsCfg["insecure_skip_verify"] = true
+				}
+				if len(tlsCfg) > 0 {
+					cfg["tls"] = tlsCfg
+				}
+			}
+			return cfg
+		},
+	},
 }
 
 var (
@@ -214,7 +256,7 @@ func normalizeReceiver(kind string, spec SourceSpec) (SourceSpec, error) {
 		if out.Targets, err = cleanTargets(definition.address, spec.Targets); err != nil {
 			return SourceSpec{}, err
 		}
-		supportsTLS := definition.address == addressHost && kind != "memcached"
+		supportsTLS := (definition.address == addressHost && kind != "memcached") || kind == SourceKindHAProxy
 		if supportsTLS {
 			if ca := strings.TrimSpace(spec.CAFile); ca != "" {
 				if out.CAFile, err = ValidateSecretPath(ca); err != nil {
@@ -227,8 +269,12 @@ func normalizeReceiver(kind string, spec SourceSpec) (SourceSpec, error) {
 		if out.Labels, err = validateLabelsMap(spec.Labels); err != nil {
 			return SourceSpec{}, err
 		}
-		if out.TargetLabels, err = validateTargetLabels(spec.TargetLabels, out.Targets); err != nil {
-			return SourceSpec{}, err
+		if kind != SourceKindKafkaMetrics {
+			if out.TargetLabels, err = validateTargetLabels(spec.TargetLabels, out.Targets); err != nil {
+				return SourceSpec{}, err
+			}
+		} else if len(spec.TargetLabels) > 0 {
+			return SourceSpec{}, invalidSource("targetLabels is not supported for %s", kind)
 		}
 	}
 	if definition.login != "" {
@@ -280,6 +326,184 @@ func normalizeReceiver(kind string, spec SourceSpec) (SourceSpec, error) {
 		}
 		if len(out.Channels) == 0 {
 			out.Channels = []string{"Application", "System"}
+		}
+	case SourceKindJournald:
+		if out.Units, err = cleanNames(spec.Units, journalUnitPattern, "unit"); err != nil {
+			return SourceSpec{}, err
+		}
+		out.Priority = strings.ToLower(strings.TrimSpace(spec.Priority))
+		if out.Priority == "" {
+			out.Priority = "info"
+		}
+		switch out.Priority {
+		case "emerg", "alert", "crit", "err", "warning", "notice", "info", "debug":
+		default:
+			return SourceSpec{}, invalidSource("journald priority %q must be emerg, alert, crit, err, warning, notice, info, or debug", spec.Priority)
+		}
+		out.FromStart = spec.FromStart
+	case SourceKindSyslog:
+		addr := strings.TrimSpace(spec.ListenAddress)
+		if addr == "" || containsExpansion(addr) || strings.ContainsAny(addr, " \t\n\r") {
+			return SourceSpec{}, invalidSource("syslog listenAddress must be host:port (e.g. 0.0.0.0:54526)")
+		}
+		_, portStr, err := net.SplitHostPort(addr)
+		if err != nil || !isNumericPort(portStr) {
+			return SourceSpec{}, invalidSource("syslog listenAddress %q must be host:port with port 1-65535", addr)
+		}
+		out.ListenAddress = addr
+		out.Transport = strings.ToLower(strings.TrimSpace(spec.Transport))
+		if out.Transport == "" {
+			out.Transport = "udp"
+		}
+		if out.Transport != "udp" && out.Transport != "tcp" {
+			return SourceSpec{}, invalidSource("syslog transport must be udp or tcp")
+		}
+		out.SyslogProtocol = strings.ToLower(strings.TrimSpace(spec.SyslogProtocol))
+		if out.SyslogProtocol == "" {
+			out.SyslogProtocol = "rfc5424"
+		}
+		if out.SyslogProtocol != "rfc5424" && out.SyslogProtocol != "rfc3164" {
+			return SourceSpec{}, invalidSource("syslogProtocol must be rfc5424 or rfc3164")
+		}
+		if cert := strings.TrimSpace(spec.CertFile); cert != "" {
+			if out.CertFile, err = ValidateSecretPath(cert); err != nil {
+				return SourceSpec{}, err
+			}
+		}
+		if key := strings.TrimSpace(spec.KeyFile); key != "" {
+			if out.KeyFile, err = ValidateSecretPath(key); err != nil {
+				return SourceSpec{}, err
+			}
+		}
+		if ca := strings.TrimSpace(spec.CAFile); ca != "" {
+			if out.CAFile, err = ValidateSecretPath(ca); err != nil {
+				return SourceSpec{}, err
+			}
+		}
+		if (out.CertFile != "") != (out.KeyFile != "") {
+			return SourceSpec{}, invalidSource("syslog TLS requires both certFile and keyFile")
+		}
+		if out.CAFile != "" && out.CertFile == "" {
+			return SourceSpec{}, invalidSource("syslog client CA requires certFile and keyFile")
+		}
+		if (out.CertFile != "" || out.CAFile != "") && out.Transport != "tcp" {
+			return SourceSpec{}, invalidSource("syslog TLS is only supported with tcp transport")
+		}
+		if out.Labels, err = validateLabelsMap(spec.Labels); err != nil {
+			return SourceSpec{}, err
+		}
+	case SourceKindSQLQuery:
+		out.SQLDriver = strings.ToLower(strings.TrimSpace(spec.SQLDriver))
+		switch out.SQLDriver {
+		case "postgres", "mysql", "sqlserver":
+		default:
+			return SourceSpec{}, invalidSource("sqlDriver must be postgres, mysql, or sqlserver")
+		}
+		if out.SQLDriver == "mysql" && strings.ContainsAny(out.Username, ":@/") {
+			return SourceSpec{}, invalidSource("mysql sql_query username cannot contain :, @, or /")
+		}
+		if out.SQLDriver == "sqlserver" && strings.ContainsAny(out.Username, ";\n\r") {
+			return SourceSpec{}, invalidSource("sqlserver sql_query username cannot contain semicolons or newlines")
+		}
+		if out.SQLDriver != "postgres" && out.CAFile != "" {
+			return SourceSpec{}, invalidSource("caFile is only supported for postgres sql_query sources")
+		}
+		out.SQLDatabase = strings.TrimSpace(spec.SQLDatabase)
+		if out.SQLDriver == "postgres" && out.SQLDatabase == "" {
+			return SourceSpec{}, invalidSource("sqlDatabase is required for postgres sql_query sources")
+		}
+		if out.SQLDatabase != "" && (!databasePattern.MatchString(out.SQLDatabase) || strings.Contains(out.SQLDatabase, "*") || containsExpansion(out.SQLDatabase)) {
+			return SourceSpec{}, invalidSource("sqlDatabase %q is not valid", spec.SQLDatabase)
+		}
+		if len(spec.SQLQueries) == 0 || len(spec.SQLQueries) > MaxSQLQueriesPerSource {
+			return SourceSpec{}, invalidSource("sql_query requires between 1 and %d queries", MaxSQLQueriesPerSource)
+		}
+		queries := make([]SQLMetricQuery, 0, len(spec.SQLQueries))
+		for idx, q := range spec.SQLQueries {
+			sqlText := strings.TrimSpace(q.SQL)
+			if sqlText == "" || len(sqlText) > MaxSQLQueryLength || containsExpansion(sqlText) {
+				return SourceSpec{}, invalidSource("sqlQueries[%d].sql must be a non-empty SQL query without ${...}", idx)
+			}
+			mName := strings.TrimSpace(q.MetricName)
+			if !sqlMetricNamePattern.MatchString(mName) || containsExpansion(mName) {
+				return SourceSpec{}, invalidSource("sqlQueries[%d].metricName %q is not valid", idx, q.MetricName)
+			}
+			valCol := strings.TrimSpace(q.ValueColumn)
+			if !sqlColumnPattern.MatchString(valCol) || containsExpansion(valCol) {
+				return SourceSpec{}, invalidSource("sqlQueries[%d].valueColumn %q is not valid", idx, q.ValueColumn)
+			}
+			valType := strings.ToLower(strings.TrimSpace(q.ValueType))
+			if valType == "" {
+				valType = "double"
+			}
+			if valType != "int" && valType != "double" {
+				return SourceSpec{}, invalidSource("sqlQueries[%d].valueType must be int or double", idx)
+			}
+			attrs, err := cleanNames(q.AttributeColumns, sqlColumnPattern, "attributeColumn")
+			if err != nil {
+				return SourceSpec{}, err
+			}
+			queries = append(queries, SQLMetricQuery{
+				SQL:              sqlText,
+				MetricName:       mName,
+				ValueColumn:      valCol,
+				ValueType:        valType,
+				AttributeColumns: attrs,
+			})
+		}
+		out.SQLQueries = queries
+	case SourceKindKafkaMetrics:
+		allowedScrapers := []string{"brokers", "topics", "consumers"}
+		var scrapers []string
+		for _, s := range spec.Scrapers {
+			trimmed := strings.ToLower(strings.TrimSpace(s))
+			if trimmed == "" || slices.Contains(scrapers, trimmed) {
+				continue
+			}
+			if !slices.Contains(allowedScrapers, trimmed) {
+				return SourceSpec{}, invalidSource("kafka_metrics scraper %q must be brokers, topics, or consumers", s)
+			}
+			scrapers = append(scrapers, trimmed)
+		}
+		if len(scrapers) == 0 {
+			scrapers = allowedScrapers
+		}
+		out.Scrapers = scrapers
+		if pv := strings.TrimSpace(spec.ProtocolVersion); pv != "" {
+			if !semverPattern.MatchString(pv) || containsExpansion(pv) {
+				return SourceSpec{}, invalidSource("protocolVersion %q must look like 2.0.0", pv)
+			}
+			out.ProtocolVersion = pv
+		}
+	case SourceKindDockerStats:
+		ep := strings.TrimSpace(spec.DockerEndpoint)
+		if ep == "" {
+			ep = "unix:///var/run/docker.sock"
+		}
+		if containsExpansion(ep) || strings.Contains(ep, "..") || strings.ContainsAny(ep, " \t\n\r") {
+			return SourceSpec{}, invalidSource("dockerEndpoint %q is not valid", ep)
+		}
+		validScheme := strings.HasPrefix(ep, "unix:///") ||
+			strings.HasPrefix(ep, "tcp://") ||
+			strings.HasPrefix(ep, "http://") ||
+			strings.HasPrefix(ep, "https://") ||
+			strings.HasPrefix(ep, "npipe://")
+		if !validScheme {
+			return SourceSpec{}, invalidSource("dockerEndpoint must start with unix:///, tcp://, http://, https://, or npipe://")
+		}
+		out.DockerEndpoint = ep
+		if len(spec.ExcludedImages) > 64 {
+			return SourceSpec{}, invalidSource("at most 64 excludedImages are allowed")
+		}
+		for _, img := range spec.ExcludedImages {
+			trimmed := strings.TrimSpace(img)
+			if trimmed == "" || slices.Contains(out.ExcludedImages, trimmed) {
+				continue
+			}
+			if containsExpansion(trimmed) || strings.ContainsAny(trimmed, "\n\r") {
+				return SourceSpec{}, invalidSource("excludedImages entry %q is not valid", img)
+			}
+			out.ExcludedImages = append(out.ExcludedImages, trimmed)
 		}
 	}
 	return out, nil
@@ -417,6 +641,105 @@ func (s ClusterConfigSource) receivers(secretFilePath, platform string) ([]Named
 			"auth_type": "serviceAccount", "node_conditions_to_report": []string{"Ready", "MemoryPressure", "DiskPressure"},
 			"allocatable_types_to_report": []string{"cpu", "memory", "ephemeral-storage"},
 		}))
+	case SourceKindJournald:
+		// journald invokes the host's journalctl binary; skip Windows, Kubernetes, and Docker/Alpine container roles.
+		if platform == platformWindows || platform == platformKubernetes || platform == platformContainer {
+			return nil, nil
+		}
+		cfg := map[string]any{
+			"priority": s.Spec.Priority,
+			"start_at": "end",
+			"storage":  storageExtension,
+		}
+		if s.Spec.FromStart {
+			cfg["start_at"] = "beginning"
+		}
+		if len(s.Spec.Units) > 0 {
+			cfg["units"] = escapeSlice(s.Spec.Units)
+		}
+		return one(cfg)
+	case SourceKindSyslog:
+		transportCfg := map[string]any{
+			"listen_address": EscapeCollectorDollar(s.Spec.ListenAddress),
+		}
+		if s.Spec.Transport == "tcp" && s.Spec.CertFile != "" && s.Spec.KeyFile != "" {
+			tlsCfg := map[string]any{
+				"cert_file": s.Spec.CertFile,
+				"key_file":  s.Spec.KeyFile,
+			}
+			if s.Spec.CAFile != "" {
+				tlsCfg["client_ca_file"] = s.Spec.CAFile
+			}
+			transportCfg["tls"] = tlsCfg
+		}
+		cfg := map[string]any{
+			s.Spec.Transport: transportCfg,
+			"protocol":       s.Spec.SyslogProtocol,
+		}
+		return []NamedProcessor{{Name: name, Config: cfg, Labels: maps.Clone(s.Spec.Labels)}}, nil
+	case SourceKindKafkaMetrics:
+		cfg := interval(map[string]any{
+			"brokers":  escapeSlice(s.Spec.Targets),
+			"scrapers": s.Spec.Scrapers,
+		})
+		if s.Spec.ProtocolVersion != "" {
+			cfg["protocol_version"] = s.Spec.ProtocolVersion
+		}
+		if s.Spec.TLS || s.Spec.CAFile != "" || s.Spec.InsecureSkipVerify {
+			cfg["tls"] = tlsOf(s.Spec)
+		}
+		return []NamedProcessor{{Name: name, Config: cfg, Labels: maps.Clone(s.Spec.Labels)}}, nil
+	case SourceKindDockerStats:
+		endpoint := EscapeCollectorDollar(s.Spec.DockerEndpoint)
+		if s.Spec.DockerEndpoint == "" || s.Spec.DockerEndpoint == "unix:///var/run/docker.sock" {
+			// Resolve against SIGNOZ_HOST_ROOT (/hostfs in container installs, empty on native hosts).
+			endpoint = "unix://" + hostRoot + "/var/run/docker.sock"
+		}
+		cfg := interval(map[string]any{
+			"endpoint": endpoint,
+		})
+		if len(s.Spec.ExcludedImages) > 0 {
+			cfg["excluded_images"] = escapeSlice(s.Spec.ExcludedImages)
+		}
+		return one(cfg)
+	case SourceKindSQLQuery:
+		path, err := ValidateSecretPath(secretFilePath)
+		if secretFilePath == "" || err != nil {
+			return nil, invalidSource("secret %q could not be resolved to a file path", s.Spec.SecretName)
+		}
+		password := "${file:" + path + "}"
+		queries := make([]any, 0, len(s.Spec.SQLQueries))
+		for _, q := range s.Spec.SQLQueries {
+			metricDef := map[string]any{
+				"metric_name":  EscapeCollectorDollar(q.MetricName),
+				"value_column": EscapeCollectorDollar(q.ValueColumn),
+				"value_type":   q.ValueType,
+			}
+			if len(q.AttributeColumns) > 0 {
+				metricDef["attribute_columns"] = escapeSlice(q.AttributeColumns)
+			}
+			queries = append(queries, map[string]any{
+				"sql":     EscapeCollectorDollar(q.SQL),
+				"metrics": []any{metricDef},
+			})
+		}
+		out := make([]NamedProcessor, len(s.Spec.Targets))
+		for i, target := range s.Spec.Targets {
+			recvName := name
+			if i > 0 {
+				recvName += "/" + strconv.Itoa(i+1)
+			}
+			out[i] = NamedProcessor{
+				Name: recvName,
+				Config: interval(map[string]any{
+					"driver":     s.Spec.SQLDriver,
+					"datasource": buildSQLDatasource(s.Spec, target, password),
+					"queries":    queries,
+				}),
+				Labels: mergedTargetLabels(s.Spec, target),
+			}
+		}
+		return out, nil
 	}
 	password := ""
 	if s.Spec.SecretName != "" {
@@ -515,5 +838,78 @@ func (s ClusterConfigSource) podLogs() map[string]any {
 		"include_file_path": true, "include_file_name": false,
 		"retry_on_failure": map[string]any{"enabled": true},
 		"operators":        []any{map[string]any{"type": "container", "id": "container-parser"}},
+	}
+}
+
+func quotePGValue(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `'`, `\'`)
+	return "'" + EscapeCollectorDollar(s) + "'"
+}
+
+func buildSQLDatasource(spec SourceSpec, target, password string) string {
+	host, port, err := net.SplitHostPort(target)
+	if err != nil {
+		host = target
+		port = ""
+	}
+	switch spec.SQLDriver {
+	case "mysql":
+		dsn := EscapeCollectorDollar(spec.Username) + ":" + password + "@tcp(" + EscapeCollectorDollar(target) + ")/" + EscapeCollectorDollar(spec.SQLDatabase)
+		if spec.TLS {
+			if spec.InsecureSkipVerify {
+				dsn += "?tls=skip-verify"
+			} else {
+				dsn += "?tls=true"
+			}
+		}
+		return dsn
+	case "sqlserver":
+		// ADO.NET key=value format preserves special URL characters (#, ?, @, /, :) in passwords safely.
+		parts := []string{
+			"server=" + EscapeCollectorDollar(host),
+		}
+		if port != "" {
+			parts = append(parts, "port="+EscapeCollectorDollar(port))
+		}
+		parts = append(parts,
+			"user id="+EscapeCollectorDollar(spec.Username),
+			"password="+password,
+		)
+		if spec.SQLDatabase != "" {
+			parts = append(parts, "database="+EscapeCollectorDollar(spec.SQLDatabase))
+		}
+		if spec.TLS {
+			parts = append(parts, "encrypt=true")
+			if spec.InsecureSkipVerify {
+				parts = append(parts, "TrustServerCertificate=true")
+			}
+		} else {
+			parts = append(parts, "encrypt=disable")
+		}
+		return strings.Join(parts, ";")
+	default: // postgres: libpq keyword=value format preserves #, ?, @, :, /, & in passwords safely.
+		parts := []string{
+			"host=" + quotePGValue(host),
+		}
+		if port != "" {
+			parts = append(parts, "port="+EscapeCollectorDollar(port))
+		}
+		parts = append(parts,
+			"user="+quotePGValue(spec.Username),
+			"password='"+password+"'",
+			"dbname="+quotePGValue(spec.SQLDatabase),
+		)
+		if !spec.TLS {
+			parts = append(parts, "sslmode=disable")
+		} else if spec.InsecureSkipVerify {
+			parts = append(parts, "sslmode=require")
+		} else {
+			parts = append(parts, "sslmode=verify-full")
+			if spec.CAFile != "" {
+				parts = append(parts, "sslrootcert="+quotePGValue(spec.CAFile))
+			}
+		}
+		return strings.Join(parts, " ")
 	}
 }

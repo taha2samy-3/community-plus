@@ -1,8 +1,13 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { Ellipsis } from '@signozhq/icons';
 import { Button } from '@signozhq/ui/button';
 import { Dropdown } from '@signozhq/ui/dropdown';
-import type { CollectorCluster, CollectorUsage } from 'api/collectors';
+import { toast } from '@signozhq/ui/toast';
+import {
+	type CollectorCluster,
+	type CollectorUsage,
+	getClusterSupportBundle,
+} from 'api/collectors';
 import { useSafeNavigate } from 'hooks/useSafeNavigate';
 import { AppLink } from 'lib/router/AppLink';
 
@@ -15,7 +20,12 @@ import {
 import { groupByRole } from '../../fleet/roles';
 import { useCluster } from '../../hooks/useCollectors';
 import { addCollectorsLink, reviewLink } from '../../links';
-import { describeCluster, formatLabels, formatRelativeTime } from '../../utils';
+import {
+	describeCluster,
+	formatLabels,
+	formatRelativeTime,
+	getErrorMessage,
+} from '../../utils';
 import StatusBadge from '../StatusBadge';
 import Text from '../Text';
 import CollectorGroupRows from './CollectorGroupRows';
@@ -63,6 +73,31 @@ function ClusterRows({
 			isWholeCluster || matchesCollectorQuery(collector, cluster, query),
 	);
 
+	const handleDownloadSupportBundle = useCallback(async (): Promise<void> => {
+		try {
+			const bundle = await getClusterSupportBundle(id);
+			const blob = new Blob([JSON.stringify(bundle, null, 2)], {
+				type: 'application/json',
+			});
+			const url = URL.createObjectURL(blob);
+			const link = document.createElement('a');
+			const stamp = new Date().toISOString().slice(0, 10);
+			const safeName = name.replace(/[^a-zA-Z0-9._-]+/g, '-');
+			link.href = url;
+			link.download = `support-bundle-${safeName}-${stamp}.json`;
+			document.body.appendChild(link);
+			link.click();
+			document.body.removeChild(link);
+			URL.revokeObjectURL(url);
+			toast.success(`Downloaded redacted support bundle for ${name}.`);
+		} catch (err) {
+			toast.danger(
+				getErrorMessage(err, 'Could not download the support bundle.'),
+				{ action: { label: 'Dismiss' } },
+			);
+		}
+	}, [id, name]);
+
 	const actions = useMemo(
 		() => [
 			{
@@ -102,6 +137,15 @@ function ClusterRows({
 			},
 			{
 				type: 'item' as const,
+				value: 'support-bundle',
+				label: 'Download support bundle',
+				onClick: (): void => {
+					void handleDownloadSupportBundle();
+				},
+				testId: `support-bundle-${name}`,
+			},
+			{
+				type: 'item' as const,
 				value: 'token',
 				label: 'New token',
 				onClick: (): void => onRotate(cluster),
@@ -118,6 +162,7 @@ function ClusterRows({
 		],
 		[
 			cluster,
+			handleDownloadSupportBundle,
 			id,
 			name,
 			onDelete,

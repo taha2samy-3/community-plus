@@ -90,6 +90,12 @@ func (s *service) CreateSource(ctx context.Context, orgID valuer.UUID, req *coll
 	if req.Enabled != nil {
 		enabled = *req.Enabled
 	}
+	kind := collectorfleettypes.SourceKindOf(req.Kind)
+	if enabled && kind == collectorfleettypes.SourceKindSyslog {
+		if err := s.checkSyslogConflicts(ctx, orgID, valuer.UUID{}, name, spec, idStrings, overrides); err != nil {
+			return nil, err
+		}
+	}
 	now := s.now()
 	src := &collectorfleettypes.CollectorSource{
 		Identifiable:     types.Identifiable{ID: valuer.GenerateUUID()},
@@ -168,6 +174,11 @@ func (s *service) UpdateSource(ctx context.Context, orgID, id valuer.UUID, req *
 	existing.ClusterOverrides = overrides
 	if req.Enabled != nil {
 		existing.Enabled = *req.Enabled
+	}
+	if existing.Enabled && existing.Kind == collectorfleettypes.SourceKindSyslog {
+		if err := s.checkSyslogConflicts(ctx, orgID, existing.ID, name, spec, idStrings, overrides); err != nil {
+			return nil, err
+		}
 	}
 	existing.UpdatedAt = s.now()
 	if err := s.store.UpdateSource(ctx, existing, clusterIDs); err != nil {
@@ -885,4 +896,54 @@ func (s *service) validateClusterIDs(ctx context.Context, orgID valuer.UUID, raw
 		out = append(out, id)
 	}
 	return out, nil
+}
+
+func (s *service) checkSyslogConflicts(
+	ctx context.Context,
+	orgID, excludeID valuer.UUID,
+	name string,
+	spec collectorfleettypes.SourceSpec,
+	clusterIDs []string,
+	overrides map[string]collectorfleettypes.SourceClusterOverride,
+) error {
+	if err := collectorfleettypes.CheckSyslogBuiltInConflict(name, spec); err != nil {
+		return err
+	}
+	sources, links, err := s.store.ListSources(ctx, orgID)
+	if err != nil {
+		return err
+	}
+	activeClusters := make(map[string]struct{}, len(clusterIDs))
+	for _, cid := range clusterIDs {
+		if ov, ok := overrides[cid]; ok && ov.Paused {
+			continue
+		}
+		activeClusters[cid] = struct{}{}
+	}
+	for _, other := range sources {
+		if !other.Enabled || other.Kind != collectorfleettypes.SourceKindSyslog || other.ID == excludeID {
+			continue
+		}
+		sharesCluster := false
+		for _, cid := range links[other.ID.StringValue()] {
+			if ov, ok := other.ClusterOverrides[cid]; ok && ov.Paused {
+				continue
+			}
+			if _, ok := activeClusters[cid]; ok {
+				sharesCluster = true
+				break
+			}
+		}
+		if !sharesCluster {
+			continue
+		}
+		var otherSpec collectorfleettypes.SourceSpec
+		if err := json.Unmarshal([]byte(other.Spec), &otherSpec); err != nil {
+			continue
+		}
+		if err := collectorfleettypes.CheckSyslogBindConflict(other.Name, otherSpec, name, spec); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -176,6 +176,54 @@ export const SOURCE_KINDS: SourceKindDefinition[] = [
 		placeholder: 'http://apache.prod.svc/server-status?auto',
 		hasInterval: true,
 	},
+	{
+		kind: 'journald',
+		label: 'Systemd journal (journald)',
+		help: 'Linux systemd journal entries on native Linux hosts with journalctl',
+		signal: 'logs',
+	},
+	{
+		kind: 'syslog',
+		label: 'Syslog',
+		help: 'Receives RFC 5424 or RFC 3164 syslog messages over UDP or TCP/TLS',
+		signal: 'logs',
+	},
+	{
+		kind: 'sql_query',
+		label: 'SQL query',
+		help:
+			'Turns custom SQL queries against Postgres, MySQL or SQL Server into metrics',
+		signal: 'metrics',
+		address: 'host',
+		placeholder: 'db.prod.svc:5432',
+		login: 'required',
+		hasInterval: true,
+	},
+	{
+		kind: 'kafka_metrics',
+		label: 'Kafka / Redpanda metrics',
+		help: 'Broker, topic, partition and consumer group lag metrics',
+		signal: 'metrics',
+		address: 'host',
+		placeholder: 'kafka-0.prod.svc:9092',
+		hasInterval: true,
+	},
+	{
+		kind: 'docker_stats',
+		label: 'Docker stats',
+		help: 'Container CPU, memory, network and block I/O on every Docker host',
+		signal: 'metrics',
+		hasInterval: true,
+	},
+	{
+		kind: 'haproxy',
+		label: 'HAProxy',
+		help: 'Frontend, backend and server stats from HAProxy stats endpoint',
+		signal: 'metrics',
+		address: 'url',
+		placeholder: 'http://haproxy.prod.svc:8404/stats',
+		hasInterval: true,
+	},
 ];
 
 const BY_KIND = new Map(SOURCE_KINDS.map((item) => [item.kind, item]));

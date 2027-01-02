@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
+	"net"
 	"slices"
 	"strings"
 
@@ -23,7 +24,8 @@ const (
 	RoleGateway = "gateway"
 	RoleCluster = "cluster"
 
-	windowsSuffix = "/windows"
+	windowsSuffix   = "/windows"
+	containerSuffix = "/container"
 
 	// A test or an own folder can move the queue. The default is the volume of the installers.
 	storageDirectory = "${env:SIGNOZ_STORAGE_DIR:-/var/lib/otelcol/supervisor/queue}"
@@ -47,6 +49,8 @@ type collectorRole struct {
 var collectorRoles = []collectorRole{
 	{name: RoleStandalone, runs: []string{runsOnMachine, runsOnce}},
 	{name: RoleMachine, runs: []string{runsOnMachine}},
+	{name: RoleStandalone + containerSuffix, platform: platformContainer, runs: []string{runsOnMachine, runsOnce}},
+	{name: RoleMachine + containerSuffix, platform: platformContainer, runs: []string{runsOnMachine}},
 	{name: RoleNode, platform: platformKubernetes, runs: []string{runsOnMachine}},
 	{name: RoleGateway, platform: platformKubernetes},
 	{name: RoleCluster, platform: platformKubernetes, runs: []string{runsOnce}},
@@ -63,6 +67,24 @@ func RoleVariant(role, os string) string {
 		return role
 	}
 	return RoleStandalone
+}
+
+// RoleVariantForDetails picks the config variant for a collector, gating container
+// deployments (Docker/Alpine image) separately from native Linux systemd hosts.
+func RoleVariantForDetails(d *CollectorDetails) string {
+	if d == nil {
+		return RoleStandalone
+	}
+	if strings.EqualFold(d.OS, platformWindows) {
+		return RoleVariant(d.Role, d.OS)
+	}
+	base := cmp.Or(d.Role, RoleStandalone)
+	isContainer := strings.EqualFold(d.Runtime, platformContainer) ||
+		strings.Contains(strings.ToLower(d.OSDetails), "alpine")
+	if isContainer && (base == RoleStandalone || base == RoleMachine) {
+		return base + containerSuffix
+	}
+	return RoleVariant(d.Role, d.OS)
 }
 
 func (r collectorRole) reads(definition receiverKind) bool {
@@ -553,6 +575,13 @@ func (c *roleConfig) addSources(sources []ClusterConfigSource, secretFiles map[s
 	machine := map[string][]string{}
 	labeledSignals := map[string]bool{}
 	var jobs []any
+	type listenerBind struct {
+		source    string
+		transport string
+		host      string
+		port      string
+	}
+	var syslogBinds []listenerBind
 	for _, source := range sources {
 		kind := SourceKindOf(source.Kind)
 		definition := receiverKinds[kind]
@@ -561,6 +590,27 @@ func (c *roleConfig) addSources(sources []ClusterConfigSource, secretFiles map[s
 		}
 		if kind == SourceKindPrometheus && source.Spec.KubernetesPods != nil && len(source.Spec.Targets) == 0 && !c.role.isKubernetes() {
 			continue
+		}
+		if kind == SourceKindSyslog {
+			host, port, splitErr := net.SplitHostPort(source.Spec.ListenAddress)
+			if splitErr == nil {
+				transport := strings.ToLower(cmp.Or(source.Spec.Transport, "udp"))
+				if transport == "tcp" && (port == "4317" || port == "4318" || (c.role.name == RoleGateway && port == "4319")) {
+					return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "syslog source %q cannot bind TCP port %s because it conflicts with the collector's built-in OTLP listener", source.Name, port)
+				}
+				normHost := normalizeBindHost(host)
+				for _, prev := range syslogBinds {
+					if prev.transport == transport && prev.port == port && hostsOverlap(prev.host, normHost) {
+						return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "syslog sources %q and %q conflict on %s port %s", prev.source, source.Name, strings.ToUpper(transport), port)
+					}
+				}
+				syslogBinds = append(syslogBinds, listenerBind{
+					source:    source.Name,
+					transport: transport,
+					host:      normHost,
+					port:      port,
+				})
+			}
 		}
 		receivers, err := source.receivers(secretFiles[source.Spec.SecretName], c.role.platform)
 		if err != nil {
@@ -731,4 +781,45 @@ func ownTelemetry(rawEndpoint string, cfg DestinationConfig, secretFiles map[str
 		"interval": 30000,
 		"exporter": map[string]any{"otlp": otlp},
 	}}}}}, nil
+}
+
+func normalizeBindHost(host string) string {
+	trimmed := strings.TrimSpace(strings.Trim(host, "[]"))
+	switch trimmed {
+	case "", "0.0.0.0", "::":
+		return "*"
+	default:
+		return strings.ToLower(trimmed)
+	}
+}
+
+func hostsOverlap(a, b string) bool {
+	return a == "*" || b == "*" || a == b
+}
+
+// CheckSyslogBindConflict checks whether two syslog specs would collide on the same collector role.
+func CheckSyslogBindConflict(nameA string, specA SourceSpec, nameB string, specB SourceSpec) error {
+	hostA, portA, errA := net.SplitHostPort(specA.ListenAddress)
+	hostB, portB, errB := net.SplitHostPort(specB.ListenAddress)
+	if errA != nil || errB != nil {
+		return nil
+	}
+	tA := strings.ToLower(cmp.Or(specA.Transport, "udp"))
+	tB := strings.ToLower(cmp.Or(specB.Transport, "udp"))
+	if tA == tB && portA == portB && hostsOverlap(normalizeBindHost(hostA), normalizeBindHost(hostB)) {
+		return errors.NewInvalidInputf(errors.CodeInvalidInput, "syslog sources %q and %q conflict on %s port %s", nameA, nameB, strings.ToUpper(tA), portA)
+	}
+	return nil
+}
+
+// CheckSyslogBuiltInConflict rejects TCP binds that collide with built-in OTLP receiver ports.
+func CheckSyslogBuiltInConflict(name string, spec SourceSpec) error {
+	_, port, err := net.SplitHostPort(spec.ListenAddress)
+	if err != nil {
+		return nil
+	}
+	if strings.ToLower(cmp.Or(spec.Transport, "udp")) == "tcp" && (port == "4317" || port == "4318") {
+		return errors.NewInvalidInputf(errors.CodeInvalidInput, "syslog source %q cannot bind TCP port %s because it conflicts with the collector's built-in OTLP listener", name, port)
+	}
+	return nil
 }

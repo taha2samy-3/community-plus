@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/SigNoz/signoz/pkg/types"
 	"github.com/SigNoz/signoz/pkg/valuer"
@@ -129,6 +130,7 @@ func allSources() []ClusterConfigSource {
 		}},
 		{Name: "host", Kind: SourceKindHostMetrics, Spec: SourceSpec{ScrapeInterval: "60s"}},
 		{Name: "files", Kind: SourceKindLogFiles, Spec: SourceSpec{Paths: []string{"/var/log/*.log", `C:\logs\*.log`}, ExcludePaths: []string{"/var/log/x.log"}, LineStart: `^\d+$`}},
+		{Name: "sysjournal", Kind: SourceKindJournald, Spec: SourceSpec{Units: []string{"sshd.service"}, Priority: "info"}},
 		{Name: "events", Kind: SourceKindWindowsEvents, Spec: SourceSpec{Channels: []string{"System", "My App/Operational"}}},
 		{Name: "pods", Kind: SourceKindKubernetesLogs, Spec: SourceSpec{ExcludeNamespaces: []string{"kube-system"}}},
 		{Name: "kubelet", Kind: SourceKindKubernetesMetrics, Spec: SourceSpec{ScrapeInterval: "60s"}},
@@ -206,13 +208,15 @@ func TestBuildClusterConfigs_EachSourceRunsWhereItBelongs(t *testing.T) {
 	once := append([]string{"http_check/web", "otlp", "prometheus"}, databases...)
 	windows := []string{"file_log/files", "host_metrics/host", "windows_event_log/events/My%20App/Operational", "windows_event_log/events/System"}
 	assert.Equal(t, map[string][]string{
-		"standalone":         sorted(append([]string{"file_log/files", "host_metrics/host"}, once...)...),
-		"machine":            {"file_log/files", "host_metrics/host", "otlp"},
-		"node":               {"file_log/files", "file_log/pods", "host_metrics/host", "kubelet_stats/kubelet", "otlp"},
-		"gateway":            {"otlp", "otlp/traces"},
-		"cluster":            sorted(append([]string{"k8s_cluster/objects", "k8s_events/k8s-events"}, once...)...),
-		"standalone/windows": sorted(append(slices.Clone(windows), once...)...),
-		"machine/windows":    sorted(append([]string{"otlp"}, windows...)...),
+		"standalone":           sorted(append([]string{"file_log/files", "host_metrics/host", "journald/sysjournal"}, once...)...),
+		"machine":              {"file_log/files", "host_metrics/host", "journald/sysjournal", "otlp"},
+		"standalone/container": sorted(append([]string{"file_log/files", "host_metrics/host"}, once...)...),
+		"machine/container":    {"file_log/files", "host_metrics/host", "otlp"},
+		"node":                 {"file_log/files", "file_log/pods", "host_metrics/host", "kubelet_stats/kubelet", "otlp"},
+		"gateway":              {"otlp", "otlp/traces"},
+		"cluster":              sorted(append([]string{"k8s_cluster/objects", "k8s_events/k8s-events"}, once...)...),
+		"standalone/windows":   sorted(append(slices.Clone(windows), once...)...),
+		"machine/windows":      sorted(append([]string{"otlp"}, windows...)...),
 	}, receivers)
 
 	traces := pipelines["standalone"]["traces"].(map[string]any)
@@ -497,13 +501,74 @@ func TestBuildClusterConfigs_KubernetesPodDiscovery(t *testing.T) {
 	numRelabels := numJob["relabel_configs"].([]any)
 	assert.Equal(t, "drop", numRelabels[0].(map[string]any)["action"])
 	assert.Equal(t, "$$1:9090", numRelabels[1].(map[string]any)["replacement"])
-	assert.Equal(t, "k8s.pod.name", numRelabels[2].(map[string]any)["target_label"])
-	assert.Equal(t, "k8s.namespace.name", numRelabels[3].(map[string]any)["target_label"])
-	assert.Equal(t, "k8s.node.name", numRelabels[4].(map[string]any)["target_label"])
-	assert.Equal(t, "team.name", numRelabels[5].(map[string]any)["target_label"])
+	assert.Equal(t, "[$$1]:9090", numRelabels[2].(map[string]any)["replacement"])
+	assert.Equal(t, "k8s.pod.name", numRelabels[3].(map[string]any)["target_label"])
+	assert.Equal(t, "k8s.namespace.name", numRelabels[4].(map[string]any)["target_label"])
+	assert.Equal(t, "k8s.node.name", numRelabels[5].(map[string]any)["target_label"])
+	assert.Equal(t, "team.name", numRelabels[6].(map[string]any)["target_label"])
 }
 
 func TestEscapeCollectorDollar(t *testing.T) {
 	assert.Equal(t, "a$$b$$$$c", EscapeCollectorDollar("a$b$$c"))
 	assert.Equal(t, "plain", EscapeCollectorDollar("plain"))
+}
+
+func TestConfigVersion_PreUpgradeContainerFallback(t *testing.T) {
+	now := time.Now().UTC()
+	preUpgrade := CollectorConfigVersion{
+		Identifiable: types.Identifiable{ID: valuer.GenerateUUID()},
+		Version:      1,
+		YAML:         "receivers:\n  prometheus: {}\n  host_metrics/host: {}\n",
+		Hash:         "pre-upgrade-hash",
+		RoleYAML: map[string]string{
+			RoleMachine: "receivers:\n  host_metrics/host: {}\n",
+		},
+	}
+
+	dockerMachine := CollectorInstance{
+		State:       StateConnected,
+		LastSeenAt:  now,
+		ConfigState: VersionStateApplied,
+		ConfigHash:  preUpgrade.DeliveryHash(RoleMachine),
+		Details:     &CollectorDetails{Role: RoleMachine, OS: "linux", Runtime: "container"},
+	}
+	dockerStandalone := CollectorInstance{
+		State:       StateConnected,
+		LastSeenAt:  now,
+		ConfigState: VersionStateApplied,
+		ConfigHash:  preUpgrade.DeliveryHash(RoleStandalone),
+		Details:     &CollectorDetails{Role: RoleStandalone, OS: "linux", Runtime: "container"},
+	}
+
+	assert.Equal(t, RoleMachine+"/container", dockerMachine.RoleVariant())
+	assert.Equal(t, preUpgrade.RoleYAML[RoleMachine], preUpgrade.Config(dockerMachine.RoleVariant()), "must deliver saved machine YAML instead of standalone")
+	assert.NotContains(t, preUpgrade.Config(dockerMachine.RoleVariant()), "prometheus")
+	assert.Equal(t, preUpgrade.DeliveryHash(RoleMachine), preUpgrade.DeliveryHash(dockerMachine.RoleVariant()), "must recognize previously applied machine hash")
+	assert.Equal(t, preUpgrade.YAML, preUpgrade.Config(dockerStandalone.RoleVariant()))
+	assert.Equal(t, preUpgrade.DeliveryHash(RoleStandalone), preUpgrade.DeliveryHash(dockerStandalone.RoleVariant()))
+
+	rollout := preUpgrade.Rollout([]CollectorInstance{dockerMachine, dockerStandalone}, now, time.Minute)
+	assert.Equal(t, 2, rollout.Applied)
+	assert.Equal(t, 0, rollout.Waiting)
+
+	// Post-upgrade revision carries container-specific variants and uses them distinctly.
+	postUpgrade := CollectorConfigVersion{
+		Identifiable: types.Identifiable{ID: valuer.GenerateUUID()},
+		Version:      2,
+		YAML:         "receivers:\n  journald/sys: {}\n  prometheus: {}\n",
+		Hash:         "post-upgrade-hash",
+		RoleYAML: map[string]string{
+			RoleMachine:                "receivers:\n  journald/sys: {}\n",
+			RoleMachine + "/container": "receivers:\n  host_metrics/host: {}\n",
+		},
+	}
+	assert.Equal(t, postUpgrade.RoleYAML[RoleMachine+"/container"], postUpgrade.Config(dockerMachine.RoleVariant()))
+	assert.NotEqual(t, postUpgrade.DeliveryHash(RoleMachine), postUpgrade.DeliveryHash(dockerMachine.RoleVariant()))
+
+	// ListConfigVersions omits RoleYAML, yet DeliveryHashes must still include both base and container hashes.
+	listed := postUpgrade
+	listed.RoleYAML = nil
+	allHashes := listed.DeliveryHashes()
+	assert.Contains(t, allHashes, postUpgrade.DeliveryHash(RoleMachine))
+	assert.Contains(t, allHashes, postUpgrade.DeliveryHash(RoleMachine+"/container"))
 }
