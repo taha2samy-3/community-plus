@@ -77,7 +77,8 @@ func (s *service) takeTurn(ctx context.Context, clusterID valuer.UUID, uid strin
 		}
 		hash := latest.DeliveryHash(inst.RoleVariant())
 		given := s.offers.get(lostReportKey{clusterID, inst.InstanceUID})
-		if inst.ConfigHash == hash || given.hash == hash && now.Sub(given.at) < offerTimeout {
+		inFlightDB := inst.OfferedConfigHash == hash && inst.OfferedConfigAt != nil && now.Sub(*inst.OfferedConfigAt) < offerTimeout
+		if inst.ConfigHash == hash || inFlightDB || (given.hash == hash && now.Sub(given.at) < offerTimeout) {
 			taken++
 		}
 	}
@@ -143,8 +144,13 @@ func (s *service) offerConfig(ctx context.Context, session *opampSession, uid st
 	if resp.RemoteConfig, err = buildAgentRemoteConfig(version, variant); err != nil {
 		return err
 	}
-	session.markOffered(version.DeliveryHash(variant))
-	return s.store.MarkConfigVersionSent(ctx, version.ID, s.now())
+	offeredHash := version.DeliveryHash(variant)
+	session.markOffered(offeredHash)
+	now := s.now()
+	if markErr := s.store.RecordInstanceOffer(ctx, clusterID, uid, offeredHash, now); markErr != nil {
+		s.logger.Errorf(ctx, "failed to record offered config for collector %s: %v", uid, markErr)
+	}
+	return s.store.MarkConfigVersionSent(ctx, version.ID, now)
 }
 
 // continueRollout sends the newest version to the connected collectors whose turn it is, and
@@ -192,8 +198,13 @@ func (s *service) continueRollout(ctx context.Context, clusterID valuer.UUID) (b
 			s.logger.Errorf(ctx, "failed to send the config to collector %s: %v", entry.instanceUID, err)
 			continue
 		}
-		entry.session.markOffered(version.DeliveryHash(variant))
-		if err := s.store.MarkConfigVersionSent(ctx, version.ID, s.now()); err != nil {
+		offeredHash := version.DeliveryHash(variant)
+		entry.session.markOffered(offeredHash)
+		now := s.now()
+		if markErr := s.store.RecordInstanceOffer(ctx, clusterID, entry.instanceUID, offeredHash, now); markErr != nil {
+			s.logger.Errorf(ctx, "failed to record offered config for collector %s: %v", entry.instanceUID, markErr)
+		}
+		if err := s.store.MarkConfigVersionSent(ctx, version.ID, now); err != nil {
 			return sent, err
 		}
 		sent = sent || version.ID == latest.ID

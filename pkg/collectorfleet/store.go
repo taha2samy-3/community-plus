@@ -36,6 +36,9 @@ type Store interface {
 	MarkInstanceDisconnected(ctx context.Context, clusterID valuer.UUID, instanceUID string, at time.Time) error
 	DeleteExpiredEphemeralInstances(ctx context.Context, clusterID valuer.UUID, now time.Time, staleAfter time.Duration) error
 	DeleteInstance(ctx context.Context, clusterID valuer.UUID, instanceUID string) error
+	RequestInstanceRestart(ctx context.Context, clusterID valuer.UUID, instanceUID string, at time.Time) error
+	ClearInstanceRestart(ctx context.Context, clusterID valuer.UUID, instanceUID string) (bool, error)
+	RecordInstanceOffer(ctx context.Context, clusterID valuer.UUID, instanceUID, configHash string, at time.Time) error
 
 	CreateSource(ctx context.Context, source *collectorfleettypes.CollectorSource, clusterIDs []valuer.UUID) error
 	GetSource(ctx context.Context, orgID, id valuer.UUID) (*collectorfleettypes.CollectorSource, []valuer.UUID, error)
@@ -453,6 +456,52 @@ func (s *sqlStore) DeleteInstance(ctx context.Context, clusterID valuer.UUID, in
 		return errors.NewNotFoundf(errors.CodeNotFound, "collector %q not found", instanceUID)
 	}
 	return nil
+}
+
+func (s *sqlStore) RequestInstanceRestart(ctx context.Context, clusterID valuer.UUID, instanceUID string, at time.Time) error {
+	res, err := s.sqlstore.BunDBCtx(ctx).NewUpdate().
+		Model((*collectorfleettypes.CollectorInstance)(nil)).
+		Set("restart_requested_at = ?", at).
+		Set("updated_at = ?", at).
+		Where("cluster_id = ?", clusterID).
+		Where("instance_uid = ?", instanceUID).
+		Exec(ctx)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return errors.NewNotFoundf(errors.CodeNotFound, "collector %q not found", instanceUID)
+	}
+	return nil
+}
+
+func (s *sqlStore) ClearInstanceRestart(ctx context.Context, clusterID valuer.UUID, instanceUID string) (bool, error) {
+	res, err := s.sqlstore.BunDBCtx(ctx).NewUpdate().
+		Model((*collectorfleettypes.CollectorInstance)(nil)).
+		Set("restart_requested_at = NULL").
+		Where("cluster_id = ?", clusterID).
+		Where("instance_uid = ?", instanceUID).
+		Where("restart_requested_at IS NOT NULL").
+		Exec(ctx)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+func (s *sqlStore) RecordInstanceOffer(ctx context.Context, clusterID valuer.UUID, instanceUID, configHash string, at time.Time) error {
+	_, err := s.sqlstore.BunDBCtx(ctx).NewUpdate().
+		Model((*collectorfleettypes.CollectorInstance)(nil)).
+		Set("offered_config_hash = ?", configHash).
+		Set("offered_config_at = ?", at).
+		Where("cluster_id = ?", clusterID).
+		Where("instance_uid = ?", instanceUID).
+		Exec(ctx)
+	return err
 }
 
 func (s *sqlStore) CreateSource(ctx context.Context, source *collectorfleettypes.CollectorSource, clusterIDs []valuer.UUID) error {

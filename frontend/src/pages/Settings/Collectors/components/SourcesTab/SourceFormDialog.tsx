@@ -229,7 +229,7 @@ function SourceFormDialog({
 						secrets={secrets}
 					/>
 				)}
-				<SourceLocalFields values={values} change={change} />
+				<SourceLocalFields values={values} change={change} secrets={secrets} />
 				<div className={styles.section}>
 					<Text strong color="main">
 						Clusters

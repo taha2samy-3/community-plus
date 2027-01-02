@@ -56,9 +56,18 @@ export function toSourceFormValues(
 		databases: spec.databases?.join(', ') ?? '',
 		excludeDatabases: spec.excludeDatabases?.join(', ') ?? '',
 		discoveryMode: spec.kubernetesPods ? 'kubernetes_pods' : 'static',
+		k8sRole: spec.kubernetesPods?.role ?? 'pod',
+		k8sAnnotationScrape: spec.kubernetesPods?.annotationScrape ?? false,
 		podNamespaces: spec.kubernetesPods?.namespaces?.join(', ') ?? '',
 		podSelector: spec.kubernetesPods?.labelSelector ?? '',
 		podPort: spec.kubernetesPods?.port ?? '',
+		sampleLimit: spec.sampleLimit ? String(spec.sampleLimit) : '',
+		metricRelabelConfigs: spec.metricRelabelConfigs
+			? spec.metricRelabelConfigs.map((rule) => ({
+					...rule,
+					sourceLabels: rule.sourceLabels ? [...rule.sourceLabels] : [],
+				}))
+			: [],
 		paths: spec.paths?.join('\n') ?? '',
 		excludePaths: spec.excludePaths?.join('\n') ?? '',
 		lineStart: spec.lineStart ?? '',
@@ -66,6 +75,25 @@ export function toSourceFormValues(
 		namespaces: spec.namespaces?.join(', ') ?? '',
 		excludeNamespaces: spec.excludeNamespaces?.join(', ') ?? '',
 		channels: spec.channels?.join('\n') ?? '',
+		units: spec.units?.join('\n') ?? '',
+		priority: spec.priority ?? 'info',
+		listenAddress: spec.listenAddress ?? '0.0.0.0:54526',
+		transport: spec.transport ?? 'udp',
+		syslogProtocol: spec.syslogProtocol ?? 'rfc5424',
+		sqlDriver: spec.sqlDriver ?? 'postgres',
+		sqlDatabase: spec.sqlDatabase ?? '',
+		sqlQueries: spec.sqlQueries?.length
+			? spec.sqlQueries.map((q) => ({
+					...q,
+					attributeColumns: q.attributeColumns ? [...q.attributeColumns] : [],
+				}))
+			: [{ sql: '', metricName: '', valueColumn: '', valueType: 'double' }],
+		scrapers: spec.scrapers?.length
+			? [...spec.scrapers]
+			: ['brokers', 'topics', 'consumers'],
+		protocolVersion: spec.protocolVersion ?? '',
+		dockerEndpoint: spec.dockerEndpoint ?? 'unix:///var/run/docker.sock',
+		excludedImages: spec.excludedImages?.join('\n') ?? '',
 		clusterIds: source?.clusterIds ?? defaultClusterIds,
 		clusterOverrides: source?.clusterOverrides
 			? { ...source.clusterOverrides }
@@ -103,10 +131,15 @@ function toPrometheusSpec(values: SourceFormValues): SourceSpec {
 	if (values.discoveryMode === 'kubernetes_pods') {
 		const namespaces = parseList(values.podNamespaces);
 		const labelSelector = values.podSelector.trim();
+		const port = values.podPort.trim();
 		spec.kubernetesPods = {
+			...(values.k8sRole && values.k8sRole !== 'pod'
+				? { role: values.k8sRole }
+				: {}),
 			...(namespaces.length > 0 ? { namespaces } : {}),
 			...(labelSelector ? { labelSelector } : {}),
-			port: values.podPort.trim(),
+			...(port ? { port } : {}),
+			...(values.k8sAnnotationScrape ? { annotationScrape: true } : {}),
 		};
 	} else {
 		spec.targets = parseList(values.targets);
@@ -114,6 +147,23 @@ function toPrometheusSpec(values: SourceFormValues): SourceSpec {
 		if (Object.keys(targetLabels).length > 0) {
 			spec.targetLabels = targetLabels;
 		}
+	}
+	const parsedLimit = Number.parseInt(values.sampleLimit.trim(), 10);
+	if (Number.isFinite(parsedLimit) && parsedLimit > 0) {
+		spec.sampleLimit = parsedLimit;
+	}
+	if (values.metricRelabelConfigs.length > 0) {
+		spec.metricRelabelConfigs = values.metricRelabelConfigs.map((rule) => ({
+			action: rule.action,
+			...(rule.sourceLabels?.length ? { sourceLabels: rule.sourceLabels } : {}),
+			...(rule.regex?.trim() ? { regex: rule.regex.trim() } : {}),
+			...(rule.action === 'replace' && rule.targetLabel?.trim()
+				? { targetLabel: rule.targetLabel.trim() }
+				: {}),
+			...(rule.action === 'replace' && rule.replacement?.trim()
+				? { replacement: rule.replacement.trim() }
+				: {}),
+		}));
 	}
 	if (values.caFile) {
 		spec.caFile = values.caFile;
@@ -160,16 +210,21 @@ export function toSourceSpec(
 		if (Object.keys(labels).length > 0) {
 			spec.labels = labels;
 		}
-		const targetLabels = parseTargetLabelsInput(values.targetLabels);
-		if (Object.keys(targetLabels).length > 0) {
-			spec.targetLabels = targetLabels;
+		if (kind !== 'kafka_metrics') {
+			const targetLabels = parseTargetLabelsInput(values.targetLabels);
+			if (Object.keys(targetLabels).length > 0) {
+				spec.targetLabels = targetLabels;
+			}
 		}
 	}
-	if (address === 'host' && kind !== 'memcached') {
+	if ((address === 'host' && kind !== 'memcached') || kind === 'haproxy') {
 		if (values.tls || values.caFile || values.insecureSkipVerify) {
 			spec.tls = true;
 		}
-		if (values.caFile) {
+		if (
+			values.caFile &&
+			(kind !== 'sql_query' || values.sqlDriver === 'postgres')
+		) {
 			spec.caFile = values.caFile;
 		}
 		if (values.insecureSkipVerify) {
@@ -206,6 +261,67 @@ export function toSourceSpec(
 			};
 		case 'windows_events':
 			return { ...spec, channels: parseList(values.channels) };
+		case 'journald':
+			return {
+				...spec,
+				units: parseList(values.units),
+				priority: values.priority || 'info',
+				fromStart: values.fromStart || undefined,
+			};
+		case 'syslog': {
+			const labels = parseLabelsInput(values.labels);
+			return {
+				...spec,
+				listenAddress: values.listenAddress.trim(),
+				transport: values.transport,
+				syslogProtocol: values.syslogProtocol,
+				...(values.transport === 'tcp' && values.certFile
+					? { certFile: values.certFile }
+					: {}),
+				...(values.transport === 'tcp' && values.keyFile
+					? { keyFile: values.keyFile }
+					: {}),
+				...(values.transport === 'tcp' && values.caFile
+					? { caFile: values.caFile }
+					: {}),
+				...(Object.keys(labels).length > 0 ? { labels } : {}),
+			};
+		}
+		case 'sql_query':
+			return {
+				...spec,
+				sqlDriver: values.sqlDriver,
+				sqlDatabase: values.sqlDatabase.trim() || undefined,
+				sqlQueries: values.sqlQueries
+					.filter((q) => q.sql.trim() || q.metricName.trim() || q.valueColumn.trim())
+					.map((q) => ({
+						sql: q.sql.trim(),
+						metricName: q.metricName.trim(),
+						valueColumn: q.valueColumn.trim(),
+						valueType: q.valueType || 'double',
+						...(q.attributeColumns?.length
+							? { attributeColumns: q.attributeColumns }
+							: {}),
+					})),
+			};
+		case 'kafka_metrics':
+			return {
+				...spec,
+				scrapers:
+					values.scrapers.length > 0
+						? values.scrapers
+						: ['brokers', 'topics', 'consumers'],
+				protocolVersion: values.protocolVersion.trim() || undefined,
+			};
+		case 'docker_stats': {
+			const excludedImages = parseList(values.excludedImages);
+			return {
+				...spec,
+				dockerEndpoint:
+					values.dockerEndpoint.trim() || 'unix:///var/run/docker.sock',
+				...(excludedImages.length > 0 ? { excludedImages } : {}),
+			};
+		}
 		default:
 			return spec;
 	}
@@ -220,14 +336,39 @@ export function missingInSource(values: SourceFormValues): string | null {
 		values.kind === 'prometheus' &&
 		values.discoveryMode === 'kubernetes_pods'
 	) {
-		if (!values.podPort.trim()) {
-			return 'Enter a pod port name or number';
+		if (!values.k8sAnnotationScrape && !values.podPort.trim()) {
+			return 'Enter a port name/number or enable annotation discovery';
 		}
 	} else if (address && !values.targets.trim()) {
 		return 'Enter at least one address';
 	}
 	if (values.kind === 'log_files' && !values.paths.trim()) {
 		return 'Enter the path of a log file';
+	}
+	if (values.kind === 'syslog') {
+		if (!values.listenAddress.trim()) {
+			return 'Enter a listen address (host:port)';
+		}
+		if (
+			values.transport === 'tcp' &&
+			Boolean(values.certFile) !== Boolean(values.keyFile)
+		) {
+			return 'Choose both server certificate and key for syslog TLS';
+		}
+		if (values.transport === 'tcp' && values.caFile && !values.certFile) {
+			return 'Client CA verification requires a server certificate and key';
+		}
+	}
+	if (values.kind === 'sql_query') {
+		if (values.sqlDriver === 'postgres' && !values.sqlDatabase.trim()) {
+			return 'Enter a PostgreSQL database name';
+		}
+		const validQueries = values.sqlQueries.filter(
+			(q) => q.sql.trim() && q.metricName.trim() && q.valueColumn.trim(),
+		);
+		if (validQueries.length === 0) {
+			return 'Add at least one SQL query with metric name and value column';
+		}
 	}
 	if (login === 'required' && !values.username.trim()) {
 		return 'Enter the user';
@@ -247,7 +388,17 @@ export function missingInSource(values: SourceFormValues): string | null {
 /** What a source reads, in one line. */
 export function summarizeSpec({ kind, spec }: CollectorSource): string {
 	if (spec.kubernetesPods) {
-		const parts = [`Pods :${spec.kubernetesPods.port ?? ''}`];
+		const role = spec.kubernetesPods.role ?? 'pod';
+		const roleLabel =
+			role === 'service'
+				? 'Services'
+				: role === 'endpoints'
+					? 'Endpoints'
+					: 'Pods';
+		const target = spec.kubernetesPods.port
+			? `${roleLabel} :${spec.kubernetesPods.port}`
+			: `${roleLabel} (prometheus.io/scrape)`;
+		const parts = [target];
 		if (spec.kubernetesPods.namespaces?.length) {
 			parts.push(`in ${spec.kubernetesPods.namespaces.join(', ')}`);
 		}
@@ -264,6 +415,14 @@ export function summarizeSpec({ kind, spec }: CollectorSource): string {
 			return spec.paths?.join(', ') ?? '';
 		case 'windows_events':
 			return spec.channels?.join(', ') ?? '';
+		case 'journald':
+			return spec.units?.length
+				? `Units: ${spec.units.join(', ')}`
+				: `All units (${spec.priority ?? 'info'}+)`;
+		case 'syslog':
+			return `${(spec.transport ?? 'udp').toUpperCase()} ${spec.listenAddress ?? ''}`;
+		case 'docker_stats':
+			return spec.dockerEndpoint ?? 'unix:///var/run/docker.sock';
 		case 'kubernetes_logs':
 			if (spec.namespaces?.length) {
 				return `Namespaces ${spec.namespaces.join(', ')}`;

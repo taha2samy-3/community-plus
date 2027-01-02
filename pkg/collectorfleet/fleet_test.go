@@ -91,6 +91,11 @@ func newTestFleet(t *testing.T) (Service, Handler, valuer.UUID, valuer.UUID) {
 	require.NoError(t, routing.Up(ctx, db))
 	require.NoError(t, routing.Up(ctx, db), "the migration must be idempotent")
 
+	haSync, err := sqlmigration.NewAddCollectorHASyncFactory(schema).New(ctx, settings, sqlmigration.Config{})
+	require.NoError(t, err)
+	require.NoError(t, haSync.Up(ctx, db))
+	require.NoError(t, haSync.Up(ctx, db), "the migration must be idempotent")
+
 	svc := NewService(NewStore(store), nil)
 	return svc, NewHandler(svc), orgA, orgB
 }

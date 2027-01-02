@@ -229,12 +229,78 @@ export type SourceKind =
 	| 'rabbitmq'
 	| 'elasticsearch'
 	| 'nginx'
-	| 'apache';
+	| 'apache'
+	| 'journald'
+	| 'syslog'
+	| 'sql_query'
+	| 'kafka_metrics'
+	| 'docker_stats'
+	| 'haproxy';
+
+export type KubernetesSDRole = 'pod' | 'service' | 'endpoints';
 
 export interface KubernetesPodDiscovery {
+	role?: KubernetesSDRole;
 	namespaces?: string[];
 	labelSelector?: string;
 	port?: string;
+	annotationScrape?: boolean;
+}
+
+export type MetricRelabelAction =
+	| 'keep'
+	| 'drop'
+	| 'replace'
+	| 'labeldrop'
+	| 'labelkeep';
+
+export interface MetricRelabelRule {
+	sourceLabels?: string[];
+	regex?: string;
+	action: MetricRelabelAction;
+	targetLabel?: string;
+	replacement?: string;
+}
+
+export type SQLQueryDriver = 'postgres' | 'mysql' | 'sqlserver';
+
+export interface SQLMetricQuery {
+	sql: string;
+	metricName: string;
+	valueColumn: string;
+	valueType?: 'int' | 'double';
+	attributeColumns?: string[];
+}
+
+export interface SupportBundleVersion {
+	version: number;
+	hash: string;
+	state: string;
+	createdBy: string;
+	createdAt: string;
+	yaml?: string;
+	roleYaml?: Record<string, string>;
+}
+
+export interface SupportBundleSecret {
+	name: string;
+	kind: SecretKind;
+	fileName: string;
+	filePath: string;
+	hasValue: boolean;
+	usedBy?: string[];
+	deployedBy?: string[];
+}
+
+export interface SupportBundle {
+	schemaVersion: number;
+	generatedAt: string;
+	cluster: CollectorCluster;
+	collectors: CollectorInstance[];
+	sources: CollectorSource[];
+	pipelines: CollectorPipeline[];
+	versions: SupportBundleVersion[];
+	secrets: SupportBundleSecret[];
 }
 
 /** Each kind of source uses some of these. */
@@ -259,6 +325,8 @@ export interface SourceSpec {
 	databases?: string[];
 	excludeDatabases?: string[];
 	kubernetesPods?: KubernetesPodDiscovery;
+	sampleLimit?: number;
+	metricRelabelConfigs?: MetricRelabelRule[];
 	paths?: string[];
 	excludePaths?: string[];
 	lineStart?: string;
@@ -266,6 +334,18 @@ export interface SourceSpec {
 	namespaces?: string[];
 	excludeNamespaces?: string[];
 	channels?: string[];
+	units?: string[];
+	priority?: string;
+	listenAddress?: string;
+	transport?: 'udp' | 'tcp';
+	syslogProtocol?: 'rfc5424' | 'rfc3164';
+	sqlDriver?: SQLQueryDriver;
+	sqlDatabase?: string;
+	sqlQueries?: SQLMetricQuery[];
+	scrapers?: string[];
+	protocolVersion?: string;
+	dockerEndpoint?: string;
+	excludedImages?: string[];
 }
 
 export interface SourceClusterOverride {
@@ -541,6 +621,11 @@ export const abortRollout = async (id: string): Promise<CollectorCluster> =>
 export const deleteCluster = async (id: string): Promise<void> => {
 	await axios.delete(`/collectors/clusters/${id}`);
 };
+
+export const getClusterSupportBundle = async (
+	id: string,
+): Promise<SupportBundle> =>
+	unwrap(await axios.get(`/collectors/clusters/${id}/support-bundle`));
 
 export const deleteCollectorInstance = async (
 	clusterId: string,

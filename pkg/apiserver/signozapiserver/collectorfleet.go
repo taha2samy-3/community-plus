@@ -117,6 +117,23 @@ func (provider *provider) addCollectorFleetRoutes(router *mux.Router) error {
 		return err
 	}
 
+	if err := router.Handle("/api/v1/collectors/clusters/{id}/support-bundle", handler.New(
+		provider.authzMiddleware.AdminAccess(provider.collectorFleetHandler.GetClusterSupportBundle),
+		handler.OpenAPIDef{
+			ID:                  "GetCollectorClusterSupportBundle",
+			Tags:                []string{"collectors"},
+			Summary:             "Download redacted collector cluster support bundle",
+			Description:         "Returns a redacted diagnostic bundle for a cluster including collector status, sources, pipelines, recent versions, and secret references without secret values or headers.",
+			Response:            new(collectorfleettypes.SupportBundle),
+			ResponseContentType: "application/json",
+			SuccessStatusCode:   http.StatusOK,
+			ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusNotFound, http.StatusForbidden},
+			SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+		},
+	)).Methods(http.MethodGet).GetError(); err != nil {
+		return err
+	}
+
 	if err := router.Handle("/api/v1/collectors/clusters/{id}", handler.New(
 		provider.authzMiddleware.AdminAccess(provider.collectorFleetHandler.UpdateCluster),
 		handler.OpenAPIDef{

@@ -36,18 +36,53 @@ const (
 )
 
 var (
-	jobNamePattern  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
-	labelKeyPattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_.-]{0,127}$`)
-	fileNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
-	k8sSelectorRe   = regexp.MustCompile(`^[A-Za-z0-9_./,=!\s()-]{1,256}$`)
-	k8sPortNameRe   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$`)
+	jobNamePattern     = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
+	labelKeyPattern    = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_.-]{0,127}$`)
+	fileNamePattern    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
+	k8sSelectorRe      = regexp.MustCompile(`^[A-Za-z0-9_./,=!\s()-]{1,256}$`)
+	k8sPortNameRe      = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$`)
+	sqlMetricNamePattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9._-]{0,127}$`)
+	sqlColumnPattern   = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]{0,127}$`)
+	journalUnitPattern = regexp.MustCompile(`^[a-zA-Z0-9@_.:-]{1,128}$`)
+	semverPattern      = regexp.MustCompile(`^\d+\.\d+\.\d+(\.\d+)?$`)
 )
 
-// KubernetesPodDiscovery discovers Prometheus scrape targets from Kubernetes pods.
+const (
+	K8sSDRolePod       = "pod"
+	K8sSDRoleService   = "service"
+	K8sSDRoleEndpoints = "endpoints"
+
+	MaxSampleLimit         = 10_000_000
+	MaxMetricRelabelRules  = 50
+	MaxSQLQueriesPerSource = 20
+	MaxSQLQueryLength      = 4096
+)
+
+// KubernetesPodDiscovery discovers Prometheus scrape targets from Kubernetes pods, services, or endpoints.
 type KubernetesPodDiscovery struct {
-	Namespaces    []string `json:"namespaces,omitempty"`
-	LabelSelector string   `json:"labelSelector,omitempty"`
-	Port          string   `json:"port,omitempty"`
+	Role             string   `json:"role,omitempty"`
+	Namespaces       []string `json:"namespaces,omitempty"`
+	LabelSelector    string   `json:"labelSelector,omitempty"`
+	Port             string   `json:"port,omitempty"`
+	AnnotationScrape bool     `json:"annotationScrape,omitempty"`
+}
+
+// MetricRelabelRule defines one Prometheus metric_relabel_configs rule.
+type MetricRelabelRule struct {
+	SourceLabels []string `json:"sourceLabels,omitempty"`
+	Regex        string   `json:"regex,omitempty"`
+	Action       string   `json:"action"`
+	TargetLabel  string   `json:"targetLabel,omitempty"`
+	Replacement  string   `json:"replacement,omitempty"`
+}
+
+// SQLMetricQuery defines one SQL query mapped to an OpenTelemetry metric in sql_query receiver.
+type SQLMetricQuery struct {
+	SQL              string   `json:"sql"`
+	MetricName       string   `json:"metricName"`
+	ValueColumn      string   `json:"valueColumn"`
+	ValueType        string   `json:"valueType,omitempty"`
+	AttributeColumns []string `json:"attributeColumns,omitempty"`
 }
 
 // SourceSpec is what a source collects. Its kind tells which fields it uses.
@@ -75,8 +110,12 @@ type SourceSpec struct {
 	// Databases limits PostgreSQL scraping to matching databases (supports * wildcards). All when empty.
 	Databases        []string `json:"databases,omitempty"`
 	ExcludeDatabases []string `json:"excludeDatabases,omitempty"`
-	// KubernetesPods enables Kubernetes pod discovery for Prometheus sources.
+	// KubernetesPods enables Kubernetes pod/service/endpoints discovery for Prometheus sources.
 	KubernetesPods *KubernetesPodDiscovery `json:"kubernetesPods,omitempty"`
+	// SampleLimit caps scraped samples per Prometheus target (0 = unlimited).
+	SampleLimit int `json:"sampleLimit,omitempty"`
+	// MetricRelabelConfigs filters or transforms metrics after Prometheus scraping.
+	MetricRelabelConfigs []MetricRelabelRule `json:"metricRelabelConfigs,omitempty"`
 	// Paths of log files, with * for any name and ** for any folders.
 	Paths        []string `json:"paths,omitempty"`
 	ExcludePaths []string `json:"excludePaths,omitempty"`
@@ -89,6 +128,30 @@ type SourceSpec struct {
 	ExcludeNamespaces []string `json:"excludeNamespaces,omitempty"`
 	// Channels are Windows event logs, such as System.
 	Channels []string `json:"channels,omitempty"`
+	// Units filters systemd journald units (e.g. sshd, docker). Empty reads all units.
+	Units []string `json:"units,omitempty"`
+	// Priority sets the minimum systemd journald priority (emerg..debug).
+	Priority string `json:"priority,omitempty"`
+	// ListenAddress is host:port for syslog receiver.
+	ListenAddress string `json:"listenAddress,omitempty"`
+	// Transport is udp or tcp for syslog receiver.
+	Transport string `json:"transport,omitempty"`
+	// SyslogProtocol is rfc5424 or rfc3164 for syslog receiver.
+	SyslogProtocol string `json:"syslogProtocol,omitempty"`
+	// SQLDriver selects postgres, mysql, or sqlserver for sql_query receiver.
+	SQLDriver string `json:"sqlDriver,omitempty"`
+	// SQLDatabase is the database name for sql_query receiver.
+	SQLDatabase string `json:"sqlDatabase,omitempty"`
+	// SQLQueries defines SQL metric queries for sql_query receiver.
+	SQLQueries []SQLMetricQuery `json:"sqlQueries,omitempty"`
+	// Scrapers selects kafka_metrics scrapers (brokers, topics, consumers).
+	Scrapers []string `json:"scrapers,omitempty"`
+	// ProtocolVersion sets optional Kafka protocol version (e.g. 2.0.0).
+	ProtocolVersion string `json:"protocolVersion,omitempty"`
+	// DockerEndpoint sets the Docker daemon socket or URL for docker_stats.
+	DockerEndpoint string `json:"dockerEndpoint,omitempty"`
+	// ExcludedImages skips matching container images in docker_stats.
+	ExcludedImages []string `json:"excludedImages,omitempty"`
 }
 
 // SourceClusterOverride adjusts or pauses a source for one specific cluster without duplicating the source.
@@ -497,6 +560,12 @@ func ValidateAndNormalizeSource(kind, name string, spec SourceSpec) (string, Sou
 	if out.TargetLabels, err = validateTargetLabels(spec.TargetLabels, out.Targets); err != nil {
 		return "", SourceSpec{}, err
 	}
+	if out.SampleLimit < 0 || out.SampleLimit > MaxSampleLimit {
+		return "", SourceSpec{}, errors.NewInvalidInputf(errors.CodeInvalidInput, "sampleLimit must be between 0 and %d", MaxSampleLimit)
+	}
+	if out.MetricRelabelConfigs, err = validateMetricRelabelRules(spec.MetricRelabelConfigs); err != nil {
+		return "", SourceSpec{}, err
+	}
 
 	return name, out, nil
 }
@@ -545,6 +614,15 @@ func validateTargetLabels(raw map[string]map[string]string, validTargets []strin
 }
 
 func validateKubernetesPods(raw *KubernetesPodDiscovery) (*KubernetesPodDiscovery, error) {
+	role := strings.ToLower(strings.TrimSpace(raw.Role))
+	if role == "" {
+		role = K8sSDRolePod
+	}
+	switch role {
+	case K8sSDRolePod, K8sSDRoleService, K8sSDRoleEndpoints:
+	default:
+		return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "kubernetesPods role must be pod, service, or endpoints")
+	}
 	namespaces, err := cleanNames(raw.Namespaces, namespacePattern, "namespace")
 	if err != nil {
 		return nil, err
@@ -556,24 +634,100 @@ func validateKubernetesPods(raw *KubernetesPodDiscovery) (*KubernetesPodDiscover
 		}
 	}
 	port := strings.TrimSpace(raw.Port)
-	if port == "" {
-		return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "kubernetesPods port is required")
+	if !raw.AnnotationScrape && port == "" {
+		return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "kubernetesPods port is required unless annotationScrape is enabled")
 	}
-	if containsExpansion(port) {
-		return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "variable expansion syntax (${...}) is not allowed")
-	}
-	if n, err := strconv.Atoi(port); err == nil {
-		if n < 1 || n > 65535 {
-			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "kubernetesPods port %q must be between 1 and 65535", port)
+	if port != "" {
+		if containsExpansion(port) {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "variable expansion syntax (${...}) is not allowed")
 		}
-	} else if !k8sPortNameRe.MatchString(port) {
-		return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "kubernetesPods port %q must be a port number (1-65535) or a Kubernetes port name", port)
+		if n, err := strconv.Atoi(port); err == nil {
+			if n < 1 || n > 65535 {
+				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "kubernetesPods port %q must be between 1 and 65535", port)
+			}
+		} else if role == K8sSDRoleService {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "kubernetesPods port %q must be a port number (1-65535) when role is service", port)
+		} else if !k8sPortNameRe.MatchString(port) {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "kubernetesPods port %q must be a port number (1-65535) or a Kubernetes port name", port)
+		}
 	}
-	return &KubernetesPodDiscovery{
-		Namespaces:    namespaces,
-		LabelSelector: selector,
-		Port:          port,
-	}, nil
+	out := &KubernetesPodDiscovery{
+		Namespaces:       namespaces,
+		LabelSelector:    selector,
+		Port:             port,
+		AnnotationScrape: raw.AnnotationScrape,
+	}
+	if role != K8sSDRolePod {
+		out.Role = role
+	}
+	return out, nil
+}
+
+func validateMetricRelabelRules(raw []MetricRelabelRule) ([]MetricRelabelRule, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	if len(raw) > MaxMetricRelabelRules {
+		return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "at most %d metricRelabelConfigs rules are allowed", MaxMetricRelabelRules)
+	}
+	out := make([]MetricRelabelRule, 0, len(raw))
+	for idx, r := range raw {
+		action := strings.ToLower(strings.TrimSpace(r.Action))
+		switch action {
+		case "keep", "drop", "replace", "labeldrop", "labelkeep":
+		default:
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "metricRelabelConfigs[%d] action %q must be keep, drop, replace, labeldrop, or labelkeep", idx, r.Action)
+		}
+		var srcLabels []string
+		for _, lbl := range r.SourceLabels {
+			trimmed := strings.TrimSpace(lbl)
+			if trimmed == "" {
+				continue
+			}
+			if !labelKeyPattern.MatchString(trimmed) || containsExpansion(trimmed) {
+				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "metricRelabelConfigs[%d] sourceLabel %q is invalid", idx, lbl)
+			}
+			srcLabels = append(srcLabels, trimmed)
+		}
+		if (action == "keep" || action == "drop" || action == "replace") && len(srcLabels) == 0 {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "metricRelabelConfigs[%d] requires at least one sourceLabel for %s", idx, action)
+		}
+		regexStr := strings.TrimSpace(r.Regex)
+		if regexStr == "" && (action == "keep" || action == "drop" || action == "labeldrop" || action == "labelkeep") {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "metricRelabelConfigs[%d] regex is required for %s", idx, action)
+		}
+		if regexStr != "" {
+			if containsExpansion(regexStr) || strings.ContainsAny(regexStr, "\n\r") {
+				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "metricRelabelConfigs[%d] regex is invalid", idx)
+			}
+			if _, err := regexp.Compile(regexStr); err != nil {
+				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "metricRelabelConfigs[%d] regex: %v", idx, err)
+			}
+		}
+		targetLabel := strings.TrimSpace(r.TargetLabel)
+		if action == "replace" {
+			if targetLabel == "" || !labelKeyPattern.MatchString(targetLabel) || containsExpansion(targetLabel) {
+				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "metricRelabelConfigs[%d] valid targetLabel is required for replace", idx)
+			}
+		} else {
+			targetLabel = ""
+		}
+		replacement := strings.TrimSpace(r.Replacement)
+		if containsExpansion(replacement) || strings.ContainsAny(replacement, "\n\r") {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "metricRelabelConfigs[%d] replacement is invalid", idx)
+		}
+		if action != "replace" {
+			replacement = ""
+		}
+		out = append(out, MetricRelabelRule{
+			SourceLabels: srcLabels,
+			Regex:        regexStr,
+			Action:       action,
+			TargetLabel:  targetLabel,
+			Replacement:  replacement,
+		})
+	}
+	return out, nil
 }
 
 func isNumericPort(port string) bool {

@@ -6,16 +6,17 @@ import (
 	"maps"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/SigNoz/signoz/pkg/auditor"
 	"github.com/SigNoz/signoz/pkg/errors"
+	"github.com/SigNoz/signoz/pkg/factory"
 	"github.com/SigNoz/signoz/pkg/querier"
 	"github.com/SigNoz/signoz/pkg/types"
 	"github.com/SigNoz/signoz/pkg/types/collectorfleettypes"
 	"github.com/SigNoz/signoz/pkg/valuer"
 	opampCommon "github.com/open-telemetry/opamp-go/client/types"
-	"github.com/open-telemetry/opamp-go/protobufs"
 	"github.com/open-telemetry/opamp-go/server"
 	opampTypes "github.com/open-telemetry/opamp-go/server/types"
 	"github.com/uptrace/bun"
@@ -23,9 +24,13 @@ import (
 )
 
 type Service interface {
+	factory.ServiceWithHealthy
+
 	CreateCluster(ctx context.Context, orgID valuer.UUID, req *collectorfleettypes.PostableCluster) (*collectorfleettypes.GettableClusterWithToken, error)
 	ListClusters(ctx context.Context, orgID valuer.UUID) ([]collectorfleettypes.GettableCluster, error)
 	GetCluster(ctx context.Context, orgID, id valuer.UUID) (*collectorfleettypes.GettableCluster, error)
+	GetClusterSupportBundle(ctx context.Context, orgID, clusterID valuer.UUID) (*collectorfleettypes.SupportBundle, error)
+	SyncConnectedClustersOnce(ctx context.Context) error
 	UpdateCluster(ctx context.Context, orgID, id valuer.UUID, req *collectorfleettypes.UpdatableCluster) (*collectorfleettypes.GettableCluster, error)
 	UpdateClusterOptions(ctx context.Context, orgID, id valuer.UUID, req *collectorfleettypes.ClusterOptionsPayload) (*collectorfleettypes.GettableCluster, error)
 	UpdateClusterDelivery(ctx context.Context, orgID, id valuer.UUID, req *collectorfleettypes.ClusterDeliveryPayload) (*collectorfleettypes.GettableCluster, error)
@@ -121,12 +126,20 @@ type service struct {
 	// lostReports holds the collectors whose last report could not be stored.
 	lostReports sync.Map
 
-	opampOnce    sync.Once
-	opampHandler http.Handler
-	opampConnCtx server.ConnContext
-	opampServer  server.OpAMPServer
-	opampErr     error
-	logger       opampCommon.Logger
+	opampOnce      sync.Once
+	opampHandler   http.Handler
+	opampConnCtx   server.ConnContext
+	opampServer    server.OpAMPServer
+	opampErr       error
+	logger         opampCommon.Logger
+	haSyncInterval time.Duration
+	started        atomic.Bool
+	healthyOnce    sync.Once
+	healthyC       chan struct{}
+	stopOnce       sync.Once
+	stopC          chan struct{}
+	stoppedOnce    sync.Once
+	stoppedC       chan struct{}
 }
 
 func sliceToExpr(values []string) any {
@@ -142,14 +155,18 @@ func NewService(store Store, logger opampCommon.Logger) Service {
 		logger.Errorf(context.Background(), "collector secrets are unavailable: %v", err)
 	}
 	return &service{
-		store:       store,
-		cipher:      cipher,
-		now:         func() time.Time { return time.Now().UTC() },
-		staleAfter:  collectorfleettypes.DefaultStaleAfter,
-		connections: make(map[string]map[opampTypes.Connection]*liveOpAMPConn),
-		graceTimers: make(map[string]*time.Timer),
-		healthCache: make(map[string]cachedHealthTelemetry),
-		logger:      logger,
+		store:          store,
+		cipher:         cipher,
+		now:            func() time.Time { return time.Now().UTC() },
+		staleAfter:     collectorfleettypes.DefaultStaleAfter,
+		connections:    make(map[string]map[opampTypes.Connection]*liveOpAMPConn),
+		graceTimers:    make(map[string]*time.Timer),
+		healthCache:    make(map[string]cachedHealthTelemetry),
+		logger:         logger,
+		haSyncInterval: defaultHASyncInterval,
+		healthyC:       make(chan struct{}),
+		stopC:          make(chan struct{}),
+		stoppedC:       make(chan struct{}),
 	}
 }
 
@@ -437,28 +454,19 @@ func (s *service) RestartCollector(ctx context.Context, orgID, clusterID valuer.
 	if _, err := s.store.GetCluster(ctx, orgID, clusterID); err != nil {
 		return err
 	}
-	s.mu.RLock()
-	var target *liveOpAMPConn
-	for _, entry := range s.connections[clusterID.StringValue()] {
-		if entry.instanceUID == instanceUID {
-			target = entry
-			break
-		}
+	if target := s.localConnForInstance(clusterID, instanceUID); target != nil {
+		_, _ = s.store.ClearInstanceRestart(ctx, clusterID, instanceUID)
+		return sendRestartCommand(ctx, target)
 	}
-	s.mu.RUnlock()
-	if target == nil {
+	// Multi-replica HA fallback: queue restart in DB if the collector is connected to another replica.
+	stored, err := s.storedInstance(ctx, clusterID, instanceUID)
+	if err != nil {
+		return err
+	}
+	if stored.InstanceUID == "" || collectorfleettypes.EffectiveInstanceState(stored.State, stored.LastSeenAt, s.now(), s.staleAfter) == collectorfleettypes.StateDisconnected {
 		return errors.NewInvalidInputf(errors.CodeInvalidInput, "collector %q is not connected over WebSocket and cannot be restarted remotely", instanceUID)
 	}
-	target.sendMu.Lock()
-	err := target.conn.Send(ctx, &protobufs.ServerToAgent{
-		InstanceUid:  target.rawInstanceUID,
-		Capabilities: uint64(opampCapabilities),
-		Command: &protobufs.ServerToAgentCommand{
-			Type: protobufs.CommandType_CommandType_Restart,
-		},
-	})
-	target.sendMu.Unlock()
-	return err
+	return s.store.RequestInstanceRestart(ctx, clusterID, instanceUID, s.now())
 }
 
 func (s *service) AuthenticateBearerToken(ctx context.Context, authHeader string) (*collectorfleettypes.CollectorCluster, error) {

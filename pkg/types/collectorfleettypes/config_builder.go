@@ -50,10 +50,12 @@ func EscapeCollectorDollar(s string) string {
 func SourceSecretFiles(spec SourceSpec, secretFiles map[string]string) []string {
 	var paths []string
 	switch spec.AuthKind {
-	case AuthKindBearer, AuthKindBasic, AuthKindOAuth2, "":
+	case AuthKindBearer, AuthKindBasic, AuthKindOAuth2:
 		paths = append(paths, secretFiles[spec.SecretName])
 	case AuthKindMTLS:
 		paths = append(paths, spec.CertFile, spec.KeyFile)
+	case "":
+		paths = append(paths, secretFiles[spec.SecretName], spec.CertFile, spec.KeyFile)
 	}
 	if spec.CAFile != "" {
 		paths = append(paths, spec.CAFile)
@@ -124,9 +126,26 @@ func ConfigSecretFiles(configs ...string) (credentials, certificates []string, e
 				continue
 			}
 			if tlsCfg, ok := recv["tls"].(map[string]any); ok {
-				for _, key := range []string{"ca_file", "cert_file", "key_file"} {
+				for _, key := range []string{"ca_file", "client_ca_file", "cert_file", "key_file"} {
 					if f, ok := tlsCfg[key].(string); ok {
 						certificates = append(certificates, f)
+					}
+				}
+			}
+			if tcpCfg, ok := recv["tcp"].(map[string]any); ok {
+				if tlsCfg, ok := tcpCfg["tls"].(map[string]any); ok {
+					for _, key := range []string{"ca_file", "client_ca_file", "cert_file", "key_file"} {
+						if f, ok := tlsCfg[key].(string); ok {
+							certificates = append(certificates, f)
+						}
+					}
+				}
+			}
+			if dsn, ok := recv["datasource"].(string); ok {
+				if _, after, found := strings.Cut(dsn, "sslrootcert="); found {
+					certPath, _, _ := strings.Cut(after, "&")
+					if certPath != "" {
+						certificates = append(certificates, certPath)
 					}
 				}
 			}
@@ -190,6 +209,9 @@ func buildScrapeJobMap(name string, spec SourceSpec, secretFilePath string) (map
 	if spec.ScrapeTimeout != "" {
 		job["scrape_timeout"] = spec.ScrapeTimeout
 	}
+	if spec.SampleLimit > 0 {
+		job["sample_limit"] = spec.SampleLimit
+	}
 
 	if len(spec.Targets) > 0 {
 		if len(spec.TargetLabels) == 0 {
@@ -212,60 +234,125 @@ func buildScrapeJobMap(name string, spec SourceSpec, secretFilePath string) (map
 	}
 
 	if spec.KubernetesPods != nil {
-		sd := map[string]any{"role": "pod"}
+		role := spec.KubernetesPods.Role
+		if role == "" {
+			role = K8sSDRolePod
+		}
+		sd := map[string]any{"role": role}
 		if len(spec.KubernetesPods.Namespaces) > 0 {
 			sd["namespaces"] = map[string]any{"names": spec.KubernetesPods.Namespaces}
 		}
 		if spec.KubernetesPods.LabelSelector != "" {
 			sd["selectors"] = []any{
 				map[string]any{
-					"role":  "pod",
+					"role":  role,
 					"label": EscapeCollectorDollar(spec.KubernetesPods.LabelSelector),
 				},
 			}
 		}
 		job["kubernetes_sd_configs"] = []any{sd}
 
-		relabels := []any{
-			map[string]any{
+		var relabels []any
+		if role == K8sSDRolePod || role == K8sSDRoleEndpoints {
+			relabels = append(relabels, map[string]any{
 				"source_labels": []string{"__meta_kubernetes_pod_phase"},
 				"regex":         "Pending|Succeeded|Failed|Unknown",
 				"action":        "drop",
-			},
+			})
 		}
+
+		if spec.KubernetesPods.AnnotationScrape {
+			annPrefix := "__meta_kubernetes_pod_annotation_prometheus_io_"
+			if role == K8sSDRoleService || role == K8sSDRoleEndpoints {
+				annPrefix = "__meta_kubernetes_service_annotation_prometheus_io_"
+			}
+			relabels = append(relabels,
+				map[string]any{
+					"source_labels": []string{annPrefix + "scrape"},
+					"action":        "keep",
+					"regex":         "true",
+				},
+				map[string]any{
+					"source_labels": []string{annPrefix + "scheme"},
+					"action":        "replace",
+					"target_label":  "__scheme__",
+					"regex":         "(https?)",
+				},
+				map[string]any{
+					"source_labels": []string{annPrefix + "path"},
+					"action":        "replace",
+					"target_label":  "__metrics_path__",
+					"regex":         "(.+)",
+				},
+				map[string]any{
+					"source_labels": []string{"__address__", annPrefix + "port"},
+					"action":        "replace",
+					"target_label":  "__address__",
+					"regex":         `([^:]+)(?::\d+)?;(\d+)`,
+					"replacement":   "$$1:$$2",
+				},
+			)
+		}
+
 		port := spec.KubernetesPods.Port
-		if isNumericPort(port) {
+		if port != "" {
+			if isNumericPort(port) {
+				if role == K8sSDRolePod {
+					relabels = append(relabels, map[string]any{
+						"source_labels": []string{"__meta_kubernetes_pod_ip"},
+						"regex":         "(.+)",
+						"replacement":   "$$1:" + port,
+						"target_label":  "__address__",
+						"action":        "replace",
+					})
+				} else {
+					relabels = append(relabels, map[string]any{
+						"source_labels": []string{"__address__"},
+						"regex":         `([^:]+)(?::\d+)?`,
+						"replacement":   "$$1:" + port,
+						"target_label":  "__address__",
+						"action":        "replace",
+					})
+				}
+			} else {
+				portLabel := "__meta_kubernetes_pod_container_port_name"
+				if role == K8sSDRoleEndpoints {
+					portLabel = "__meta_kubernetes_endpoint_port_name"
+				}
+				relabels = append(relabels, map[string]any{
+					"source_labels": []string{portLabel},
+					"regex":         "^" + regexp.QuoteMeta(EscapeCollectorDollar(port)) + "$",
+					"action":        "keep",
+				})
+			}
+		}
+
+		if role == K8sSDRoleService || role == K8sSDRoleEndpoints {
 			relabels = append(relabels, map[string]any{
-				"source_labels": []string{"__meta_kubernetes_pod_ip"},
-				"regex":         "(.+)",
-				"replacement":   "$$1:" + port,
-				"target_label":  "__address__",
+				"source_labels": []string{"__meta_kubernetes_service_name"},
+				"target_label":  "k8s.service.name",
 				"action":        "replace",
 			})
-		} else {
-			relabels = append(relabels, map[string]any{
-				"source_labels": []string{"__meta_kubernetes_pod_container_port_name"},
-				"regex":         "^" + regexp.QuoteMeta(EscapeCollectorDollar(port)) + "$",
-				"action":        "keep",
-			})
 		}
-		relabels = append(relabels,
-			map[string]any{
+		if role == K8sSDRolePod || role == K8sSDRoleEndpoints {
+			relabels = append(relabels, map[string]any{
 				"source_labels": []string{"__meta_kubernetes_pod_name"},
 				"target_label":  "k8s.pod.name",
 				"action":        "replace",
-			},
-			map[string]any{
-				"source_labels": []string{"__meta_kubernetes_namespace"},
-				"target_label":  "k8s.namespace.name",
-				"action":        "replace",
-			},
-			map[string]any{
+			})
+		}
+		relabels = append(relabels, map[string]any{
+			"source_labels": []string{"__meta_kubernetes_namespace"},
+			"target_label":  "k8s.namespace.name",
+			"action":        "replace",
+		})
+		if role == K8sSDRolePod || role == K8sSDRoleEndpoints {
+			relabels = append(relabels, map[string]any{
 				"source_labels": []string{"__meta_kubernetes_pod_node_name"},
 				"target_label":  "k8s.node.name",
 				"action":        "replace",
-			},
-		)
+			})
+		}
 		for _, key := range slices.Sorted(maps.Keys(spec.Labels)) {
 			relabels = append(relabels, map[string]any{
 				"target_label": EscapeCollectorDollar(key),
@@ -274,6 +361,27 @@ func buildScrapeJobMap(name string, spec SourceSpec, secretFilePath string) (map
 			})
 		}
 		job["relabel_configs"] = relabels
+	}
+
+	if len(spec.MetricRelabelConfigs) > 0 {
+		mrelabels := make([]any, 0, len(spec.MetricRelabelConfigs))
+		for _, rule := range spec.MetricRelabelConfigs {
+			entry := map[string]any{"action": rule.Action}
+			if len(rule.SourceLabels) > 0 {
+				entry["source_labels"] = escapeSlice(rule.SourceLabels)
+			}
+			if rule.Regex != "" {
+				entry["regex"] = EscapeCollectorDollar(rule.Regex)
+			}
+			if rule.TargetLabel != "" {
+				entry["target_label"] = EscapeCollectorDollar(rule.TargetLabel)
+			}
+			if rule.Replacement != "" {
+				entry["replacement"] = EscapeCollectorDollar(rule.Replacement)
+			}
+			mrelabels = append(mrelabels, entry)
+		}
+		job["metric_relabel_configs"] = mrelabels
 	}
 
 	switch spec.AuthKind {
