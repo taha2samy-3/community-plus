@@ -142,8 +142,13 @@ func (server *Server) BatchCheck(ctx context.Context, tupleReq map[string]*openf
 	return response, nil
 }
 
+func isAuditOnlyResource(resource coretypes.Resource) bool {
+	return resource == coretypes.ResourceTelemetryResourceAuditLogs ||
+		resource == coretypes.ResourceMetaResourceAuditLogsField
+}
+
 func (server *Server) CheckWithTupleCreation(ctx context.Context, claims authtypes.Claims, orgID valuer.UUID, _ authtypes.Relation, resource coretypes.Resource, _ []coretypes.Selector, roleSelectors []coretypes.Selector) error {
-	if resource == coretypes.ResourceTelemetryResourceAuditLogs {
+	if isAuditOnlyResource(resource) {
 		roleSelectors = []coretypes.Selector{coretypes.TypeRole.MustSelector(authtypes.SigNozAdminRoleName)}
 	}
 	subject := ""
@@ -187,7 +192,7 @@ func (server *Server) CheckWithTupleCreation(ctx context.Context, claims authtyp
 }
 
 func (server *Server) CheckWithTupleCreationWithoutClaims(ctx context.Context, orgID valuer.UUID, _ authtypes.Relation, resource coretypes.Resource, _ []coretypes.Selector, roleSelectors []coretypes.Selector) error {
-	if resource == coretypes.ResourceTelemetryResourceAuditLogs {
+	if isAuditOnlyResource(resource) {
 		return errors.Newf(errors.TypeForbidden, authtypes.ErrCodeAuthZForbidden, "anonymous subjects are not authorized to access audit logs")
 	}
 	subject, err := authtypes.NewSubject(coretypes.NewResourceAnonymous(), coretypes.AnonymousUser.String(), orgID, nil)

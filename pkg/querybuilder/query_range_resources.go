@@ -3,6 +3,7 @@ package querybuilder
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -89,17 +90,35 @@ func PromQLResources(coretypes.ExtractorContext) ([]coretypes.ResourceWithID, er
 	}}, nil
 }
 
+var auditDatabasePattern = regexp.MustCompile(`(?i)\bsignoz_audit\b`)
+
+func referencesAuditDatabase(sql string) bool {
+	return auditDatabasePattern.MatchString(sql)
+}
+
 // ClickHouseSQLResources is the resource set of a bare ClickHouse SQL query. The
 // statement can read any signal, so it needs the clickhouse_sql wildcard on all of them.
-func ClickHouseSQLResources(coretypes.ExtractorContext) ([]coretypes.ResourceWithID, error) {
+// Queries referencing the signoz_audit database also require audit logs read access.
+func ClickHouseSQLResources(ec coretypes.ExtractorContext) ([]coretypes.ResourceWithID, error) {
+	return clickHouseSQLResourcesForQuery(gjson.GetBytes(ec.RequestBody, "query").String()), nil
+}
+
+func clickHouseSQLResourcesForQuery(sql string) []coretypes.ResourceWithID {
 	typeWildcard := qbtypes.QueryTypeClickHouseSQL.StringValue() + "/" + coretypes.WildCardSelectorString
 
-	return []coretypes.ResourceWithID{
+	refs := []coretypes.ResourceWithID{
 		{Resource: coretypes.ResourceTelemetryResourceLogs, ID: typeWildcard},
 		{Resource: coretypes.ResourceTelemetryResourceTraces, ID: typeWildcard},
 		{Resource: coretypes.ResourceTelemetryResourceMetrics, ID: typeWildcard},
 		{Resource: coretypes.ResourceTelemetryResourceMeterMetrics, ID: typeWildcard},
-	}, nil
+	}
+	if referencesAuditDatabase(sql) {
+		refs = append(refs, coretypes.ResourceWithID{
+			Resource: coretypes.ResourceTelemetryResourceAuditLogs,
+			ID:       typeWildcard,
+		})
+	}
+	return refs
 }
 
 func BuilderQueryResources(resource coretypes.Resource, expression string) ([]coretypes.ResourceWithID, error) {
@@ -131,7 +150,7 @@ func resourcesForQuery(query gjson.Result, variables map[string]qbtypes.Variable
 	case qbtypes.QueryTypePromQL.StringValue():
 		return []coretypes.ResourceWithID{{Resource: coretypes.ResourceTelemetryResourceMetrics, ID: typeWildcard}}, nil
 	case qbtypes.QueryTypeClickHouseSQL.StringValue():
-		return ClickHouseSQLResources(coretypes.ExtractorContext{})
+		return clickHouseSQLResourcesForQuery(query.Get("spec.query").String()), nil
 	case qbtypes.QueryTypeFormula.StringValue(), qbtypes.QueryTypeJoin.StringValue(), qbtypes.QueryTypeTraceOperator.StringValue():
 		return nil, nil
 	default:

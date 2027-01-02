@@ -5,6 +5,7 @@ import docker.errors
 import pytest
 import requests
 from testcontainers.core.container import Network
+from testcontainers.core.waiting_utils import wait_for_logs
 from testcontainers.keycloak import KeycloakContainer
 
 from fixtures import reuse, types
@@ -20,7 +21,7 @@ IDP_ROOT_PASSWORD = "password"
 class _ResilientKeycloakContainer(KeycloakContainer):
     """Tolerate transient HTTP 404/5xx on /health/ready while Keycloak 26 boots."""
 
-    def _connect(self) -> None:
+    def _readiness_probe(self) -> None:
         host = self.get_container_host_ip()
         mgmt_port = self.get_exposed_port(self.management_port)
         url = f"http://{host}:{mgmt_port}/health/ready"
@@ -30,12 +31,16 @@ class _ResilientKeycloakContainer(KeycloakContainer):
             try:
                 response = requests.get(url, timeout=3)
                 if response.status_code == 200:
-                    return
+                    break
                 last_err = RuntimeError(f"Keycloak /health/ready returned {response.status_code}")
             except requests.RequestException as exc:
                 last_err = exc
             time.sleep(1)
-        raise TimeoutError(f"Keycloak did not become ready at {url}: {last_err}")
+        else:
+            raise TimeoutError(f"Keycloak did not become ready at {url}: {last_err}")
+
+        wait_for_logs(self, r"started in \d+\.\d+s", timeout=60)
+        wait_for_logs(self, r"Created temporary admin user|Added user '", timeout=60)
 
 
 @pytest.fixture(name="idp", scope="package")

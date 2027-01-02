@@ -53,17 +53,22 @@ func TestProviderStartStop(t *testing.T) {
 
 func TestCheckWithTupleCreationWithoutClaimsDeniesAuditLogs(t *testing.T) {
 	server := &Server{}
-	err := server.CheckWithTupleCreationWithoutClaims(
-		context.Background(),
-		valuer.GenerateUUID(),
-		authtypes.Relation{Verb: coretypes.VerbRead},
+	for _, resource := range []coretypes.Resource{
 		coretypes.ResourceTelemetryResourceAuditLogs,
-		nil,
-		[]coretypes.Selector{
-			coretypes.TypeRole.MustSelector(authtypes.SigNozAdminRoleName),
-			coretypes.TypeRole.MustSelector(authtypes.SigNozViewerRoleName),
-		},
-	)
-	require.Error(t, err)
-	require.ErrorContains(t, err, "audit logs")
+		coretypes.ResourceMetaResourceAuditLogsField,
+	} {
+		err := server.CheckWithTupleCreationWithoutClaims(
+			context.Background(),
+			valuer.GenerateUUID(),
+			authtypes.Relation{Verb: coretypes.VerbRead},
+			resource,
+			nil,
+			[]coretypes.Selector{
+				coretypes.TypeRole.MustSelector(authtypes.SigNozAdminRoleName),
+				coretypes.TypeRole.MustSelector(authtypes.SigNozViewerRoleName),
+			},
+		)
+		require.Error(t, err)
+		require.ErrorContains(t, err, "audit logs")
+	}
 }

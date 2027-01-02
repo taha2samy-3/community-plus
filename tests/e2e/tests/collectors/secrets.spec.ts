@@ -48,17 +48,15 @@ test.describe('Collectors — secrets', () => {
 				cluster.name,
 			);
 
-			// Deleting a secret still referenced by a source shows an error in the dialog.
-			await collectors.secrets.deleteButton(secretName).click();
-			await expect(collectors.secrets.deleteDialog()).toBeVisible();
-			await collectors.secrets.confirmDelete();
-			await expect(collectors.secrets.deleteError()).toBeVisible();
-			await collectors.secrets.cancelDelete();
+			// A secret still referenced by a source disables deletion.
+			await expect(collectors.secrets.deleteButton(secretName)).toBeDisabled();
 
 			// Remove the source first, then delete the secret cleanly.
 			await collectors.api.deleteSource(source.id);
 			await collectors.reload();
+			await expect(collectors.secrets.deleteButton(secretName)).toBeEnabled();
 			await collectors.secrets.deleteButton(secretName).click();
+			await expect(collectors.secrets.deleteDialog()).toBeVisible();
 			await collectors.secrets.confirmDelete();
 			await expect(collectors.secrets.replaceButton(secretName)).toBeHidden();
 		} finally {

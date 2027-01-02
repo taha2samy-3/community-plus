@@ -147,15 +147,61 @@ def test_unauthorized_collector_secret_fetch_is_audited_as_failure(
         )
         assert denied.status_code == HTTPStatus.FORBIDDEN, denied.text
 
-        # Non-admin user cannot query ClickHouse audit logs directly (403).
+        # Non-admin user cannot query ClickHouse audit logs via builder, raw SQL, variables, or field metadata (403).
+        end = datetime.now(tz=UTC) + timedelta(minutes=1)
         viewer_audit_resp = make_query_request(
             signoz,
             viewer_token,
             start_ms=int(start.timestamp() * 1000),
-            end_ms=int((datetime.now(tz=UTC) + timedelta(minutes=1)).timestamp() * 1000),
+            end_ms=int(end.timestamp() * 1000),
             request_type="raw",
             queries=[BuilderQuery(signal="logs", source="audit", name="A", limit=10).to_dict()],
         )
         assert viewer_audit_resp.status_code == HTTPStatus.FORBIDDEN, viewer_audit_resp.text
+
+        viewer_sql_audit_resp = make_query_request(
+            signoz,
+            viewer_token,
+            start_ms=int(start.timestamp() * 1000),
+            end_ms=int(end.timestamp() * 1000),
+            request_type="scalar",
+            queries=[
+                {
+                    "type": "clickhouse_sql",
+                    "spec": {
+                        "name": "A",
+                        "query": "SELECT count() AS value FROM signoz_audit.distributed_logs",
+                    },
+                }
+            ],
+        )
+        assert viewer_sql_audit_resp.status_code == HTTPStatus.FORBIDDEN, viewer_sql_audit_resp.text
+
+        viewer_var_audit_resp = requests.post(
+            base.get("/api/v2/variables/query"),
+            json={"query": "SELECT id FROM signoz_audit.distributed_logs LIMIT 5"},
+            headers={"Authorization": f"Bearer {viewer_token}"},
+            timeout=10,
+        )
+        assert viewer_var_audit_resp.status_code == HTTPStatus.FORBIDDEN, viewer_var_audit_resp.text
+
+        viewer_fields_audit_resp = requests.get(
+            base.get("/api/v1/fields/keys"),
+            params={"signal": "logs", "source": "audit"},
+            headers={"Authorization": f"Bearer {viewer_token}"},
+            timeout=10,
+        )
+        assert viewer_fields_audit_resp.status_code == HTTPStatus.FORBIDDEN, viewer_fields_audit_resp.text
+
+        # Normal telemetry ClickHouse SQL remains allowed for viewers.
+        viewer_sql_ok_resp = make_query_request(
+            signoz,
+            viewer_token,
+            start_ms=int(start.timestamp() * 1000),
+            end_ms=int(end.timestamp() * 1000),
+            request_type="scalar",
+            queries=[{"type": "clickhouse_sql", "spec": {"name": "A", "query": "SELECT 1 AS value"}}],
+        )
+        assert viewer_sql_ok_resp.status_code == HTTPStatus.OK, viewer_sql_ok_resp.text
     finally:
         requests.delete(base.get(f"/api/v2/users/{viewer_id}"), headers={"Authorization": f"Bearer {admin_token}"}, timeout=10)

@@ -221,6 +221,17 @@ func TestQueryRangeResources(t *testing.T) {
 				{Resource: coretypes.ResourceTelemetryResourceLogs, ID: "builder_query/signoz.workspace.key.id = 'a'"},
 			},
 		},
+		{
+			name: "ClickHouseSQL_AuditDatabaseRequiresAuditResource",
+			body: `{"compositeQuery":{"queries":[{"type":"clickhouse_sql","spec":{"name":"A","query":"SELECT count() FROM signoz_logs.logs_v2 JOIN signoz_audit.distributed_logs ON 1=1"}}]}}`,
+			expected: []coretypes.ResourceWithID{
+				{Resource: coretypes.ResourceTelemetryResourceLogs, ID: "clickhouse_sql/*"},
+				{Resource: coretypes.ResourceTelemetryResourceTraces, ID: "clickhouse_sql/*"},
+				{Resource: coretypes.ResourceTelemetryResourceMetrics, ID: "clickhouse_sql/*"},
+				{Resource: coretypes.ResourceTelemetryResourceMeterMetrics, ID: "clickhouse_sql/*"},
+				{Resource: coretypes.ResourceTelemetryResourceAuditLogs, ID: "clickhouse_sql/*"},
+			},
+		},
 	}
 
 	for _, testCase := range testCases {
@@ -230,6 +241,26 @@ func TestQueryRangeResources(t *testing.T) {
 			assert.Equal(t, testCase.expected, refs)
 		})
 	}
+}
+
+func TestClickHouseSQLResourcesAuditDetection(t *testing.T) {
+	normal, err := ClickHouseSQLResources(coretypes.ExtractorContext{
+		RequestBody: []byte(`{"query":"SELECT DISTINCT service_name FROM signoz_traces.distributed_signoz_index_v3"}`),
+	})
+	require.NoError(t, err)
+	assert.NotContains(t, normal, coretypes.ResourceWithID{
+		Resource: coretypes.ResourceTelemetryResourceAuditLogs,
+		ID:       "clickhouse_sql/*",
+	})
+
+	audit, err := ClickHouseSQLResources(coretypes.ExtractorContext{
+		RequestBody: []byte(`{"query":"SELECT body FROM SIGNOZ_AUDIT.distributed_logs LIMIT 10"}`),
+	})
+	require.NoError(t, err)
+	assert.Contains(t, audit, coretypes.ResourceWithID{
+		Resource: coretypes.ResourceTelemetryResourceAuditLogs,
+		ID:       "clickhouse_sql/*",
+	})
 }
 
 func TestQueryRangeResourcesErrors(t *testing.T) {

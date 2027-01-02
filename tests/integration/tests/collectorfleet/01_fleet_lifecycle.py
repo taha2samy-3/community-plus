@@ -133,7 +133,7 @@ def test_secrets_sources_pipelines_review_apply_and_restore(
                     "scrapeTimeout": "10s",
                     "authKind": "bearer",
                     "secretName": secret_name,
-                    "caFile": "/etc/ssl/certs/custom-ca.pem",
+                    "caFile": "/etc/signoz-secrets/custom-ca.pem",
                     "insecureSkipVerify": False,
                     "labels": {"db.cluster.name": "core"},
                     "targetLabels": {"metrics-a.internal:9090": {"node.role": "primary"}},
@@ -146,7 +146,7 @@ def test_secrets_sources_pipelines_review_apply_and_restore(
         prom = prom_resp.json()["data"]
         source_ids.append(prom["id"])
         assert "scrape_timeout: 10s" in prom["yaml"]
-        assert "ca_file: /etc/ssl/certs/custom-ca.pem" in prom["yaml"]
+        assert "ca_file: /etc/signoz-secrets/custom-ca.pem" in prom["yaml"]
         assert "db.cluster.name" in prom["yaml"]
         assert "node.role" in prom["yaml"]
 
@@ -188,7 +188,7 @@ def test_secrets_sources_pipelines_review_apply_and_restore(
                     "targets": ["pg.internal:5432"],
                     "scrapeInterval": "60s",
                     "tls": True,
-                    "caFile": "/etc/ssl/certs/db-ca.pem",
+                    "caFile": "/etc/signoz-secrets/db-ca.pem",
                     "username": "monitor",
                     "secretName": secret_name,
                     "databases": ["app_db"],
