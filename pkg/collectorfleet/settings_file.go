@@ -82,17 +82,31 @@ func (s *service) currentSettings(ctx context.Context, orgID valuer.UUID, signal
 	}
 	if signal == "" {
 		for _, cluster := range clusters {
+			var destCfg collectorfleettypes.DestinationConfig
+			if cluster.DestinationConfig != nil {
+				destCfg = *cluster.DestinationConfig
+			}
+			if destCfg.Protocol == collectorfleettypes.DestinationProtocolHTTP {
+				destCfg.Protocol = ""
+			}
+			if destCfg.Compression == collectorfleettypes.CompressionGzip {
+				destCfg.Compression = ""
+			}
+			destCfg.Headers = nil
+			extras := make([]collectorfleettypes.ExtraDestination, 0, len(cluster.ExtraDestinations))
+			for _, extra := range cluster.ExtraDestinations {
+				extra.Headers = nil
+				extras = append(extras, extra)
+			}
+			rules := make([]collectorfleettypes.RoutingRule, 0, len(cluster.RoutingRules))
+			rules = append(rules, cluster.RoutingRules...)
 			sc := collectorfleettypes.SettingsCluster{
-				Name: cluster.Name, DataEndpoint: cluster.DataEndpoint, Labels: cluster.Labels,
-			}
-			if cluster.DestinationConfig != nil && !reflect.DeepEqual(*cluster.DestinationConfig, collectorfleettypes.DestinationConfig{}) {
-				sc.DestinationConfig = cluster.DestinationConfig
-			}
-			if len(cluster.ExtraDestinations) > 0 {
-				sc.ExtraDestinations = cluster.ExtraDestinations
-			}
-			if len(cluster.RoutingRules) > 0 {
-				sc.RoutingRules = cluster.RoutingRules
+				Name:              cluster.Name,
+				DataEndpoint:      cluster.DataEndpoint,
+				Labels:            cluster.Labels,
+				DestinationConfig: &destCfg,
+				ExtraDestinations: &extras,
+				RoutingRules:      &rules,
 			}
 			file.Clusters = append(file.Clusters, sc)
 		}
@@ -222,7 +236,7 @@ func (s *service) ImportSettings(ctx context.Context, orgID valuer.UUID, user st
 			return errors.Newf(errors.TypeAlreadyExists, errors.CodeAlreadyExists, "the settings changed after the preview, so look at the changes again")
 		}
 		run.result.Revision = revision
-		for _, step := range []func(context.Context) error{run.clusters, run.secrets, run.sources, run.pipelines} {
+		for _, step := range []func(context.Context) error{run.mapExistingSecretFiles, run.clusters, run.secrets, run.sources, run.pipelines} {
 			if err := step(ctx); err != nil {
 				return err
 			}
@@ -287,6 +301,65 @@ func (i *settingsImport) record(change collectorfleettypes.SettingsChange, exist
 	return change.Action != collectorfleettypes.SettingsActionSame && !i.req.DryRun
 }
 
+// mapExistingSecretFiles pre-populates exported->local secret filenames before clusters() remaps TLS paths.
+func (i *settingsImport) mapExistingSecretFiles(ctx context.Context) error {
+	if len(i.file.Secrets) == 0 {
+		return nil
+	}
+	saved, err := i.store.ListSecrets(ctx, i.orgID)
+	if err != nil {
+		return err
+	}
+	localByName := make(map[string]string, len(saved))
+	for _, sec := range saved {
+		localByName[sec.Name] = sec.FileName
+	}
+	for _, want := range i.file.Secrets {
+		name := strings.TrimSpace(want.Name)
+		fileName := strings.TrimSpace(want.FileName)
+		if fileName == "" {
+			fileName = name
+		}
+		if local, ok := localByName[name]; ok && fileName != "" {
+			i.fileNames[fileName] = local
+		}
+	}
+	return nil
+}
+
+func (i *settingsImport) remapDeliveryPaths(cfg *collectorfleettypes.DestinationConfig, extras []collectorfleettypes.ExtraDestination) {
+	if cfg != nil {
+		cfg.CAFile = i.localPath(cfg.CAFile)
+		cfg.CertFile = i.localPath(cfg.CertFile)
+		cfg.KeyFile = i.localPath(cfg.KeyFile)
+	}
+	for idx := range extras {
+		extras[idx].CAFile = i.localPath(extras[idx].CAFile)
+		extras[idx].CertFile = i.localPath(extras[idx].CertFile)
+		extras[idx].KeyFile = i.localPath(extras[idx].KeyFile)
+	}
+}
+
+func normalizeClusterDelivery(cfg *collectorfleettypes.DestinationConfig, extras []collectorfleettypes.ExtraDestination, rules []collectorfleettypes.RoutingRule) (collectorfleettypes.DestinationConfig, []collectorfleettypes.ExtraDestination, []collectorfleettypes.RoutingRule) {
+	var c collectorfleettypes.DestinationConfig
+	if cfg != nil {
+		c = *cfg
+	}
+	normCfg, err := collectorfleettypes.ValidateDestinationConfig(c)
+	if err == nil {
+		c = normCfg
+	}
+	c.Headers = nil
+	cleanExtras := make([]collectorfleettypes.ExtraDestination, 0, len(extras))
+	for _, extra := range extras {
+		extra.Headers = nil
+		cleanExtras = append(cleanExtras, extra)
+	}
+	cleanRules := make([]collectorfleettypes.RoutingRule, 0, len(rules))
+	cleanRules = append(cleanRules, rules...)
+	return c, cleanExtras, cleanRules
+}
+
 func (i *settingsImport) clusters(ctx context.Context) error {
 	saved, err := i.store.ListClusters(ctx, i.orgID)
 	if err != nil {
@@ -307,22 +380,31 @@ func (i *settingsImport) clusters(ctx context.Context) error {
 		if err != nil {
 			return inItem(err, "cluster", name)
 		}
-		if cluster.DestinationConfig != nil || len(cluster.ExtraDestinations) > 0 || len(cluster.RoutingRules) > 0 {
+		if cluster.DestinationConfig != nil || cluster.ExtraDestinations != nil || cluster.RoutingRules != nil {
 			var cfg collectorfleettypes.DestinationConfig
 			if cluster.DestinationConfig != nil {
 				cfg = *cluster.DestinationConfig
 			}
+			var extras []collectorfleettypes.ExtraDestination
+			if cluster.ExtraDestinations != nil {
+				extras = slices.Clone(*cluster.ExtraDestinations)
+			}
+			var rules []collectorfleettypes.RoutingRule
+			if cluster.RoutingRules != nil {
+				rules = slices.Clone(*cluster.RoutingRules)
+			}
+			i.remapDeliveryPaths(&cfg, extras)
 			validated, err := collectorfleettypes.ValidateClusterDeliveryPayload(collectorfleettypes.ClusterDeliveryPayload{
 				DestinationConfig: cfg,
-				ExtraDestinations: cluster.ExtraDestinations,
-				RoutingRules:      cluster.RoutingRules,
+				ExtraDestinations: extras,
+				RoutingRules:      rules,
 			})
 			if err != nil {
 				return inItem(err, "cluster", name)
 			}
 			cluster.DestinationConfig = &validated.DestinationConfig
-			cluster.ExtraDestinations = validated.ExtraDestinations
-			cluster.RoutingRules = validated.RoutingRules
+			cluster.ExtraDestinations = &validated.ExtraDestinations
+			cluster.RoutingRules = &validated.RoutingRules
 		}
 		cluster.Name, cluster.DataEndpoint, cluster.Labels = name, endpoint, labels
 		if _, ok := inFile[cluster.Name]; ok {
@@ -363,18 +445,24 @@ func (i *settingsImport) clusters(ctx context.Context) error {
 		}
 		cluster, exists := existing[want.Name]
 		change := collectorfleettypes.SettingsChange{Kind: collectorfleettypes.SettingsKindCluster, Name: want.Name}
+		hasDelivery := want.DestinationConfig != nil || want.ExtraDestinations != nil || want.RoutingRules != nil
+		var wantExtras []collectorfleettypes.ExtraDestination
+		if want.ExtraDestinations != nil {
+			wantExtras = *want.ExtraDestinations
+		}
+		var wantRules []collectorfleettypes.RoutingRule
+		if want.RoutingRules != nil {
+			wantRules = *want.RoutingRules
+		}
 		if exists {
-			var curCfg, wantCfg collectorfleettypes.DestinationConfig
-			if cluster.DestinationConfig != nil {
-				curCfg = *cluster.DestinationConfig
+			deliveryChanged := false
+			if hasDelivery {
+				curCfg, curExtras, curRules := normalizeClusterDelivery(cluster.DestinationConfig, cluster.ExtraDestinations, cluster.RoutingRules)
+				wCfg, wExtras, wRules := normalizeClusterDelivery(want.DestinationConfig, wantExtras, wantRules)
+				deliveryChanged = !reflect.DeepEqual(curCfg, wCfg) ||
+					!reflect.DeepEqual(curExtras, wExtras) ||
+					!reflect.DeepEqual(curRules, wRules)
 			}
-			if want.DestinationConfig != nil {
-				wantCfg = *want.DestinationConfig
-			}
-			deliveryChanged := (want.DestinationConfig != nil || len(want.ExtraDestinations) > 0 || len(want.RoutingRules) > 0) &&
-				(!reflect.DeepEqual(curCfg, wantCfg) ||
-					!reflect.DeepEqual(cluster.ExtraDestinations, want.ExtraDestinations) ||
-					!reflect.DeepEqual(cluster.RoutingRules, want.RoutingRules))
 			change.Fields = changedFields(
 				field{"data endpoint", cluster.DataEndpoint != want.DataEndpoint},
 				field{"labels", !maps.Equal(cluster.Labels, want.Labels)},
@@ -399,10 +487,10 @@ func (i *settingsImport) clusters(ctx context.Context) error {
 			continue
 		}
 		cluster.DataEndpoint, cluster.Labels, cluster.UpdatedAt = want.DataEndpoint, want.Labels, i.audit.UpdatedAt
-		if want.DestinationConfig != nil || len(want.ExtraDestinations) > 0 || len(want.RoutingRules) > 0 {
+		if hasDelivery {
 			cluster.DestinationConfig = want.DestinationConfig
-			cluster.ExtraDestinations = want.ExtraDestinations
-			cluster.RoutingRules = want.RoutingRules
+			cluster.ExtraDestinations = wantExtras
+			cluster.RoutingRules = wantRules
 		}
 		save := i.store.CreateCluster
 		if exists {
@@ -411,7 +499,7 @@ func (i *settingsImport) clusters(ctx context.Context) error {
 		if err := save(ctx, &cluster); err != nil {
 			return err
 		}
-		if exists && (want.DestinationConfig != nil || len(want.ExtraDestinations) > 0 || len(want.RoutingRules) > 0) {
+		if exists && hasDelivery {
 			if err := i.store.UpdateClusterDelivery(ctx, i.orgID, cluster.ID, cluster.DestinationConfig, cluster.ExtraDestinations, cluster.RoutingRules, i.audit.UpdatedAt); err != nil {
 				return err
 			}
@@ -515,7 +603,11 @@ func (i *settingsImport) secrets(ctx context.Context) error {
 		}
 	}
 	for _, cluster := range i.file.Clusters {
-		for _, secName := range collectorfleettypes.DeliverySecretNames(cluster.DestinationConfig, cluster.ExtraDestinations) {
+		var extras []collectorfleettypes.ExtraDestination
+		if cluster.ExtraDestinations != nil {
+			extras = *cluster.ExtraDestinations
+		}
+		for _, secName := range collectorfleettypes.DeliverySecretNames(cluster.DestinationConfig, extras) {
 			if _, ok := names[secName]; !ok {
 				return errors.NewInvalidInputf(errors.CodeInvalidInput, "cluster %q uses secret %q, which is neither here nor in the file", cluster.Name, secName)
 			}

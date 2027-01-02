@@ -219,4 +219,109 @@ describe('PR E label selector scope, custom processor bundles, and delivery/rout
 		});
 		expect(onClose).toHaveBeenCalled();
 	});
+
+	it('hides label scope mode when ClusterPicker omits labelSelector, validates memory/batch/headers, and keeps routing refs aligned across ID edits', async () => {
+		const { unmount } = render(
+			<ClusterPicker
+				clusters={[prodCluster]}
+				allClusters
+				clusterIds={[]}
+				onChange={jest.fn()}
+			/>,
+		);
+		await user.click(screen.getByTestId('pipeline-clusters'));
+		expect(screen.queryByTestId('scope-mode-label')).not.toBeInTheDocument();
+		unmount();
+
+		api.updateClusterDelivery.mockResolvedValue(prodCluster);
+		const onClose = jest.fn();
+		render(
+			<DeliveryOptionsDialog cluster={prodCluster} onClose={onClose} />,
+			undefined,
+			{
+				role: USER_ROLES.ADMIN,
+			},
+		);
+
+		// Memory spike without memory limit is rejected locally instead of silently dropped.
+		await user.type(screen.getByTestId('delivery-memory-spike-field'), '64');
+		await user.click(
+			screen.getByRole('button', { name: 'Save delivery settings' }),
+		);
+		expect(screen.getByTestId('delivery-options-error')).toHaveTextContent(
+			'Memory spike limit requires Memory limit',
+		);
+		await user.clear(screen.getByTestId('delivery-memory-spike-field'));
+
+		// Batch max smaller than batch size is rejected locally.
+		await user.type(screen.getByTestId('delivery-batch-size-field'), '500');
+		await user.type(screen.getByTestId('delivery-batch-max-field'), '100');
+		await user.click(
+			screen.getByRole('button', { name: 'Save delivery settings' }),
+		);
+		expect(screen.getByTestId('delivery-options-error')).toHaveTextContent(
+			'Batch max size must be between 500',
+		);
+		await user.clear(screen.getByTestId('delivery-batch-size-field'));
+		await user.clear(screen.getByTestId('delivery-batch-max-field'));
+
+		// Comma-separated static headers parse into separate keys.
+		await user.type(
+			screen.getByTestId('delivery-headers-field'),
+			'x-env=prod, x-team=core',
+		);
+
+		// Add two destinations, delete the first, add another -> unused ID dest-1, no collision with dest-2.
+		await user.click(screen.getByTestId('delivery-tab-extras'));
+		await user.click(screen.getByTestId('add-extra-destination'));
+		await user.click(screen.getByTestId('add-extra-destination'));
+		await user.click(screen.getByTestId('extra-dest-remove-0'));
+		await user.click(screen.getByTestId('add-extra-destination'));
+		expect(screen.getByTestId('extra-dest-id-0-field')).toHaveValue('dest-2');
+		expect(screen.getByTestId('extra-dest-id-1-field')).toHaveValue('dest-1');
+
+		await user.type(
+			screen.getByTestId('extra-dest-endpoint-0-field'),
+			'https://a.example.com:4318',
+		);
+		await user.type(
+			screen.getByTestId('extra-dest-endpoint-1-field'),
+			'https://b.example.com:4318',
+		);
+
+		// Create a routing rule targeting dest-2, then clear and rename dest-2 to "backup.dest" -> rule must map to slugified "backup-dest".
+		await user.click(screen.getByTestId('delivery-tab-routing'));
+		await user.click(screen.getByTestId('add-routing-rule'));
+		await user.type(
+			screen.getByTestId('routing-rule-condition-0-field'),
+			"severity_text = 'ERROR'",
+		);
+		await user.click(screen.getByTestId('delivery-tab-extras'));
+		const idField = screen.getByTestId('extra-dest-id-0-field');
+		await user.clear(idField);
+		await user.type(idField, 'backup.dest');
+
+		await user.click(
+			screen.getByRole('button', { name: 'Save delivery settings' }),
+		);
+		await waitFor(() => {
+			expect(api.updateClusterDelivery).toHaveBeenCalledWith(
+				prodCluster.id,
+				expect.objectContaining({
+					destinationConfig: expect.objectContaining({
+						headers: { 'x-env': 'prod', 'x-team': 'core' },
+					}),
+					extraDestinations: expect.arrayContaining([
+						expect.objectContaining({ id: 'backup-dest' }),
+						expect.objectContaining({ id: 'dest-1' }),
+					]),
+					routingRules: [
+						expect.objectContaining({
+							destinationIds: ['backup-dest'],
+						}),
+					],
+				}),
+			);
+		});
+	});
 });

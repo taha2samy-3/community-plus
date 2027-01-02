@@ -47,7 +47,12 @@ func (s *service) UpdatePipeline(ctx context.Context, orgID, id valuer.UUID, use
 	if err != nil {
 		return nil, err
 	}
-	if err := s.setPipeline(ctx, pipeline, *req); err != nil {
+	update := *req
+	// Preserve an existing label selector when legacy clients (e.g. MCP tools) omit labelSelector in PUT requests.
+	if !update.AllClusters && len(update.ClusterIDs) == 0 && update.LabelSelector == nil && len(pipeline.LabelSelector) > 0 {
+		update.LabelSelector = pipeline.LabelSelector
+	}
+	if err := s.setPipeline(ctx, pipeline, update); err != nil {
 		return nil, err
 	}
 	pipeline.UpdatedBy = user

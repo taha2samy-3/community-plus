@@ -308,19 +308,43 @@ func TestClusterDelivery_ProtocolQueuePauseExtraDestinationsAndRouting(t *testin
 	connectors := doc["connectors"].(map[string]any)
 	assert.Contains(t, connectors, "routing/logs")
 	assert.Contains(t, connectors, "routing/traces")
-	// Logs rule does not drop from primary, so its table pipelines include BOTH logs/primary and logs/dest_archive.
+	// Logs rule does not drop from primary, so it uses action: copy and targets only logs/dest_archive (primary flows via default_pipelines).
 	logsRouter := connectors["routing/logs"].(map[string]any)
 	logsTable := logsRouter["table"].([]any)[0].(map[string]any)
-	assert.ElementsMatch(t, []any{"logs/primary", "logs/dest_archive"}, logsTable["pipelines"])
-	// Traces rule drops from primary, so its table pipelines only include traces/dest_kaf.
+	assert.Equal(t, "copy", logsTable["action"])
+	assert.ElementsMatch(t, []any{"logs/dest_archive"}, logsTable["pipelines"])
+	assert.ElementsMatch(t, []any{"logs/primary"}, logsRouter["default_pipelines"])
+	// Traces rule drops from primary, so it uses action: move and targets only traces/dest_kaf.
 	tracesRouter := connectors["routing/traces"].(map[string]any)
 	tracesTable := tracesRouter["table"].([]any)[0].(map[string]any)
+	assert.Equal(t, "move", tracesTable["action"])
 	assert.ElementsMatch(t, []any{"traces/dest_kaf"}, tracesTable["pipelines"])
+
+	// Verify collector ownTelemetry inherits gRPC protocol, headers, and secret header.
+	serviceDoc := doc["service"].(map[string]any)
+	telemetryDoc := serviceDoc["telemetry"].(map[string]any)
+	metricsTel := telemetryDoc["metrics"].(map[string]any)
+	readers := metricsTel["readers"].([]any)
+	periodic := readers[0].(map[string]any)["periodic"].(map[string]any)
+	telOTLP := periodic["exporter"].(map[string]any)["otlp"].(map[string]any)
+	assert.Equal(t, "grpc", telOTLP["protocol"])
+	assert.Equal(t, "https://ingest.example.com:4317", telOTLP["endpoint"])
+	telHeaders := telOTLP["headers"].(map[string]any)
+	assert.Equal(t, "core", telHeaders["x-tenant"])
+	assert.Equal(t, "${file:/etc/signoz-secrets/ingest-token}", telHeaders["signoz-ingestion-key"])
 
 	// Verify secret is fetched by collector token bundle!
 	bundle, err := svc.FetchClusterSecrets(ctx, "Bearer "+cluster.Token)
 	require.NoError(t, err)
 	assert.Equal(t, "super-secret-ingest-key", bundle.Secrets["ingest-token"])
+
+	// Reject credential-like static headers (must use secretName + secretHeader instead).
+	_, err = svc.UpdateClusterDelivery(ctx, orgA, cluster.ID, &collectorfleettypes.ClusterDeliveryPayload{
+		DestinationConfig: collectorfleettypes.DestinationConfig{
+			Headers: map[string]string{"Authorization": "Bearer leaked"},
+		},
+	})
+	require.Error(t, err)
 
 	// Now pause primary destination and confirm review diff detects destination change and renders nop for metrics.
 	_, err = svc.UpdateClusterDelivery(ctx, orgA, cluster.ID, &collectorfleettypes.ClusterDeliveryPayload{
@@ -344,4 +368,165 @@ func TestClusterDelivery_ProtocolQueuePauseExtraDestinationsAndRouting(t *testin
 	require.NoError(t, err)
 	assert.Contains(t, ver2.YAML, "nop")
 	assert.NotContains(t, ver2.YAML, "otlp_grpc:")
+}
+
+func TestPR_E_Regression_LegacyUpdatesViewerRedactionAndSettingsTransfer(t *testing.T) {
+	ctx := t.Context()
+	svc, _, orgA, orgB := newTestFleet(t)
+	cipher, err := NewSecretCipher([]byte("0123456789abcdef0123456789abcdef"))
+	require.NoError(t, err)
+	svc.SetSecretCipher(cipher)
+
+	prod, err := svc.CreateCluster(ctx, orgA, &collectorfleettypes.PostableCluster{
+		Name:         "prod",
+		DataEndpoint: "https://ingest.example.com:4318",
+		Labels:       map[string]string{"env": "prod"},
+	})
+	require.NoError(t, err)
+	dev, err := svc.CreateCluster(ctx, orgA, &collectorfleettypes.PostableCluster{
+		Name:         "dev",
+		DataEndpoint: "https://ingest.example.com:4318",
+		Labels:       map[string]string{"env": "dev"},
+	})
+	require.NoError(t, err)
+
+	// 1. Legacy/MCP pipeline PUT omitting labelSelector preserves saved labelSelector.
+	pipe, err := svc.CreatePipeline(ctx, orgA, "admin@example.com", &collectorfleettypes.PostablePipeline{
+		Signal: collectorfleettypes.PipelineSignalLogs,
+		UpdatablePipeline: collectorfleettypes.UpdatablePipeline{
+			Name:          "prod-filter",
+			Enabled:       true,
+			LabelSelector: map[string]string{"env": "prod"},
+			PipelineSpec: collectorfleettypes.PipelineSpec{
+				Steps: []collectorfleettypes.PipelineStep{{Type: collectorfleettypes.StepDrop, Where: "severity_text = 'DEBUG'"}},
+			},
+		},
+	})
+	require.NoError(t, err)
+
+	updatedPipe, err := svc.UpdatePipeline(ctx, orgA, pipe.ID, "mcp@example.com", &collectorfleettypes.UpdatablePipeline{
+		Name:        "prod-filter-renamed",
+		Enabled:     true,
+		AllClusters: false,
+		ClusterIDs:  []string{},
+		// LabelSelector intentionally nil (omitted by older client)
+		PipelineSpec: pipe.PipelineSpec,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"env": "prod"}, updatedPipe.LabelSelector)
+
+	// 2. Legacy/MCP source PUT omitting clusterOverrides preserves them (pruned to remaining clusterIds), while explicit {} clears them.
+	src, err := svc.CreateSource(ctx, orgA, &collectorfleettypes.PostableSource{
+		Kind:       collectorfleettypes.SourceKindPrometheus,
+		Name:       "svc-metrics",
+		ClusterIDs: []string{prod.ID.StringValue(), dev.ID.StringValue()},
+		Spec:       collectorfleettypes.SourceSpec{Targets: []string{"svc.internal:9090"}, ScrapeInterval: "30s"},
+		ClusterOverrides: map[string]collectorfleettypes.SourceClusterOverride{
+			prod.ID.StringValue(): {ScrapeInterval: "15s"},
+			dev.ID.StringValue():  {Paused: true},
+		},
+	})
+	require.NoError(t, err)
+
+	// Omit ClusterOverrides and drop dev -> prod override survives, dev override is pruned.
+	keptSrc, err := svc.UpdateSource(ctx, orgA, src.ID, &collectorfleettypes.UpdatableSource{
+		Name:       "svc-metrics",
+		ClusterIDs: []string{prod.ID.StringValue()},
+		Spec:       src.Spec,
+	})
+	require.NoError(t, err)
+	require.Len(t, keptSrc.ClusterOverrides, 1)
+	assert.Equal(t, "15s", keptSrc.ClusterOverrides[prod.ID.StringValue()].ScrapeInterval)
+
+	// Explicit empty map clears overrides.
+	clearedSrc, err := svc.UpdateSource(ctx, orgA, src.ID, &collectorfleettypes.UpdatableSource{
+		Name:             "svc-metrics",
+		ClusterIDs:       []string{prod.ID.StringValue()},
+		Spec:             src.Spec,
+		ClusterOverrides: map[string]collectorfleettypes.SourceClusterOverride{},
+	})
+	require.NoError(t, err)
+	assert.Empty(t, clearedSrc.ClusterOverrides)
+
+	// 3. RedactDeliveryHeaders hides static headers from viewers, and settings export strips headers + remaps TLS paths + clears delivery on import.
+	_, err = svc.CreateSecret(ctx, orgA, &collectorfleettypes.PostableSecret{
+		Name: "ca-cert", Kind: collectorfleettypes.SecretKindK8s, FileName: "exported-ca.pem",
+	})
+	require.NoError(t, err)
+	_, err = svc.CreateSecret(ctx, orgB, &collectorfleettypes.PostableSecret{
+		Name: "ca-cert", Kind: collectorfleettypes.SecretKindK8s, FileName: "local-ca.pem",
+	})
+	require.NoError(t, err)
+
+	_, err = svc.UpdateClusterDelivery(ctx, orgA, prod.ID, &collectorfleettypes.ClusterDeliveryPayload{
+		DestinationConfig: collectorfleettypes.DestinationConfig{
+			Protocol:    collectorfleettypes.DestinationProtocolGRPC,
+			Compression: collectorfleettypes.CompressionZstd,
+			CAFile:      "/etc/signoz-secrets/exported-ca.pem",
+			Headers:     map[string]string{"x-env": "prod"},
+		},
+		ExtraDestinations: []collectorfleettypes.ExtraDestination{
+			{ID: "arch", Name: "Arch", Kind: collectorfleettypes.ExtraDestKindFile, Signals: []string{"logs"}, FilePath: "/tmp/a.json"},
+			{ID: "bak", Name: "Bak", Kind: collectorfleettypes.ExtraDestKindOTLPHTTP, Signals: []string{"logs"}, Endpoint: "https://bak.example.com:4318", Headers: map[string]string{"x-copy": "yes"}},
+		},
+		RoutingRules: []collectorfleettypes.RoutingRule{
+			{ID: "r1", Name: "Rule 1", Signal: "logs", Condition: "severity_text = 'ERROR'", DestinationIDs: []string{"arch"}},
+			{ID: "r2", Name: "Rule 2", Signal: "logs", Condition: "service.name = 'pay'", DestinationIDs: []string{"bak"}},
+		},
+	})
+	require.NoError(t, err)
+
+	// Viewer redaction check.
+	gotProd, err := svc.GetCluster(ctx, orgA, prod.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "prod", gotProd.DestinationConfig.Headers["x-env"])
+	collectorfleettypes.RedactDeliveryHeaders(gotProd)
+	assert.Empty(t, gotProd.DestinationConfig.Headers)
+	for _, ex := range gotProd.ExtraDestinations {
+		assert.Empty(t, ex.Headers)
+	}
+
+	// Export omits static headers; import into orgB remaps exported-ca.pem -> local-ca.pem.
+	exp1, err := svc.ExportSettings(ctx, orgA, "")
+	require.NoError(t, err)
+	assert.NotContains(t, exp1.YAML, "x-env")
+	assert.NotContains(t, exp1.YAML, "x-copy")
+
+	_, err = svc.ImportSettings(ctx, orgB, "admin", &collectorfleettypes.SettingsImportRequest{YAML: exp1.YAML})
+	require.NoError(t, err)
+	orgBClusters, err := svc.ListClusters(ctx, orgB)
+	require.NoError(t, err)
+	var orgBProd *collectorfleettypes.GettableCluster
+	for idx := range orgBClusters {
+		if orgBClusters[idx].Name == "prod" {
+			orgBProd = &orgBClusters[idx]
+		}
+	}
+	require.NotNil(t, orgBProd)
+	assert.Equal(t, "/etc/signoz-secrets/local-ca.pem", orgBProd.DestinationConfig.CAFile)
+	assert.Len(t, orgBProd.ExtraDestinations, 2)
+	assert.Len(t, orgBProd.RoutingRules, 2)
+
+	// Clearing delivery on orgA and re-importing into orgB clears orgB's delivery settings too.
+	_, err = svc.UpdateClusterDelivery(ctx, orgA, prod.ID, &collectorfleettypes.ClusterDeliveryPayload{})
+	require.NoError(t, err)
+	expCleared, err := svc.ExportSettings(ctx, orgA, "")
+	require.NoError(t, err)
+	dryCleared, err := svc.ImportSettings(ctx, orgB, "admin", &collectorfleettypes.SettingsImportRequest{YAML: expCleared.YAML, DryRun: true})
+	require.NoError(t, err)
+	foundDeliveryChange := false
+	for _, ch := range dryCleared.Changes {
+		if ch.Kind == collectorfleettypes.SettingsKindCluster && ch.Name == "prod" && ch.Action == collectorfleettypes.SettingsActionChange {
+			foundDeliveryChange = true
+		}
+	}
+	assert.True(t, foundDeliveryChange, "dry run must detect cleared delivery settings")
+
+	_, err = svc.ImportSettings(ctx, orgB, "admin", &collectorfleettypes.SettingsImportRequest{YAML: expCleared.YAML})
+	require.NoError(t, err)
+	orgBProdAfter, err := svc.GetCluster(ctx, orgB, orgBProd.ID)
+	require.NoError(t, err)
+	assert.Empty(t, orgBProdAfter.ExtraDestinations)
+	assert.Empty(t, orgBProdAfter.RoutingRules)
+	assert.Empty(t, orgBProdAfter.DestinationConfig.CAFile)
 }

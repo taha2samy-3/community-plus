@@ -49,6 +49,22 @@ var (
 	deliverySlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,47}$`)
 	headerKeyPattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 	kafkaTopicPattern   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,249}$`)
+
+	credentialHeaderNames = map[string]struct{}{
+		"authorization":        {},
+		"proxy-authorization":  {},
+		"x-api-key":            {},
+		"api-key":              {},
+		"apikey":               {},
+		"signoz-ingestion-key": {},
+		"signoz-access-token":  {},
+		"x-auth-token":         {},
+		"x-access-token":       {},
+		"cookie":               {},
+		"set-cookie":           {},
+		"x-amz-security-token": {},
+		"x-vault-token":        {},
+	}
 )
 
 // DestinationConfig tunes how a cluster exports telemetry to its primary SigNoz endpoint,
@@ -151,6 +167,9 @@ func validateDeliveryHeaders(headers map[string]string) (map[string]string, erro
 		val := strings.TrimSpace(v)
 		if !headerKeyPattern.MatchString(key) || containsExpansion(key) {
 			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "invalid header name %q", k)
+		}
+		if _, forbidden := credentialHeaderNames[strings.ToLower(key)]; forbidden {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "header %q cannot be stored as a static header; use secretName and secretHeader instead", key)
 		}
 		if val == "" || len(val) > 1024 || containsExpansion(val) || strings.ContainsAny(val, "\r\n") {
 			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "invalid value for header %q", key)
@@ -605,4 +624,20 @@ func DeliverySecretFiles(cfg *DestinationConfig, extras []ExtraDestination, secr
 
 func (d ExtraDestination) exporterName() string {
 	return d.Kind + "/dest_" + d.ID
+}
+
+// RedactDeliveryHeaders removes static header maps from a cluster view for callers without YAML visibility.
+func RedactDeliveryHeaders(cluster *GettableCluster) {
+	if cluster == nil {
+		return
+	}
+	cluster.DestinationConfig.Headers = nil
+	if len(cluster.ExtraDestinations) > 0 {
+		redacted := make([]ExtraDestination, len(cluster.ExtraDestinations))
+		for i, extra := range cluster.ExtraDestinations {
+			extra.Headers = nil
+			redacted[i] = extra
+		}
+		cluster.ExtraDestinations = redacted
+	}
 }

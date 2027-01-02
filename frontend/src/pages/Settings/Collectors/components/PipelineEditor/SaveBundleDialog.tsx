@@ -34,7 +34,7 @@ function SaveBundleDialog({
 	const [name, setName] = useState(defaultName);
 	const [description, setDescription] = useState('');
 	const [error, setError] = useState<string | null>(null);
-	const save = useCollectorMutation(() =>
+	const save = useCollectorMutation<void, CollectorBundle>(() =>
 		createBundle({
 			signal,
 			name: name.trim(),
@@ -57,7 +57,7 @@ function SaveBundleDialog({
 		}
 		setError(null);
 		try {
-			const created = await save.mutateAsync();
+			const created = await save.mutateAsync(undefined);
 			toast.success(`Saved bundle "${created.name}".`);
 			onSaved(created);
 			onClose();

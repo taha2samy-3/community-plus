@@ -66,8 +66,7 @@ export function useSourceForm({
 				name: form.name,
 				spec: toSourceSpec(form, source?.spec),
 				clusterIds: form.clusterIds,
-				clusterOverrides:
-					Object.keys(cleanOverrides).length > 0 ? cleanOverrides : undefined,
+				clusterOverrides: cleanOverrides,
 			};
 			return source
 				? changeSource(source.id, () => input)

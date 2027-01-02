@@ -65,7 +65,7 @@ func (provider *provider) addCollectorFleetRoutes(router *mux.Router) error {
 	}
 
 	if err := router.Handle("/api/v1/collectors/clusters", handler.New(
-		provider.authzMiddleware.ViewAccess(provider.collectorFleetHandler.ListClusters),
+		provider.authzMiddleware.ViewAccess(provider.withCollectorYAMLVisibility(provider.collectorFleetHandler.ListClusters)),
 		handler.OpenAPIDef{
 			ID:                  "ListCollectorClusters",
 			Tags:                []string{"collectors"},

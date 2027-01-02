@@ -16,7 +16,7 @@ import CodeBlock from 'components/CodeBlock/CodeBlock';
 import { useSourceForm } from '../../hooks/useSourceForm';
 import { missingInSource, parseList } from '../../sources/form';
 import { SOURCE_KINDS, sourceKindOf } from '../../sources/kinds';
-import { parseLabelsInput, toLabelsInput } from '../../utils';
+import { parseKeyValueList, toKeyValueList } from '../../utils';
 import ErrorCallout from '../ErrorCallout';
 import FormFooter from '../FormFooter';
 import Text from '../Text';
@@ -68,7 +68,7 @@ function SourceFormDialog({
 		for (const [cid, ov] of Object.entries(values.clusterOverrides)) {
 			init[cid] = {
 				targets: (ov.targets ?? []).join(', '),
-				labels: toLabelsInput(ov.labels),
+				labels: toKeyValueList(ov.labels),
 			};
 		}
 		return init;
@@ -88,6 +88,11 @@ function SourceFormDialog({
 		if (!isChosen) {
 			delete nextOverrides[id];
 			setOverrideTexts((prev) => {
+				const copy = { ...prev };
+				delete copy[id];
+				return copy;
+			});
+			setOverrideLabelErrors((prev) => {
 				const copy = { ...prev };
 				delete copy[id];
 				return copy;
@@ -124,6 +129,10 @@ function SourceFormDialog({
 		values.clusterIds.includes(c.id),
 	);
 	const activeOverrideCount = Object.keys(values.clusterOverrides).length;
+	const [overrideLabelErrors, setOverrideLabelErrors] = useState<
+		Record<string, string>
+	>({});
+	const hasOverrideLabelError = Object.keys(overrideLabelErrors).length > 0;
 
 	let dialogTitle = 'Add source';
 	if (source) {
@@ -143,7 +152,12 @@ function SourceFormDialog({
 				<FormFooter
 					submitText={source ? 'Save' : 'Add source'}
 					isSaving={form.isSaving}
-					missing={missingInSource(values)}
+					missing={
+						missingInSource(values) ??
+						(hasOverrideLabelError
+							? 'Fix invalid per-cluster extra labels (use key=value, ...)'
+							: null)
+					}
 					onCancel={onClose}
 					onSubmit={form.save}
 					extra={
@@ -335,7 +349,7 @@ function SourceFormDialog({
 														aria-label={`${cluster.name} extra labels`}
 														placeholder="Extra labels (key=value, ...)"
 														value={
-															overrideTexts[cluster.id]?.labels ?? toLabelsInput(ov.labels)
+															overrideTexts[cluster.id]?.labels ?? toKeyValueList(ov.labels)
 														}
 														onChange={(e): void => {
 															const raw = e.target.value;
@@ -343,13 +357,35 @@ function SourceFormDialog({
 																...prev,
 																[cluster.id]: { ...prev[cluster.id], labels: raw },
 															}));
-															updateOverride(cluster.id, {
-																labels: parseLabelsInput(raw),
-															});
+															try {
+																const parsed = parseKeyValueList(raw);
+																setOverrideLabelErrors((prev) => {
+																	if (!(cluster.id in prev)) {
+																		return prev;
+																	}
+																	const copy = { ...prev };
+																	delete copy[cluster.id];
+																	return copy;
+																});
+																updateOverride(cluster.id, { labels: parsed });
+															} catch (err) {
+																setOverrideLabelErrors((prev) => ({
+																	...prev,
+																	[cluster.id]:
+																		err instanceof Error
+																			? err.message
+																			: 'Use key=value pairs separated by commas.',
+																}));
+															}
 														}}
 														testId={`source-override-labels-${cluster.name}`}
 													/>
 												</div>
+											)}
+											{!ov.paused && overrideLabelErrors[cluster.id] && (
+												<span className={styles.failure}>
+													{overrideLabelErrors[cluster.id]}
+												</span>
 											)}
 										</div>
 									);

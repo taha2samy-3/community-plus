@@ -144,7 +144,18 @@ func (s *service) UpdateSource(ctx context.Context, orgID, id valuer.UUID, req *
 	for i, cid := range clusterIDs {
 		idStrings[i] = cid.StringValue()
 	}
-	overrides, err := collectorfleettypes.ValidateSourceClusterOverrides(existing.Kind, name, spec, req.ClusterOverrides, idStrings)
+	rawOverrides := req.ClusterOverrides
+	if rawOverrides == nil && len(existing.ClusterOverrides) > 0 {
+		// Preserve existing per-cluster overrides (pruned to remaining assigned clusters) when older clients omit clusterOverrides.
+		preserved := make(map[string]collectorfleettypes.SourceClusterOverride, len(existing.ClusterOverrides))
+		for cid, ov := range existing.ClusterOverrides {
+			if slices.Contains(idStrings, cid) {
+				preserved[cid] = ov
+			}
+		}
+		rawOverrides = preserved
+	}
+	overrides, err := collectorfleettypes.ValidateSourceClusterOverrides(existing.Kind, name, spec, rawOverrides, idStrings)
 	if err != nil {
 		return nil, err
 	}

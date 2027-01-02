@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Plus, Trash2 } from '@signozhq/icons';
 import { Button } from '@signozhq/ui/button';
 import { Checkbox } from '@signozhq/ui/checkbox';
@@ -23,7 +23,11 @@ import cx from 'classnames';
 
 import { useCollectorMutation, useSecrets } from '../../hooks/useCollectors';
 import { parseList } from '../../sources/form';
-import { getErrorMessage, parseLabelsInput, toLabelsInput } from '../../utils';
+import {
+	getErrorMessage,
+	parseKeyValueList,
+	toKeyValueList,
+} from '../../utils';
 import ErrorCallout from '../ErrorCallout';
 import FormFooter from '../FormFooter';
 import Text from '../Text';
@@ -31,6 +35,10 @@ import Text from '../Text';
 import styles from '../../Collectors.module.scss';
 
 type DeliveryTab = 'primary' | 'extras' | 'routing';
+
+const DEFAULT_BATCH_SIZE = 8192;
+const MAX_BATCH_SIZE = 100000;
+const MAX_BATCH_MAX_SIZE = 200000;
 
 const PROTOCOL_ITEMS = [
 	{ type: 'item' as const, value: 'otlp_http', label: 'OTLP/HTTP (default)' },
@@ -63,7 +71,10 @@ const SIGNAL_SELECT_ITEMS = SIGNAL_ITEMS.map(({ value, label }) => ({
 }));
 
 interface ExtraDraft {
+	/** Stable internal React/reference key independent of the user-editable id slug. */
+	draftKey: string;
 	id: string;
+	idCustomized: boolean;
 	name: string;
 	kind: ExtraDestinationKind;
 	signals: PipelineSignal[];
@@ -85,11 +96,13 @@ interface ExtraDraft {
 }
 
 interface RuleDraft {
+	draftKey: string;
 	id: string;
 	name: string;
 	signal: PipelineSignal;
 	condition: string;
-	destinationIds: string[];
+	/** References ExtraDraft.draftKey values so renaming/clearing destination IDs never orphans rules. */
+	destinationKeys: string[];
 	dropFromPrimary: boolean;
 }
 
@@ -107,9 +120,20 @@ function slugify(text: string, fallback: string): string {
 	return clean || fallback;
 }
 
-function toExtraDraft(d: ExtraDestination): ExtraDraft {
+function nextUnusedSlug(prefix: string, existing: Iterable<string>): string {
+	const used = new Set(existing);
+	let n = 1;
+	while (used.has(`${prefix}-${n}`)) {
+		n += 1;
+	}
+	return `${prefix}-${n}`;
+}
+
+function toExtraDraft(d: ExtraDestination, seq: number): ExtraDraft {
 	return {
+		draftKey: `extra-${seq}`,
 		id: d.id,
+		idCustomized: true,
 		name: d.name,
 		kind: d.kind,
 		signals: d.signals.length > 0 ? [...d.signals] : ['logs'],
@@ -131,24 +155,15 @@ function toExtraDraft(d: ExtraDestination): ExtraDraft {
 	};
 }
 
-function toRuleDraft(r: RoutingRule): RuleDraft {
-	return {
-		id: r.id,
-		name: r.name,
-		signal: r.signal,
-		condition: r.condition,
-		destinationIds: [...r.destinationIds],
-		dropFromPrimary: Boolean(r.dropFromPrimary),
-	};
-}
-
 function parseOptionalInt(raw: string): number | undefined {
 	const trimmed = raw.trim();
 	if (!trimmed) {
 		return undefined;
 	}
-	const parsed = Number.parseInt(trimmed, 10);
-	return Number.isNaN(parsed) ? -1 : parsed;
+	if (!/^-?\d+$/.test(trimmed)) {
+		return Number.NaN;
+	}
+	return Number.parseInt(trimmed, 10);
 }
 
 function formatQueueEstimate(sizeMb: number): string {
@@ -164,6 +179,35 @@ function DeliveryOptionsDialog({
 	onClose,
 }: DeliveryOptionsDialogProps): JSX.Element {
 	const initCfg = cluster.destinationConfig ?? {};
+	const seqRef = useRef(0);
+	const nextKey = (prefix: string): string => {
+		seqRef.current += 1;
+		return `${prefix}-${seqRef.current}`;
+	};
+
+	const [initialDrafts] = useState(() => {
+		const initialExtras = (cluster.extraDestinations ?? []).map((d, i) =>
+			toExtraDraft(d, i + 1),
+		);
+		seqRef.current = initialExtras.length;
+		const idToKey = new Map(initialExtras.map((d) => [d.id, d.draftKey]));
+		const initialRules: RuleDraft[] = (cluster.routingRules ?? []).map((r, i) => {
+			seqRef.current = initialExtras.length + i + 1;
+			return {
+				draftKey: `rule-${seqRef.current}`,
+				id: r.id,
+				name: r.name,
+				signal: r.signal,
+				condition: r.condition,
+				destinationKeys: r.destinationIds
+					.map((id) => idToKey.get(id))
+					.filter((k): k is string => Boolean(k)),
+				dropFromPrimary: Boolean(r.dropFromPrimary),
+			};
+		});
+		return { initialExtras, initialRules };
+	});
+
 	const [tab, setTab] = useState<DeliveryTab>('primary');
 	const [protocol, setProtocol] = useState<DestinationProtocol>(
 		initCfg.protocol ?? 'otlp_http',
@@ -180,7 +224,7 @@ function DeliveryOptionsDialog({
 		Boolean(initCfg.tlsInsecureSkipVerify),
 	);
 	const [headersText, setHeadersText] = useState(() =>
-		toLabelsInput(initCfg.headers),
+		toKeyValueList(initCfg.headers),
 	);
 	const [secretName, setSecretName] = useState(initCfg.secretName ?? '');
 	const [secretHeader, setSecretHeader] = useState(initCfg.secretHeader ?? '');
@@ -209,12 +253,10 @@ function DeliveryOptionsDialog({
 	);
 	const [batchTimeout, setBatchTimeout] = useState(initCfg.batchTimeout ?? '');
 
-	const [extras, setExtras] = useState<ExtraDraft[]>(() =>
-		(cluster.extraDestinations ?? []).map(toExtraDraft),
+	const [extras, setExtras] = useState<ExtraDraft[]>(
+		initialDrafts.initialExtras,
 	);
-	const [rules, setRules] = useState<RuleDraft[]>(() =>
-		(cluster.routingRules ?? []).map(toRuleDraft),
-	);
+	const [rules, setRules] = useState<RuleDraft[]>(initialDrafts.initialRules);
 	const [localError, setLocalError] = useState<string | null>(null);
 
 	const { data: secrets = [] } = useSecrets(true);
@@ -235,12 +277,18 @@ function DeliveryOptionsDialog({
 	);
 
 	const addExtra = (): void => {
-		const idx = extras.length + 1;
+		const slug = nextUnusedSlug(
+			'dest',
+			extras.map((e) => e.id),
+		);
+		const num = slug.slice('dest-'.length);
 		setExtras((prev) => [
 			...prev,
 			{
-				id: `dest-${idx}`,
-				name: `Destination ${idx}`,
+				draftKey: nextKey('extra'),
+				id: slug,
+				idCustomized: false,
+				name: `Destination ${num}`,
 				kind: 'otlp_http',
 				signals: ['logs'],
 				paused: false,
@@ -262,62 +310,56 @@ function DeliveryOptionsDialog({
 		]);
 	};
 
-	const updateExtra = (index: number, patch: Partial<ExtraDraft>): void => {
-		const prevId = extras[index]?.id;
+	const updateExtra = (draftKey: string, patch: Partial<ExtraDraft>): void => {
 		setExtras((prev) =>
-			prev.map((item, i) => (i === index ? { ...item, ...patch } : item)),
+			prev.map((item) =>
+				item.draftKey === draftKey ? { ...item, ...patch } : item,
+			),
 		);
-		if (patch.id !== undefined && prevId && patch.id !== prevId) {
-			const nextId = patch.id;
-			setRules((prev) =>
-				prev.map((r) => ({
-					...r,
-					destinationIds: r.destinationIds.map((id) =>
-						id === prevId ? nextId : id,
-					),
-				})),
-			);
-		}
 	};
 
-	const removeExtra = (index: number): void => {
-		const removedId = extras[index]?.id;
-		setExtras((prev) => prev.filter((_, i) => i !== index));
-		if (removedId) {
-			setRules((prev) =>
-				prev.map((r) => ({
-					...r,
-					destinationIds: r.destinationIds.filter((id) => id !== removedId),
-				})),
-			);
-		}
+	const removeExtra = (draftKey: string): void => {
+		setExtras((prev) => prev.filter((item) => item.draftKey !== draftKey));
+		setRules((prev) =>
+			prev.map((r) => ({
+				...r,
+				destinationKeys: r.destinationKeys.filter((k) => k !== draftKey),
+			})),
+		);
 	};
 
 	const addRule = (): void => {
-		const idx = rules.length + 1;
+		const slug = nextUnusedSlug(
+			'rule',
+			rules.map((r) => r.id),
+		);
+		const num = slug.slice('rule-'.length);
 		const defaultSignal: PipelineSignal = extras[0]?.signals[0] ?? 'logs';
 		const firstTarget = extras.find((d) => d.signals.includes(defaultSignal));
 		setRules((prev) => [
 			...prev,
 			{
-				id: `rule-${idx}`,
-				name: `Rule ${idx}`,
+				draftKey: nextKey('rule'),
+				id: slug,
+				name: `Rule ${num}`,
 				signal: defaultSignal,
 				condition: '',
-				destinationIds: firstTarget ? [firstTarget.id] : [],
+				destinationKeys: firstTarget ? [firstTarget.draftKey] : [],
 				dropFromPrimary: false,
 			},
 		]);
 	};
 
-	const updateRule = (index: number, patch: Partial<RuleDraft>): void => {
+	const updateRule = (draftKey: string, patch: Partial<RuleDraft>): void => {
 		setRules((prev) =>
-			prev.map((item, i) => (i === index ? { ...item, ...patch } : item)),
+			prev.map((item) =>
+				item.draftKey === draftKey ? { ...item, ...patch } : item,
+			),
 		);
 	};
 
-	const removeRule = (index: number): void => {
-		setRules((prev) => prev.filter((_, i) => i !== index));
+	const removeRule = (draftKey: string): void => {
+		setRules((prev) => prev.filter((item) => item.draftKey !== draftKey));
 	};
 
 	const handleSubmit = async (): Promise<void> => {
@@ -330,20 +372,144 @@ function DeliveryOptionsDialog({
 		const bMax = parseOptionalInt(batchMaxSize);
 
 		if (
-			(qSize !== undefined && (qSize < 16 || qSize > 16384)) ||
-			(consumers !== undefined && (consumers < 1 || consumers > 64)) ||
-			(memLimit !== undefined && (memLimit < 128 || memLimit > 65536)) ||
-			(memSpike !== undefined && memSpike < 16) ||
-			(bSize !== undefined && bSize < 1) ||
-			(bMax !== undefined && bMax < 1)
+			qSize !== undefined &&
+			(Number.isNaN(qSize) || qSize < 16 || qSize > 16384)
+		) {
+			setLocalError('Queue size must be a whole number between 16 and 16384 MiB.');
+			return;
+		}
+		if (
+			consumers !== undefined &&
+			(Number.isNaN(consumers) || consumers < 1 || consumers > 64)
+		) {
+			setLocalError('Sending workers must be between 1 and 64.');
+			return;
+		}
+		if (
+			memLimit !== undefined &&
+			(Number.isNaN(memLimit) || memLimit < 128 || memLimit > 65536)
+		) {
+			setLocalError('Memory limit must be between 128 and 65536 MiB.');
+			return;
+		}
+		if (memSpike !== undefined) {
+			if (memLimit === undefined) {
+				setLocalError('Memory spike limit requires Memory limit to be set.');
+				return;
+			}
+			if (Number.isNaN(memSpike) || memSpike < 16 || memSpike >= memLimit) {
+				setLocalError(
+					'Memory spike limit must be at least 16 MiB and less than Memory limit.',
+				);
+				return;
+			}
+		}
+		if (
+			bSize !== undefined &&
+			(Number.isNaN(bSize) || bSize < 1 || bSize > MAX_BATCH_SIZE)
+		) {
+			setLocalError(`Batch size must be between 1 and ${MAX_BATCH_SIZE}.`);
+			return;
+		}
+		const effectiveBatchSize = bSize ?? DEFAULT_BATCH_SIZE;
+		if (
+			bMax !== undefined &&
+			(Number.isNaN(bMax) ||
+				bMax < effectiveBatchSize ||
+				bMax > MAX_BATCH_MAX_SIZE)
 		) {
 			setLocalError(
-				'Check numeric limits: queue 16–16384 MiB, consumers 1–64, memory >= 128 MiB, batch >= 1.',
+				`Batch max size must be between ${effectiveBatchSize} and ${MAX_BATCH_MAX_SIZE}.`,
 			);
 			return;
 		}
 
-		const headers = parseLabelsInput(headersText);
+		let headers: Record<string, string>;
+		try {
+			headers = parseKeyValueList(headersText);
+		} catch (err) {
+			setLocalError(
+				err instanceof Error
+					? err.message
+					: 'Static headers must be comma- or newline-separated key=value pairs.',
+			);
+			return;
+		}
+
+		// Normalize destination IDs and check collisions before mapping routing rule references.
+		const keyToCleanId = new Map<string, string>();
+		const usedDestIds = new Set<string>();
+		const extraDestinations: ExtraDestination[] = [];
+		for (let idx = 0; idx < extras.length; idx += 1) {
+			const d = extras[idx];
+			const cleanId = slugify(d.id || d.name, `dest-${idx + 1}`);
+			if (usedDestIds.has(cleanId)) {
+				setLocalError(
+					`Duplicate destination ID "${cleanId}". Give each extra destination a unique ID.`,
+				);
+				return;
+			}
+			usedDestIds.add(cleanId);
+			keyToCleanId.set(d.draftKey, cleanId);
+
+			const base: ExtraDestination = {
+				id: cleanId,
+				name: d.name.trim(),
+				kind: d.kind,
+				signals: d.signals,
+				paused: d.paused || undefined,
+			};
+			if (d.kind === 'otlp_http' || d.kind === 'otlp_grpc') {
+				extraDestinations.push({
+					...base,
+					endpoint: d.endpoint.trim(),
+					compression: d.compression,
+					caFile: d.caFile.trim() || undefined,
+					certFile: d.certFile.trim() || undefined,
+					keyFile: d.keyFile.trim() || undefined,
+					tlsInsecure: d.tlsInsecure || undefined,
+					tlsInsecureSkipVerify: d.tlsInsecureSkipVerify || undefined,
+					headers:
+						d.headers && Object.keys(d.headers).length > 0 ? d.headers : undefined,
+					secretName: d.secretName.trim() || undefined,
+					secretHeader: d.secretName.trim() ? d.secretHeader.trim() : undefined,
+					secretPrefix: d.secretName.trim() ? d.secretPrefix : undefined,
+				});
+			} else if (d.kind === 'file') {
+				extraDestinations.push({ ...base, filePath: d.filePath.trim() });
+			} else {
+				extraDestinations.push({
+					...base,
+					brokers: parseList(d.brokersText),
+					topic: d.topic.trim(),
+				});
+			}
+		}
+
+		const usedRuleIds = new Set<string>();
+		const routingRules: RoutingRule[] = [];
+		for (let idx = 0; idx < rules.length; idx += 1) {
+			const r = rules[idx];
+			const cleanRuleId = slugify(r.id || r.name, `rule-${idx + 1}`);
+			if (usedRuleIds.has(cleanRuleId)) {
+				setLocalError(
+					`Duplicate routing rule ID "${cleanRuleId}". Give each routing rule a unique name.`,
+				);
+				return;
+			}
+			usedRuleIds.add(cleanRuleId);
+			routingRules.push({
+				id: cleanRuleId,
+				name: r.name.trim(),
+				signal: r.signal,
+				condition: r.condition.trim(),
+				destinationIds: r.destinationKeys
+					.map((k) => keyToCleanId.get(k))
+					.filter((id): id is string => Boolean(id)),
+				dropFromPrimary: r.dropFromPrimary || undefined,
+			});
+		}
+
 		const destinationConfig: DestinationConfig = {
 			protocol,
 			compression,
@@ -362,56 +528,11 @@ function DeliveryOptionsDialog({
 			queueSizeMb: qSize,
 			numConsumers: consumers,
 			memoryLimitMib: memLimit,
-			memorySpikeMib: memLimit ? memSpike : undefined,
+			memorySpikeMib: memSpike,
 			batchSize: bSize,
 			batchMaxSize: bMax,
 			batchTimeout: batchTimeout.trim() || undefined,
 		};
-
-		const extraDestinations: ExtraDestination[] = extras.map((d, idx) => {
-			const cleanId = slugify(d.id || d.name, `dest-${idx + 1}`);
-			const base: ExtraDestination = {
-				id: cleanId,
-				name: d.name.trim(),
-				kind: d.kind,
-				signals: d.signals,
-				paused: d.paused || undefined,
-			};
-			if (d.kind === 'otlp_http' || d.kind === 'otlp_grpc') {
-				return {
-					...base,
-					endpoint: d.endpoint.trim(),
-					compression: d.compression,
-					caFile: d.caFile.trim() || undefined,
-					certFile: d.certFile.trim() || undefined,
-					keyFile: d.keyFile.trim() || undefined,
-					tlsInsecure: d.tlsInsecure || undefined,
-					tlsInsecureSkipVerify: d.tlsInsecureSkipVerify || undefined,
-					headers:
-						d.headers && Object.keys(d.headers).length > 0 ? d.headers : undefined,
-					secretName: d.secretName.trim() || undefined,
-					secretHeader: d.secretName.trim() ? d.secretHeader.trim() : undefined,
-					secretPrefix: d.secretName.trim() ? d.secretPrefix : undefined,
-				};
-			}
-			if (d.kind === 'file') {
-				return { ...base, filePath: d.filePath.trim() };
-			}
-			return {
-				...base,
-				brokers: parseList(d.brokersText),
-				topic: d.topic.trim(),
-			};
-		});
-
-		const routingRules: RoutingRule[] = rules.map((r, idx) => ({
-			id: slugify(r.id || r.name, `rule-${idx + 1}`),
-			name: r.name.trim(),
-			signal: r.signal,
-			condition: r.condition.trim(),
-			destinationIds: r.destinationIds,
-			dropFromPrimary: r.dropFromPrimary || undefined,
-		}));
 
 		try {
 			await save.mutateAsync({
@@ -527,6 +648,7 @@ function DeliveryOptionsDialog({
 						<div className={styles.formRow}>
 							<SelectField
 								label="Transport protocol"
+								placeholder="Select protocol"
 								items={PROTOCOL_ITEMS}
 								value={protocol}
 								onChange={(v): void =>
@@ -536,6 +658,7 @@ function DeliveryOptionsDialog({
 							/>
 							<SelectField
 								label="Compression"
+								placeholder="Select compression"
 								items={COMPRESSION_ITEMS}
 								value={compression}
 								onChange={(v): void => {
@@ -602,7 +725,7 @@ function DeliveryOptionsDialog({
 								/>
 								<InputField
 									label="Memory spike limit (MiB)"
-									description="Defaults to 25% of Memory limit when set."
+									description="Requires Memory limit above; defaults to 25% of it."
 									value={memorySpikeMib}
 									placeholder="Auto"
 									onChange={(e): void => setMemorySpikeMib(e.target.value)}
@@ -620,7 +743,7 @@ function DeliveryOptionsDialog({
 								/>
 								<InputField
 									label="Batch max size"
-									description="Default 10000 items."
+									description="Default 10000 items (must be >= Batch size)."
 									value={batchMaxSize}
 									placeholder="10000"
 									onChange={(e): void => setBatchMaxSize(e.target.value)}
@@ -685,6 +808,7 @@ function DeliveryOptionsDialog({
 							<div className={styles.formRow}>
 								<SelectField
 									label="Secret header source"
+									placeholder="None"
 									items={secretItems}
 									value={secretName}
 									onChange={(v): void => setSecretName(String(v ?? ''))}
@@ -712,7 +836,7 @@ function DeliveryOptionsDialog({
 							</div>
 							<InputField
 								label="Static headers"
-								description="Optional non-secret key=value headers (comma or newline separated)."
+								description="Non-secret metadata only (comma- or newline-separated key=value). Use Secret header source above for API keys or tokens."
 								placeholder="x-env=prod, x-team=platform"
 								value={headersText}
 								onChange={(e): void => setHeadersText(e.target.value)}
@@ -757,8 +881,7 @@ function DeliveryOptionsDialog({
 						) : (
 							extras.map((dest, idx) => (
 								<div
-									// oxlint-disable-next-line react/no-array-index-key -- local editor rows
-									key={idx}
+									key={dest.draftKey}
 									className={styles.deliveryCard}
 									data-testid={`extra-dest-${idx}`}
 								>
@@ -770,7 +893,9 @@ function DeliveryOptionsDialog({
 											<Checkbox
 												color="primary"
 												value={dest.paused}
-												onChange={(v): void => updateExtra(idx, { paused: v === true })}
+												onChange={(v): void =>
+													updateExtra(dest.draftKey, { paused: v === true })
+												}
 												testId={`extra-dest-paused-${idx}`}
 											>
 												Paused
@@ -781,7 +906,7 @@ function DeliveryOptionsDialog({
 												size="sm"
 												icon
 												aria-label={`Remove destination ${idx + 1}`}
-												onClick={(): void => removeExtra(idx)}
+												onClick={(): void => removeExtra(dest.draftKey)}
 												testId={`extra-dest-remove-${idx}`}
 											>
 												<Trash2 size={14} />
@@ -797,12 +922,11 @@ function DeliveryOptionsDialog({
 											placeholder="Compliance archive"
 											onChange={(e): void => {
 												const nextName = e.target.value;
-												updateExtra(idx, {
+												updateExtra(dest.draftKey, {
 													name: nextName,
-													id:
-														dest.id.startsWith('dest-') || !dest.id
-															? slugify(nextName, `dest-${idx + 1}`)
-															: dest.id,
+													...(dest.idCustomized
+														? {}
+														: { id: slugify(nextName, `dest-${idx + 1}`) }),
 												});
 											}}
 											testId={`extra-dest-name-${idx}`}
@@ -812,11 +936,17 @@ function DeliveryOptionsDialog({
 											required
 											value={dest.id}
 											placeholder="compliance-archive"
-											onChange={(e): void => updateExtra(idx, { id: e.target.value })}
+											onChange={(e): void =>
+												updateExtra(dest.draftKey, {
+													id: e.target.value,
+													idCustomized: true,
+												})
+											}
 											testId={`extra-dest-id-${idx}`}
 										/>
 										<SelectField
 											label="Exporter type"
+											placeholder="Select exporter"
 											items={EXTRA_KIND_ITEMS}
 											value={dest.kind}
 											onChange={(v): void => {
@@ -826,7 +956,7 @@ function DeliveryOptionsDialog({
 													v === 'file' ||
 													v === 'kafka'
 												) {
-													updateExtra(idx, { kind: v });
+													updateExtra(dest.draftKey, { kind: v });
 												}
 											}}
 											testId={`extra-dest-kind-${idx}`}
@@ -844,7 +974,7 @@ function DeliveryOptionsDialog({
 														? [...dest.signals, value]
 														: dest.signals.filter((s) => s !== value);
 													if (nextSignals.length > 0) {
-														updateExtra(idx, { signals: nextSignals });
+														updateExtra(dest.draftKey, { signals: nextSignals });
 													}
 												}}
 												testId={`extra-dest-signal-${idx}-${value}`}
@@ -866,17 +996,18 @@ function DeliveryOptionsDialog({
 												}
 												value={dest.endpoint}
 												onChange={(e): void =>
-													updateExtra(idx, { endpoint: e.target.value })
+													updateExtra(dest.draftKey, { endpoint: e.target.value })
 												}
 												testId={`extra-dest-endpoint-${idx}`}
 											/>
 											<SelectField
 												label="Compression"
+												placeholder="Select compression"
 												items={COMPRESSION_ITEMS}
 												value={dest.compression}
 												onChange={(v): void => {
 													if (v === 'gzip' || v === 'zstd' || v === 'none') {
-														updateExtra(idx, { compression: v });
+														updateExtra(dest.draftKey, { compression: v });
 													}
 												}}
 												testId={`extra-dest-compression-${idx}`}
@@ -892,7 +1023,7 @@ function DeliveryOptionsDialog({
 											placeholder="/var/lib/otelcol/archive/logs.json"
 											value={dest.filePath}
 											onChange={(e): void =>
-												updateExtra(idx, { filePath: e.target.value })
+												updateExtra(dest.draftKey, { filePath: e.target.value })
 											}
 											testId={`extra-dest-filepath-${idx}`}
 										/>
@@ -906,7 +1037,7 @@ function DeliveryOptionsDialog({
 												placeholder="kafka-1.internal:9092, kafka-2.internal:9092"
 												value={dest.brokersText}
 												onChange={(e): void =>
-													updateExtra(idx, { brokersText: e.target.value })
+													updateExtra(dest.draftKey, { brokersText: e.target.value })
 												}
 												testId={`extra-dest-brokers-${idx}`}
 											/>
@@ -915,7 +1046,9 @@ function DeliveryOptionsDialog({
 												required
 												placeholder="otel-audit-logs"
 												value={dest.topic}
-												onChange={(e): void => updateExtra(idx, { topic: e.target.value })}
+												onChange={(e): void =>
+													updateExtra(dest.draftKey, { topic: e.target.value })
+												}
 												testId={`extra-dest-topic-${idx}`}
 											/>
 										</div>
@@ -935,7 +1068,8 @@ function DeliveryOptionsDialog({
 							<Text>
 								Conditionally route matching records to extra destinations using SigNoz
 								Explorer filter syntax (compiled to the OpenTelemetry routing
-								connector).
+								connector). Copy rules evaluate independently; move rules stop further
+								evaluation for matched records.
 							</Text>
 							<Button
 								variant="outlined"
@@ -976,8 +1110,7 @@ function DeliveryOptionsDialog({
 								);
 								return (
 									<div
-										// oxlint-disable-next-line react/no-array-index-key -- local editor rows
-										key={idx}
+										key={rule.draftKey}
 										className={styles.deliveryCard}
 										data-testid={`routing-rule-${idx}`}
 									>
@@ -991,7 +1124,7 @@ function DeliveryOptionsDialog({
 												size="sm"
 												icon
 												aria-label={`Remove routing rule ${idx + 1}`}
-												onClick={(): void => removeRule(idx)}
+												onClick={(): void => removeRule(rule.draftKey)}
 												testId={`routing-rule-remove-${idx}`}
 											>
 												<Trash2 size={14} />
@@ -1004,22 +1137,27 @@ function DeliveryOptionsDialog({
 												required
 												value={rule.name}
 												placeholder="Archive ERROR logs"
-												onChange={(e): void => updateRule(idx, { name: e.target.value })}
+												onChange={(e): void =>
+													updateRule(rule.draftKey, { name: e.target.value })
+												}
 												testId={`routing-rule-name-${idx}`}
 											/>
 											<SelectField
 												label="Signal"
+												placeholder="Select signal"
 												items={SIGNAL_SELECT_ITEMS}
 												value={rule.signal}
 												onChange={(v): void => {
 													if (v === 'logs' || v === 'metrics' || v === 'traces') {
-														const validIds = extras
-															.filter((d) => d.signals.includes(v))
-															.map((d) => d.id);
-														updateRule(idx, {
+														const validKeys = new Set(
+															extras
+																.filter((d) => d.signals.includes(v))
+																.map((d) => d.draftKey),
+														);
+														updateRule(rule.draftKey, {
 															signal: v,
-															destinationIds: rule.destinationIds.filter((id) =>
-																validIds.includes(id),
+															destinationKeys: rule.destinationKeys.filter((k) =>
+																validKeys.has(k),
 															),
 														});
 													}
@@ -1040,7 +1178,7 @@ function DeliveryOptionsDialog({
 											}
 											value={rule.condition}
 											onChange={(e): void =>
-												updateRule(idx, { condition: e.target.value })
+												updateRule(rule.draftKey, { condition: e.target.value })
 											}
 											testId={`routing-rule-condition-${idx}`}
 										/>
@@ -1053,14 +1191,14 @@ function DeliveryOptionsDialog({
 												<div className={styles.checks}>
 													{matchingDests.map((dest) => (
 														<Checkbox
-															key={dest.id}
+															key={dest.draftKey}
 															color="primary"
-															value={rule.destinationIds.includes(dest.id)}
+															value={rule.destinationKeys.includes(dest.draftKey)}
 															onChange={(checked): void =>
-																updateRule(idx, {
-																	destinationIds: checked
-																		? [...rule.destinationIds, dest.id]
-																		: rule.destinationIds.filter((id) => id !== dest.id),
+																updateRule(rule.draftKey, {
+																	destinationKeys: checked
+																		? [...rule.destinationKeys, dest.draftKey]
+																		: rule.destinationKeys.filter((k) => k !== dest.draftKey),
 																})
 															}
 															testId={`routing-rule-dest-${idx}-${dest.id}`}
@@ -1076,7 +1214,7 @@ function DeliveryOptionsDialog({
 											color="primary"
 											value={rule.dropFromPrimary}
 											onChange={(v): void =>
-												updateRule(idx, { dropFromPrimary: v === true })
+												updateRule(rule.draftKey, { dropFromPrimary: v === true })
 											}
 											testId={`routing-rule-drop-primary-${idx}`}
 										>

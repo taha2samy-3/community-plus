@@ -41,12 +41,12 @@ type SettingsFile struct {
 }
 
 type SettingsCluster struct {
-	Name              string             `json:"name"`
-	DataEndpoint      string             `json:"dataEndpoint"`
-	Labels            map[string]string  `json:"labels,omitempty"`
-	DestinationConfig *DestinationConfig `json:"destinationConfig,omitempty"`
-	ExtraDestinations []ExtraDestination `json:"extraDestinations,omitempty"`
-	RoutingRules      []RoutingRule      `json:"routingRules,omitempty"`
+	Name              string              `json:"name"`
+	DataEndpoint      string              `json:"dataEndpoint"`
+	Labels            map[string]string   `json:"labels,omitempty"`
+	DestinationConfig *DestinationConfig  `json:"destinationConfig,omitempty"`
+	ExtraDestinations *[]ExtraDestination `json:"extraDestinations,omitempty"`
+	RoutingRules      *[]RoutingRule      `json:"routingRules,omitempty"`
 }
 
 type SettingsSecret struct {
@@ -195,9 +195,11 @@ func (f SettingsFile) Validate() error {
 		if hasCredentials(cluster.DataEndpoint) {
 			return errors.NewInvalidInputf(errors.CodeInvalidInput, "the data endpoint of cluster %q has a username or password in its URL, so it cannot be exported", cluster.Name)
 		}
-		for _, extra := range cluster.ExtraDestinations {
-			if hasCredentials(extra.Endpoint) {
-				return errors.NewInvalidInputf(errors.CodeInvalidInput, "extra destination %q of cluster %q has credentials in its URL, so it cannot be exported", extra.Name, cluster.Name)
+		if cluster.ExtraDestinations != nil {
+			for _, extra := range *cluster.ExtraDestinations {
+				if hasCredentials(extra.Endpoint) {
+					return errors.NewInvalidInputf(errors.CodeInvalidInput, "extra destination %q of cluster %q has credentials in its URL, so it cannot be exported", extra.Name, cluster.Name)
+				}
 			}
 		}
 	}

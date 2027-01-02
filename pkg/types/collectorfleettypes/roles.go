@@ -384,32 +384,39 @@ func (c *roleConfig) configureExportersAndRouting(cluster CollectorCluster, secr
 			if err != nil {
 				return nil, err
 			}
-			var targetPipes []string
-			if !rule.DropFromPrimary {
-				targetPipes = append(targetPipes, defaultBase...)
-			}
+			var destPipes []string
 			for _, did := range rule.DestinationIDs {
 				if extra, ok := activeExtraByID[did]; ok && slices.Contains(extra.Signals, signal) {
 					p := signal + "/dest_" + extra.ID
-					if !slices.Contains(targetPipes, p) {
-						targetPipes = append(targetPipes, p)
+					if !slices.Contains(destPipes, p) {
+						destPipes = append(destPipes, p)
 					}
 					usedPipes[p] = extra.exporterName()
 				}
 			}
-			if len(targetPipes) == 0 {
-				if rule.DropFromPrimary {
+			if rule.DropFromPrimary {
+				if len(destPipes) == 0 {
 					c.exporters["nop"] = map[string]any{}
 					usedPipes[nopPipe] = "nop"
-					targetPipes = []string{nopPipe}
-				} else {
-					continue
+					destPipes = []string{nopPipe}
 				}
+				table = append(table, map[string]any{
+					"context":   ctxName,
+					"condition": expr,
+					"action":    "move",
+					"pipelines": destPipes,
+				})
+				continue
 			}
+			if len(destPipes) == 0 {
+				continue
+			}
+			// action: copy keeps matched items in the batch so later overlapping rules and default_pipelines still evaluate them.
 			table = append(table, map[string]any{
 				"context":   ctxName,
 				"condition": expr,
-				"pipelines": targetPipes,
+				"action":    "copy",
+				"pipelines": destPipes,
 			})
 		}
 
@@ -474,7 +481,6 @@ func buildRoleConfig(role collectorRole, cluster CollectorCluster, sources []Clu
 		extensions: map[string]any{storageExtension: map[string]any{"directory": storageDirectory, "create_directory": true}},
 		pipelines:  map[string]any{},
 	}
-	endpoint := EscapeCollectorDollar(strings.TrimRight(strings.TrimSpace(cluster.DataEndpoint), "/"))
 	signalExporters, err := c.configureExportersAndRouting(cluster, secretFiles)
 	if err != nil {
 		return nil, err
@@ -524,6 +530,10 @@ func buildRoleConfig(role collectorRole, cluster CollectorCluster, sources []Clu
 		c.pipeline(signal, receivers[signal], names, signalExporters[signal])
 	}
 
+	telemetryCfg, err := ownTelemetry(cluster.DataEndpoint, destCfg, secretFiles)
+	if err != nil {
+		return nil, err
+	}
 	doc := map[string]any{"receivers": c.receivers, "processors": c.processors, "exporters": c.exporters, "extensions": c.extensions}
 	if len(c.connectors) > 0 {
 		doc["connectors"] = c.connectors
@@ -531,7 +541,7 @@ func buildRoleConfig(role collectorRole, cluster CollectorCluster, sources []Clu
 	doc["service"] = map[string]any{
 		"extensions": []string{storageExtension},
 		"pipelines":  c.pipelines,
-		"telemetry":  ownTelemetry(endpoint),
+		"telemetry":  telemetryCfg,
 	}
 	return doc, nil
 }
@@ -674,12 +684,51 @@ func kubernetesAttributes(isNode bool) map[string]any {
 
 // ownTelemetry sends the numbers of the collector itself, which the pages about collectors
 // show. The supervisor adds the ID of the collector to them.
-func ownTelemetry(endpoint string) map[string]any {
+// Pausing user data export (DestinationConfig.Paused) intentionally leaves ownTelemetry on so
+// fleet health monitoring stays visible while user pipelines are paused.
+func ownTelemetry(rawEndpoint string, cfg DestinationConfig, secretFiles map[string]string) (map[string]any, error) {
+	endpoint := EscapeCollectorDollar(strings.TrimRight(strings.TrimSpace(rawEndpoint), "/"))
 	if endpoint == "" {
-		return map[string]any{"metrics": map[string]any{"level": "none"}}
+		return map[string]any{"metrics": map[string]any{"level": "none"}}, nil
+	}
+	otlp := map[string]any{}
+	if cfg.Protocol == DestinationProtocolGRPC {
+		otlp["protocol"] = "grpc"
+		otlp["endpoint"] = endpoint
+		if cfg.TLSInsecure || (strings.HasPrefix(strings.ToLower(strings.TrimSpace(rawEndpoint)), "http://") && cfg.CAFile == "" && cfg.CertFile == "") {
+			otlp["insecure"] = true
+		}
+	} else {
+		otlp["protocol"] = "http/protobuf"
+		otlp["endpoint"] = endpoint + "/v1/metrics"
+	}
+	if cfg.CAFile != "" {
+		otlp["certificate"] = cfg.CAFile
+	}
+	if cfg.CertFile != "" && cfg.KeyFile != "" {
+		otlp["client_certificate"] = cfg.CertFile
+		otlp["client_key"] = cfg.KeyFile
+	}
+	if len(cfg.Headers) > 0 || cfg.SecretName != "" {
+		hdrs := make(map[string]string, len(cfg.Headers)+1)
+		for k, v := range cfg.Headers {
+			hdrs[k] = EscapeCollectorDollar(v)
+		}
+		if cfg.SecretName != "" {
+			secPath := secretFiles[cfg.SecretName]
+			if secPath == "" {
+				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "secret %q could not be resolved to a file path", cfg.SecretName)
+			}
+			secPath, err := ValidateSecretPath(secPath)
+			if err != nil {
+				return nil, err
+			}
+			hdrs[cfg.SecretHeader] = EscapeCollectorDollar(cfg.SecretPrefix) + "${file:" + secPath + "}"
+		}
+		otlp["headers"] = hdrs
 	}
 	return map[string]any{"metrics": map[string]any{"level": "normal", "readers": []any{map[string]any{"periodic": map[string]any{
 		"interval": 30000,
-		"exporter": map[string]any{"otlp": map[string]any{"protocol": "http/protobuf", "endpoint": endpoint + "/v1/metrics"}},
-	}}}}}
+		"exporter": map[string]any{"otlp": otlp},
+	}}}}}, nil
 }

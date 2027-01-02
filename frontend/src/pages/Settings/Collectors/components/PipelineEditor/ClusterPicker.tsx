@@ -23,7 +23,8 @@ interface ClusterPickerProps {
 	clusters: CollectorCluster[];
 	allClusters: boolean;
 	clusterIds: string[];
-	labelSelector: Record<string, string>;
+	/** When provided, enables the "By label" dynamic cluster-matching mode. */
+	labelSelector?: Record<string, string>;
 	onChange: (patch: {
 		allClusters?: boolean;
 		clusterIds?: string[];
@@ -79,11 +80,13 @@ function ClusterPicker({
 	labelSelector,
 	onChange,
 }: ClusterPickerProps): JSX.Element {
+	const supportsLabels = labelSelector !== undefined;
+	const resolvedSelector = useMemo(() => labelSelector ?? {}, [labelSelector]);
 	const [mode, setMode] = useState<ScopeMode>(() =>
-		initialMode(allClusters, labelSelector),
+		initialMode(allClusters, resolvedSelector),
 	);
 	const [pairs, setPairs] = useState<LabelPair[]>(() => {
-		const entries = Object.entries(labelSelector);
+		const entries = Object.entries(resolvedSelector);
 		return entries.length > 0
 			? entries.map(([key, value]) => ({ key, value }))
 			: [{ key: '', value: '' }];
@@ -95,8 +98,8 @@ function ClusterPicker({
 	);
 
 	const activeSelector = useMemo(
-		() => (mode === 'label' ? pairsToRecord(pairs) : labelSelector),
-		[mode, pairs, labelSelector],
+		() => (mode === 'label' ? pairsToRecord(pairs) : resolvedSelector),
+		[mode, pairs, resolvedSelector],
 	);
 	const labelEntries = Object.entries(activeSelector);
 	const labelMatches = useMemo(
@@ -204,17 +207,19 @@ function ClusterPicker({
 					>
 						Selected
 					</button>
-					<button
-						type="button"
-						className={cx(
-							styles.scopeMode,
-							mode === 'label' && styles.scopeModeActive,
-						)}
-						onClick={(): void => switchMode('label')}
-						data-testid="scope-mode-label"
-					>
-						By label
-					</button>
+					{supportsLabels && (
+						<button
+							type="button"
+							className={cx(
+								styles.scopeMode,
+								mode === 'label' && styles.scopeModeActive,
+							)}
+							onClick={(): void => switchMode('label')}
+							data-testid="scope-mode-label"
+						>
+							By label
+						</button>
+					)}
 				</div>
 
 				{mode === 'all' && (
@@ -267,7 +272,7 @@ function ClusterPicker({
 					</div>
 				)}
 
-				{mode === 'label' && (
+				{supportsLabels && mode === 'label' && (
 					<div className={styles.scopeLabels} data-testid="scope-label-editor">
 						<Text>
 							Dynamically targets every cluster whose labels match all pairs below.

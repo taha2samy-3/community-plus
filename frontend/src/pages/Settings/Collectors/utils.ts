@@ -110,6 +110,34 @@ export function toLabelsInput(labels?: Record<string, string>): string {
 		.join('\n');
 }
 
+/** Comma- or newline-separated `name=value` pairs for compact single-line inputs. */
+export function parseKeyValueList(raw: string): Record<string, string> {
+	const result: Record<string, string> = {};
+	raw.split(/[,\n]/).forEach((entry) => {
+		const text = entry.trim();
+		if (!text) {
+			return;
+		}
+		const at = text.indexOf('=');
+		if (at < 1) {
+			throw new Error(`Entry "${text}" must look like name=value.`);
+		}
+		const key = text.slice(0, at).trim();
+		const value = text.slice(at + 1).trim();
+		if (!key || !value) {
+			throw new Error(`Entry "${text}" must have both a name and a value.`);
+		}
+		result[key] = value;
+	});
+	return result;
+}
+
+export function toKeyValueList(labels?: Record<string, string>): string {
+	return Object.entries(labels ?? {})
+		.map(([key, value]) => `${key}=${value}`)
+		.join(', ');
+}
+
 /** One `target key=value, key2=value2` entry on each line. */
 export function parseTargetLabelsInput(
 	raw: string,

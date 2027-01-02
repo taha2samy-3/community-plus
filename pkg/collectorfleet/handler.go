@@ -130,6 +130,11 @@ func (h *handler) ListClusters(rw http.ResponseWriter, r *http.Request) {
 		render.Error(rw, err)
 		return
 	}
+	if !canViewYAML(ctx) {
+		for i := range clusters {
+			collectorfleettypes.RedactDeliveryHeaders(&clusters[i])
+		}
+	}
 	render.Success(rw, http.StatusOK, clusters)
 }
 
@@ -172,6 +177,7 @@ func (h *handler) GetCluster(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !canViewYAML(ctx) {
+		collectorfleettypes.RedactDeliveryHeaders(cluster)
 		for i := range cluster.Collectors {
 			cluster.Collectors[i].EffectiveYAML = ""
 		}
