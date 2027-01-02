@@ -9,6 +9,7 @@ import * as collectorsApi from 'api/collectors';
 import { USER_ROLES } from 'types/roles';
 
 import RotateTokenDialog from '../components/ClustersTab/RotateTokenDialog';
+import ClustersTab from '../components/ClustersTab/ClustersTab';
 import CollectorPage from '../components/CollectorPage/CollectorPage';
 import OverviewTab from '../components/OverviewTab/OverviewTab';
 import ReviewPage from '../components/ReviewPage/ReviewPage';
@@ -353,6 +354,27 @@ describe('PR D fleet health, rollouts, query syntax, and OpAMP controls', () => 
 		expect(
 			matchesClusterQuery({ ...cluster, name: 'staging-us' }, excluded),
 		).toBe(true);
+	});
+
+	it('hides clusters excluded by a standalone negated term in ClustersTab', async () => {
+		const staging: collectorsApi.CollectorCluster = {
+			...cluster,
+			id: 'c2',
+			name: 'staging-us',
+			collectors: [],
+		};
+		api.getCluster.mockImplementation(async (id) =>
+			id === 'c1' ? { ...cluster, collectors: [collector] } : staging,
+		);
+		render(<ClustersTab clusters={[cluster, staging]} isAdmin />);
+		expect(await screen.findByTestId('cluster-prod-eu')).toBeInTheDocument();
+		expect(screen.getByTestId('cluster-staging-us')).toBeInTheDocument();
+
+		await user.type(screen.getByTestId('search-collectors-field'), '-prod');
+		await waitFor(() =>
+			expect(screen.queryByTestId('cluster-prod-eu')).not.toBeInTheDocument(),
+		);
+		expect(screen.getByTestId('cluster-staging-us')).toBeInTheDocument();
 	});
 
 	it('preserves multi-label stages on save and hides rollout controls on historical review', async () => {

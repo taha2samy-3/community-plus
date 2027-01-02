@@ -51,7 +51,10 @@ function ClusterRows({
 	const { id, name, labels, dataEndpoint } = cluster;
 	const { safeNavigate } = useSafeNavigate();
 	const { data: details } = useCluster(id);
-	const hasQuery = query.tokens.length > 0 || query.terms.length > 0;
+	const hasQuery =
+		query.tokens.length > 0 ||
+		query.terms.length > 0 ||
+		query.excludedTerms.length > 0;
 	const isWholeCluster = matchesClusterQuery(cluster, query);
 	const collectors = (details?.collectors ?? []).filter(
 		(collector) =>
