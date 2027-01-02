@@ -179,7 +179,7 @@ export const SOURCE_KINDS: SourceKindDefinition[] = [
 	{
 		kind: 'journald',
 		label: 'Systemd journal (journald)',
-		help: 'Linux systemd journal entries from every machine with a collector',
+		help: 'Linux systemd journal entries on native Linux hosts with journalctl',
 		signal: 'logs',
 	},
 	{

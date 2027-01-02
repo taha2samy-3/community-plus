@@ -23,7 +23,7 @@ func (s *service) GetClusterSupportBundle(ctx context.Context, orgID, clusterID 
 	if err != nil {
 		return nil, err
 	}
-	collectorfleettypes.RedactDeliveryHeaders(cluster)
+	collectorfleettypes.RedactSupportBundleCluster(cluster)
 
 	collectors := make([]collectorfleettypes.GettableCollectorInstance, len(cluster.Collectors))
 	for i, inst := range cluster.Collectors {

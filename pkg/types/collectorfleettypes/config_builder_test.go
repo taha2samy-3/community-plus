@@ -497,10 +497,11 @@ func TestBuildClusterConfigs_KubernetesPodDiscovery(t *testing.T) {
 	numRelabels := numJob["relabel_configs"].([]any)
 	assert.Equal(t, "drop", numRelabels[0].(map[string]any)["action"])
 	assert.Equal(t, "$$1:9090", numRelabels[1].(map[string]any)["replacement"])
-	assert.Equal(t, "k8s.pod.name", numRelabels[2].(map[string]any)["target_label"])
-	assert.Equal(t, "k8s.namespace.name", numRelabels[3].(map[string]any)["target_label"])
-	assert.Equal(t, "k8s.node.name", numRelabels[4].(map[string]any)["target_label"])
-	assert.Equal(t, "team.name", numRelabels[5].(map[string]any)["target_label"])
+	assert.Equal(t, "[$$1]:9090", numRelabels[2].(map[string]any)["replacement"])
+	assert.Equal(t, "k8s.pod.name", numRelabels[3].(map[string]any)["target_label"])
+	assert.Equal(t, "k8s.namespace.name", numRelabels[4].(map[string]any)["target_label"])
+	assert.Equal(t, "k8s.node.name", numRelabels[5].(map[string]any)["target_label"])
+	assert.Equal(t, "team.name", numRelabels[6].(map[string]any)["target_label"])
 }
 
 func TestEscapeCollectorDollar(t *testing.T) {

@@ -31,8 +31,10 @@ func (migration *addCollectorHASync) Up(ctx context.Context, db *bun.DB) error {
 		dataType sqlschema.DataType
 	}{
 		{"restart_requested_at", sqlschema.DataTypeTimestamp},
+		{"restart_claimed_at", sqlschema.DataTypeTimestamp},
 		{"offered_config_hash", sqlschema.DataTypeText},
 		{"offered_config_at", sqlschema.DataTypeTimestamp},
+		{"ws_connected", sqlschema.DataTypeBoolean},
 	}
 
 	table, constraints, err := migration.sqlschema.GetTable(ctx, sqlschema.TableName("collector_instance"))

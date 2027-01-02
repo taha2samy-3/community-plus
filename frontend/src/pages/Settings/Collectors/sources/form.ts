@@ -148,22 +148,37 @@ function toPrometheusSpec(values: SourceFormValues): SourceSpec {
 			spec.targetLabels = targetLabels;
 		}
 	}
-	const parsedLimit = Number.parseInt(values.sampleLimit.trim(), 10);
-	if (Number.isFinite(parsedLimit) && parsedLimit > 0) {
-		spec.sampleLimit = parsedLimit;
+	const trimmedLimit = values.sampleLimit.trim();
+	if (/^\d+$/.test(trimmedLimit)) {
+		const parsedLimit = Number(trimmedLimit);
+		if (
+			Number.isSafeInteger(parsedLimit) &&
+			parsedLimit >= 1 &&
+			parsedLimit <= 10_000_000
+		) {
+			spec.sampleLimit = parsedLimit;
+		}
 	}
 	if (values.metricRelabelConfigs.length > 0) {
-		spec.metricRelabelConfigs = values.metricRelabelConfigs.map((rule) => ({
-			action: rule.action,
-			...(rule.sourceLabels?.length ? { sourceLabels: rule.sourceLabels } : {}),
-			...(rule.regex?.trim() ? { regex: rule.regex.trim() } : {}),
-			...(rule.action === 'replace' && rule.targetLabel?.trim()
-				? { targetLabel: rule.targetLabel.trim() }
-				: {}),
-			...(rule.action === 'replace' && rule.replacement?.trim()
-				? { replacement: rule.replacement.trim() }
-				: {}),
-		}));
+		spec.metricRelabelConfigs = values.metricRelabelConfigs.map((rule) => {
+			const needsSourceLabels =
+				rule.action === 'drop' ||
+				rule.action === 'keep' ||
+				rule.action === 'replace';
+			return {
+				action: rule.action,
+				...(needsSourceLabels && rule.sourceLabels?.length
+					? { sourceLabels: rule.sourceLabels }
+					: {}),
+				...(rule.regex?.trim() ? { regex: rule.regex.trim() } : {}),
+				...(rule.action === 'replace' && rule.targetLabel?.trim()
+					? { targetLabel: rule.targetLabel.trim() }
+					: {}),
+				...(rule.action === 'replace' && rule.replacement?.trim()
+					? { replacement: rule.replacement.trim() }
+					: {}),
+			};
+		});
 	}
 	if (values.caFile) {
 		spec.caFile = values.caFile;
@@ -337,10 +352,51 @@ export function missingInSource(values: SourceFormValues): string | null {
 		values.discoveryMode === 'kubernetes_pods'
 	) {
 		if (!values.k8sAnnotationScrape && !values.podPort.trim()) {
-			return 'Enter a port name/number or enable annotation discovery';
+			return values.k8sRole === 'pod'
+				? 'Enter a pod port name or number'
+				: 'Enter a port number or enable annotation discovery';
 		}
 	} else if (address && !values.targets.trim()) {
 		return 'Enter at least one address';
+	}
+	if (values.kind === 'prometheus') {
+		const rawLimit = values.sampleLimit.trim();
+		if (rawLimit !== '') {
+			const parsed = Number(rawLimit);
+			if (
+				!/^\d+$/.test(rawLimit) ||
+				!Number.isSafeInteger(parsed) ||
+				parsed < 1 ||
+				parsed > 10_000_000
+			) {
+				return 'Sample limit must be a whole number between 1 and 10,000,000';
+			}
+		}
+		for (let idx = 0; idx < values.metricRelabelConfigs.length; idx += 1) {
+			const rule = values.metricRelabelConfigs[idx];
+			const rowNum = idx + 1;
+			const needsSourceLabels =
+				rule.action === 'drop' ||
+				rule.action === 'keep' ||
+				rule.action === 'replace';
+			if (
+				needsSourceLabels &&
+				(!rule.sourceLabels || rule.sourceLabels.length === 0)
+			) {
+				return `Metric relabel rule ${rowNum}: enter at least one source label`;
+			}
+			const needsRegex =
+				rule.action === 'drop' ||
+				rule.action === 'keep' ||
+				rule.action === 'labeldrop' ||
+				rule.action === 'labelkeep';
+			if (needsRegex && !rule.regex?.trim()) {
+				return `Metric relabel rule ${rowNum}: enter a regex`;
+			}
+			if (rule.action === 'replace' && !rule.targetLabel?.trim()) {
+				return `Metric relabel rule ${rowNum}: enter a target label`;
+			}
+		}
 	}
 	if (values.kind === 'log_files' && !values.paths.trim()) {
 		return 'Enter the path of a log file';

@@ -84,7 +84,7 @@ metadata:
   name: signoz-collector-cluster
 rules:
   - apiGroups: [""]
-    resources: [events, namespaces/status, nodes/spec, persistentvolumeclaims, persistentvolumes, pods/status, replicationcontrollers, replicationcontrollers/status, resourcequotas, services]
+    resources: [endpoints, events, namespaces/status, nodes/spec, persistentvolumeclaims, persistentvolumes, pods/status, replicationcontrollers, replicationcontrollers/status, resourcequotas, services]
     verbs: [get, list, watch]
   - apiGroups: [events.k8s.io]
     resources: [events]
@@ -161,6 +161,7 @@ metadata:
   namespace: {{.Namespace}}
 spec:
   # Two copies would read everything twice.
+  # Note: If you enable a Syslog source, expose its port/protocol via a dedicated Service targeting app: signoz-collector-cluster.
   replicas: 1
   strategy: {type: Recreate}
   selector: {matchLabels: {app: signoz-collector-cluster}}

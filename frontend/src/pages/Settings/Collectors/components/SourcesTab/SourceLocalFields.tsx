@@ -147,7 +147,7 @@ function SourceLocalFields({
 						/>
 						<SelectField
 							label="Minimum priority"
-							description="Linux collectors skip entries below this severity."
+							description="Runs on native Linux systemd hosts with journalctl (skipped on Windows and Kubernetes containers)."
 							placeholder="Choose priority"
 							items={JOURNALD_PRIORITY_ITEMS}
 							value={values.priority || 'info'}
@@ -171,7 +171,7 @@ function SourceLocalFields({
 					<div className={styles.formRow}>
 						<InputField
 							label="Listen address"
-							description="Host and port the collector binds to."
+							description="Host and port the collector binds to. In Docker/Kubernetes, expose this port explicitly on the standalone or cluster collector."
 							required
 							value={values.listenAddress}
 							placeholder="0.0.0.0:54526"
@@ -253,7 +253,7 @@ function SourceLocalFields({
 				<div className={styles.formRow}>
 					<InputField
 						label="Docker endpoint"
-						description="Unix socket or TCP daemon URL."
+						description="Default uses $SIGNOZ_HOST_ROOT/var/run/docker.sock (requires Docker daemon and host access)."
 						value={values.dockerEndpoint}
 						placeholder="unix:///var/run/docker.sock"
 						onChange={(e): void => change({ dockerEndpoint: e.target.value })}

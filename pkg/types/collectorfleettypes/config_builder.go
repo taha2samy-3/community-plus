@@ -143,7 +143,11 @@ func ConfigSecretFiles(configs ...string) (credentials, certificates []string, e
 			}
 			if dsn, ok := recv["datasource"].(string); ok {
 				if _, after, found := strings.Cut(dsn, "sslrootcert="); found {
-					certPath, _, _ := strings.Cut(after, "&")
+					certPath := after
+					if idx := strings.IndexAny(certPath, "& \t;"); idx >= 0 {
+						certPath = certPath[:idx]
+					}
+					certPath = strings.Trim(certPath, `'"`)
 					if certPath != "" {
 						certificates = append(certificates, certPath)
 					}
@@ -261,6 +265,59 @@ func buildScrapeJobMap(name string, spec SourceSpec, secretFilePath string) (map
 			})
 		}
 
+		// Apply explicit source-wide port first so workload prometheus.io/port annotations can override it.
+		port := spec.KubernetesPods.Port
+		if port != "" {
+			if isNumericPort(port) {
+				if role == K8sSDRolePod {
+					// Handle IPv6 pod IPs (bracketed) separately from IPv4 pod IPs.
+					relabels = append(relabels,
+						map[string]any{
+							"source_labels": []string{"__meta_kubernetes_pod_ip"},
+							"regex":         `^([^:]+)$`,
+							"replacement":   "$$1:" + port,
+							"target_label":  "__address__",
+							"action":        "replace",
+						},
+						map[string]any{
+							"source_labels": []string{"__meta_kubernetes_pod_ip"},
+							"regex":         `^(.+:.+)$`,
+							"replacement":   "[$$1]:" + port,
+							"target_label":  "__address__",
+							"action":        "replace",
+						},
+					)
+				} else {
+					relabels = append(relabels,
+						map[string]any{
+							"source_labels": []string{"__address__"},
+							"regex":         `^\[([^\]]+)\](?::\d+)?$`,
+							"replacement":   "[$$1]:" + port,
+							"target_label":  "__address__",
+							"action":        "replace",
+						},
+						map[string]any{
+							"source_labels": []string{"__address__"},
+							"regex":         `^([^:\[\]]+)(?::\d+)?$`,
+							"replacement":   "$$1:" + port,
+							"target_label":  "__address__",
+							"action":        "replace",
+						},
+					)
+				}
+			} else {
+				portLabel := "__meta_kubernetes_pod_container_port_name"
+				if role == K8sSDRoleEndpoints {
+					portLabel = "__meta_kubernetes_endpoint_port_name"
+				}
+				relabels = append(relabels, map[string]any{
+					"source_labels": []string{portLabel},
+					"regex":         "^" + regexp.QuoteMeta(EscapeCollectorDollar(port)) + "$",
+					"action":        "keep",
+				})
+			}
+		}
+
 		if spec.KubernetesPods.AnnotationScrape {
 			annPrefix := "__meta_kubernetes_pod_annotation_prometheus_io_"
 			if role == K8sSDRoleService || role == K8sSDRoleEndpoints {
@@ -288,43 +345,17 @@ func buildScrapeJobMap(name string, spec SourceSpec, secretFilePath string) (map
 					"source_labels": []string{"__address__", annPrefix + "port"},
 					"action":        "replace",
 					"target_label":  "__address__",
-					"regex":         `([^:]+)(?::\d+)?;(\d+)`,
+					"regex":         `^\[([^\]]+)\](?::\d+)?;(\d+)$`,
+					"replacement":   "[$$1]:$$2",
+				},
+				map[string]any{
+					"source_labels": []string{"__address__", annPrefix + "port"},
+					"action":        "replace",
+					"target_label":  "__address__",
+					"regex":         `^([^:\[\]]+)(?::\d+)?;(\d+)$`,
 					"replacement":   "$$1:$$2",
 				},
 			)
-		}
-
-		port := spec.KubernetesPods.Port
-		if port != "" {
-			if isNumericPort(port) {
-				if role == K8sSDRolePod {
-					relabels = append(relabels, map[string]any{
-						"source_labels": []string{"__meta_kubernetes_pod_ip"},
-						"regex":         "(.+)",
-						"replacement":   "$$1:" + port,
-						"target_label":  "__address__",
-						"action":        "replace",
-					})
-				} else {
-					relabels = append(relabels, map[string]any{
-						"source_labels": []string{"__address__"},
-						"regex":         `([^:]+)(?::\d+)?`,
-						"replacement":   "$$1:" + port,
-						"target_label":  "__address__",
-						"action":        "replace",
-					})
-				}
-			} else {
-				portLabel := "__meta_kubernetes_pod_container_port_name"
-				if role == K8sSDRoleEndpoints {
-					portLabel = "__meta_kubernetes_endpoint_port_name"
-				}
-				relabels = append(relabels, map[string]any{
-					"source_labels": []string{portLabel},
-					"regex":         "^" + regexp.QuoteMeta(EscapeCollectorDollar(port)) + "$",
-					"action":        "keep",
-				})
-			}
 		}
 
 		if role == K8sSDRoleService || role == K8sSDRoleEndpoints {
@@ -367,7 +398,7 @@ func buildScrapeJobMap(name string, spec SourceSpec, secretFilePath string) (map
 		mrelabels := make([]any, 0, len(spec.MetricRelabelConfigs))
 		for _, rule := range spec.MetricRelabelConfigs {
 			entry := map[string]any{"action": rule.Action}
-			if len(rule.SourceLabels) > 0 {
+			if len(rule.SourceLabels) > 0 && rule.Action != "labeldrop" && rule.Action != "labelkeep" {
 				entry["source_labels"] = escapeSlice(rule.SourceLabels)
 			}
 			if rule.Regex != "" {

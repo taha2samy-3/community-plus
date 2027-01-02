@@ -398,6 +398,12 @@ func normalizeReceiver(kind string, spec SourceSpec) (SourceSpec, error) {
 		default:
 			return SourceSpec{}, invalidSource("sqlDriver must be postgres, mysql, or sqlserver")
 		}
+		if out.SQLDriver == "mysql" && strings.ContainsAny(out.Username, ":@/") {
+			return SourceSpec{}, invalidSource("mysql sql_query username cannot contain :, @, or /")
+		}
+		if out.SQLDriver == "sqlserver" && strings.ContainsAny(out.Username, ";\n\r") {
+			return SourceSpec{}, invalidSource("sqlserver sql_query username cannot contain semicolons or newlines")
+		}
 		if out.SQLDriver != "postgres" && out.CAFile != "" {
 			return SourceSpec{}, invalidSource("caFile is only supported for postgres sql_query sources")
 		}
@@ -635,7 +641,8 @@ func (s ClusterConfigSource) receivers(secretFilePath, platform string) ([]Named
 			"allocatable_types_to_report": []string{"cpu", "memory", "ephemeral-storage"},
 		}))
 	case SourceKindJournald:
-		if platform == platformWindows {
+		// journald invokes the host's journalctl binary; skip Windows and Alpine Kubernetes node containers.
+		if platform == platformWindows || platform == platformKubernetes {
 			return nil, nil
 		}
 		cfg := map[string]any{
@@ -682,8 +689,13 @@ func (s ClusterConfigSource) receivers(secretFilePath, platform string) ([]Named
 		}
 		return []NamedProcessor{{Name: name, Config: cfg, Labels: maps.Clone(s.Spec.Labels)}}, nil
 	case SourceKindDockerStats:
+		endpoint := EscapeCollectorDollar(s.Spec.DockerEndpoint)
+		if s.Spec.DockerEndpoint == "" || s.Spec.DockerEndpoint == "unix:///var/run/docker.sock" {
+			// Resolve against SIGNOZ_HOST_ROOT (/hostfs in container installs, empty on native hosts).
+			endpoint = "unix://" + hostRoot + "/var/run/docker.sock"
+		}
 		cfg := interval(map[string]any{
-			"endpoint": EscapeCollectorDollar(s.Spec.DockerEndpoint),
+			"endpoint": endpoint,
 		})
 		if len(s.Spec.ExcludedImages) > 0 {
 			cfg["excluded_images"] = escapeSlice(s.Spec.ExcludedImages)
@@ -828,13 +840,21 @@ func (s ClusterConfigSource) podLogs() map[string]any {
 	}
 }
 
+func quotePGValue(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `'`, `\'`)
+	return "'" + EscapeCollectorDollar(s) + "'"
+}
+
 func buildSQLDatasource(spec SourceSpec, target, password string) string {
-	userInfo := EscapeCollectorDollar(url.User(spec.Username).String())
-	escapedTarget := EscapeCollectorDollar(target)
-	escapedDB := EscapeCollectorDollar(url.PathEscape(spec.SQLDatabase))
+	host, port, err := net.SplitHostPort(target)
+	if err != nil {
+		host = target
+		port = ""
+	}
 	switch spec.SQLDriver {
 	case "mysql":
-		dsn := EscapeCollectorDollar(spec.Username) + ":" + password + "@tcp(" + escapedTarget + ")/" + EscapeCollectorDollar(spec.SQLDatabase)
+		dsn := EscapeCollectorDollar(spec.Username) + ":" + password + "@tcp(" + EscapeCollectorDollar(target) + ")/" + EscapeCollectorDollar(spec.SQLDatabase)
 		if spec.TLS {
 			if spec.InsecureSkipVerify {
 				dsn += "?tls=skip-verify"
@@ -844,32 +864,51 @@ func buildSQLDatasource(spec SourceSpec, target, password string) string {
 		}
 		return dsn
 	case "sqlserver":
-		params := []string{}
+		// ADO.NET key=value format preserves special URL characters (#, ?, @, /, :) in passwords safely.
+		parts := []string{
+			"server=" + EscapeCollectorDollar(host),
+		}
+		if port != "" {
+			parts = append(parts, "port="+EscapeCollectorDollar(port))
+		}
+		parts = append(parts,
+			"user id="+EscapeCollectorDollar(spec.Username),
+			"password="+password,
+		)
 		if spec.SQLDatabase != "" {
-			params = append(params, "database="+EscapeCollectorDollar(url.QueryEscape(spec.SQLDatabase)))
+			parts = append(parts, "database="+EscapeCollectorDollar(spec.SQLDatabase))
 		}
 		if spec.TLS {
-			params = append(params, "encrypt=true")
+			parts = append(parts, "encrypt=true")
 			if spec.InsecureSkipVerify {
-				params = append(params, "TrustServerCertificate=true")
+				parts = append(parts, "TrustServerCertificate=true")
 			}
 		} else {
-			params = append(params, "encrypt=disable")
+			parts = append(parts, "encrypt=disable")
 		}
-		return "sqlserver://" + userInfo + ":" + password + "@" + escapedTarget + "?" + strings.Join(params, "&")
-	default: // postgres
-		sslMode := "disable"
-		extra := ""
-		if spec.TLS {
-			if spec.InsecureSkipVerify {
-				sslMode = "require"
-			} else {
-				sslMode = "verify-full"
-				if spec.CAFile != "" {
-					extra = "&sslrootcert=" + spec.CAFile
-				}
+		return strings.Join(parts, ";")
+	default: // postgres: libpq keyword=value format preserves #, ?, @, :, /, & in passwords safely.
+		parts := []string{
+			"host=" + quotePGValue(host),
+		}
+		if port != "" {
+			parts = append(parts, "port="+EscapeCollectorDollar(port))
+		}
+		parts = append(parts,
+			"user="+quotePGValue(spec.Username),
+			"password='"+password+"'",
+			"dbname="+quotePGValue(spec.SQLDatabase),
+		)
+		if !spec.TLS {
+			parts = append(parts, "sslmode=disable")
+		} else if spec.InsecureSkipVerify {
+			parts = append(parts, "sslmode=require")
+		} else {
+			parts = append(parts, "sslmode=verify-full")
+			if spec.CAFile != "" {
+				parts = append(parts, "sslrootcert="+quotePGValue(spec.CAFile))
 			}
 		}
-		return "postgres://" + userInfo + ":" + password + "@" + escapedTarget + "/" + escapedDB + "?sslmode=" + sslMode + extra
+		return strings.Join(parts, " ")
 	}
 }

@@ -57,8 +57,8 @@ func TestAddCollectorHASync(t *testing.T) {
 	require.NoError(t, err)
 
 	_, err = db.ExecContext(ctx, `
-		INSERT INTO collector_instance (id, cluster_id, instance_uid, version, state, last_seen_at, last_error, config_hash, config_state, config_error, restart_requested_at, offered_config_hash, offered_config_at, created_at, updated_at)
-		VALUES ('i-1', 'c-1', 'uid-1', '0.167.0', 'connected', CURRENT_TIMESTAMP, '', '', '', '', CURRENT_TIMESTAMP, 'hash-1', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+		INSERT INTO collector_instance (id, cluster_id, instance_uid, version, state, last_seen_at, last_error, config_hash, config_state, config_error, restart_requested_at, restart_claimed_at, offered_config_hash, offered_config_at, ws_connected, created_at, updated_at)
+		VALUES ('i-1', 'c-1', 'uid-1', '0.167.0', 'connected', CURRENT_TIMESTAMP, '', '', '', '', CURRENT_TIMESTAMP, NULL, 'hash-1', CURRENT_TIMESTAMP, true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
 	`)
 	require.NoError(t, err)
 }

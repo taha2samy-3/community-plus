@@ -1,19 +1,13 @@
-import { useMemo, useRef, useState } from 'react';
-import { Plus, Trash2 } from '@signozhq/icons';
-import { Button } from '@signozhq/ui/button';
+import { useMemo } from 'react';
 import { Checkbox } from '@signozhq/ui/checkbox';
 import { InputField } from '@signozhq/ui/input';
 import { SelectField } from '@signozhq/ui/select';
-import type {
-	CollectorSecret,
-	SQLMetricQuery,
-	SQLQueryDriver,
-} from 'api/collectors';
+import type { CollectorSecret, SQLQueryDriver } from 'api/collectors';
 
-import { parseList } from '../../sources/form';
 import type { SourceKindDefinition } from '../../sources/kinds';
 import type { SourceFormChange, SourceFormValues } from '../../types';
 import Text from '../Text';
+import SourceSQLQueriesField from './SourceSQLQueriesField';
 
 import styles from '../../Collectors.module.scss';
 
@@ -27,11 +21,6 @@ const SQL_DRIVER_ITEMS: {
 	{ type: 'item', value: 'postgres', label: 'PostgreSQL' },
 	{ type: 'item', value: 'mysql', label: 'MySQL' },
 	{ type: 'item', value: 'sqlserver', label: 'SQL Server' },
-];
-
-const SQL_VALUE_TYPE_ITEMS = [
-	{ type: 'item' as const, value: 'double', label: 'double' },
-	{ type: 'item' as const, value: 'int', label: 'int' },
 ];
 
 const KAFKA_SCRAPERS = ['brokers', 'topics', 'consumers'] as const;
@@ -52,23 +41,6 @@ function SourceAddressFields({
 	passwords,
 	secrets,
 }: SourceAddressFieldsProps): JSX.Element {
-	const nextQueryKeyRef = useRef(0);
-	const [queryKeys, setQueryKeys] = useState<string[]>(() =>
-		values.sqlQueries.map(() => {
-			nextQueryKeyRef.current += 1;
-			return `sql-q-${nextQueryKeyRef.current}`;
-		}),
-	);
-	const [sqlAttrTexts, setSqlAttrTexts] = useState<Record<string, string>>(
-		() => {
-			const init: Record<string, string> = {};
-			values.sqlQueries.forEach((q, idx) => {
-				init[`sql-q-${idx + 1}`] = (q.attributeColumns ?? []).join(', ');
-			});
-			return init;
-		},
-	);
-
 	const caItems = useMemo(
 		() => [
 			{ type: 'item' as const, value: SYSTEM_CA, label: 'System certificates' },
@@ -87,39 +59,6 @@ function SourceAddressFields({
 		(address === 'host' && kind !== 'prometheus' && kind !== 'memcached') ||
 		kind === 'haproxy';
 	const supportsCACert = kind !== 'sql_query' || values.sqlDriver === 'postgres';
-
-	const updateSQLQuery = (idx: number, patch: Partial<SQLMetricQuery>): void => {
-		change({
-			sqlQueries: values.sqlQueries.map((q, i) =>
-				i === idx ? { ...q, ...patch } : q,
-			),
-		});
-	};
-
-	const addSQLQuery = (): void => {
-		nextQueryKeyRef.current += 1;
-		const key = `sql-q-${nextQueryKeyRef.current}`;
-		setQueryKeys((prev) => [...prev, key]);
-		change({
-			sqlQueries: [
-				...values.sqlQueries,
-				{ sql: '', metricName: '', valueColumn: '', valueType: 'double' },
-			],
-		});
-	};
-
-	const removeSQLQuery = (idx: number): void => {
-		const removedKey = queryKeys[idx];
-		setQueryKeys((prev) => prev.filter((_, i) => i !== idx));
-		if (removedKey) {
-			setSqlAttrTexts((prev) => {
-				const copy = { ...prev };
-				delete copy[removedKey];
-				return copy;
-			});
-		}
-		change({ sqlQueries: values.sqlQueries.filter((_, i) => i !== idx) });
-	};
 
 	const toggleKafkaScraper = (scraper: string, checked: boolean): void => {
 		const next = checked
@@ -239,109 +178,10 @@ function SourceAddressFields({
 				</div>
 			)}
 			{kind === 'sql_query' && (
-				<div className={styles.section} data-testid="source-sql-queries">
-					<Text strong color="main">
-						SQL metric queries
-					</Text>
-					{values.sqlQueries.map((q, idx) => {
-						const rowKey =
-							queryKeys[idx] ?? `sql-init-${q.metricName}-${q.valueColumn}`;
-						return (
-							<div
-								key={rowKey}
-								className={styles.overrideCard}
-								data-testid={`sql-query-${idx}`}
-							>
-								<div className={styles.overrideHeader}>
-									<Text strong color="main">
-										{`Query ${idx + 1}`}
-									</Text>
-									{values.sqlQueries.length > 1 && (
-										<Button
-											size="sm"
-											variant="ghost"
-											color="secondary"
-											icon
-											aria-label={`Remove query ${idx + 1}`}
-											onClick={(): void => removeSQLQuery(idx)}
-											testId={`sql-query-remove-${idx}`}
-										>
-											<Trash2 size={14} />
-										</Button>
-									)}
-								</div>
-								<InputField.TextArea
-									enterKeyHint="enter"
-									label="SQL"
-									required
-									rows={2}
-									value={q.sql}
-									placeholder="SELECT status, count(*) AS cnt FROM orders GROUP BY status"
-									onChange={(e): void => updateSQLQuery(idx, { sql: e.target.value })}
-									testId={`sql-query-sql-${idx}`}
-								/>
-								<div className={styles.formRow}>
-									<InputField
-										label="Metric name"
-										required
-										value={q.metricName}
-										placeholder="orders.count"
-										onChange={(e): void =>
-											updateSQLQuery(idx, { metricName: e.target.value })
-										}
-										testId={`sql-query-metric-${idx}`}
-									/>
-									<InputField
-										label="Value column"
-										required
-										value={q.valueColumn}
-										placeholder="cnt"
-										onChange={(e): void =>
-											updateSQLQuery(idx, { valueColumn: e.target.value })
-										}
-										testId={`sql-query-value-col-${idx}`}
-									/>
-									<SelectField
-										label="Value type"
-										placeholder="Choose type"
-										items={SQL_VALUE_TYPE_ITEMS}
-										value={q.valueType || 'double'}
-										onChange={(valueType): void =>
-											updateSQLQuery(idx, {
-												valueType: valueType === 'int' ? 'int' : 'double',
-											})
-										}
-										testId={`sql-query-value-type-${idx}`}
-									/>
-								</div>
-								<InputField
-									label="Attribute columns"
-									description="Optional comma-separated columns turned into metric attributes."
-									value={sqlAttrTexts[rowKey] ?? (q.attributeColumns ?? []).join(', ')}
-									placeholder="status, region"
-									onChange={(e): void => {
-										const raw = e.target.value;
-										setSqlAttrTexts((prev) => ({ ...prev, [rowKey]: raw }));
-										updateSQLQuery(idx, { attributeColumns: parseList(raw) });
-									}}
-									testId={`sql-query-attrs-${idx}`}
-								/>
-							</div>
-						);
-					})}
-					<div>
-						<Button
-							size="sm"
-							variant="outlined"
-							color="secondary"
-							prefix={<Plus size={14} />}
-							onClick={addSQLQuery}
-							testId="sql-query-add"
-						>
-							Add SQL query
-						</Button>
-					</div>
-				</div>
+				<SourceSQLQueriesField
+					queries={values.sqlQueries}
+					onChange={(sqlQueries): void => change({ sqlQueries })}
+				/>
 			)}
 			{kind === 'postgresql' && (
 				<div className={styles.formRow}>

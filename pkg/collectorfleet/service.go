@@ -121,8 +121,6 @@ type service struct {
 	healthGroup singleflight.Group
 
 	rolloutMu sync.Mutex
-	// offers holds what was sent to collectors that did not answer yet.
-	offers offerBook
 	// lostReports holds the collectors whose last report could not be stored.
 	lostReports sync.Map
 
@@ -454,19 +452,23 @@ func (s *service) RestartCollector(ctx context.Context, orgID, clusterID valuer.
 	if _, err := s.store.GetCluster(ctx, orgID, clusterID); err != nil {
 		return err
 	}
+	now := s.now()
 	if target := s.localConnForInstance(clusterID, instanceUID); target != nil {
-		_, _ = s.store.ClearInstanceRestart(ctx, clusterID, instanceUID)
-		return sendRestartCommand(ctx, target)
+		if err := sendRestartCommand(ctx, target); err != nil {
+			return err
+		}
+		_ = s.store.CompleteInstanceRestart(ctx, clusterID, instanceUID, now)
+		return nil
 	}
-	// Multi-replica HA fallback: queue restart in DB if the collector is connected to another replica.
+	// Multi-replica HA fallback: queue restart only when the collector has an active WebSocket on another replica.
 	stored, err := s.storedInstance(ctx, clusterID, instanceUID)
 	if err != nil {
 		return err
 	}
-	if stored.InstanceUID == "" || collectorfleettypes.EffectiveInstanceState(stored.State, stored.LastSeenAt, s.now(), s.staleAfter) == collectorfleettypes.StateDisconnected {
+	if stored.InstanceUID == "" || !stored.WSConnected || collectorfleettypes.EffectiveInstanceState(stored.State, stored.LastSeenAt, now, s.staleAfter) == collectorfleettypes.StateDisconnected {
 		return errors.NewInvalidInputf(errors.CodeInvalidInput, "collector %q is not connected over WebSocket and cannot be restarted remotely", instanceUID)
 	}
-	return s.store.RequestInstanceRestart(ctx, clusterID, instanceUID, s.now())
+	return s.store.RequestInstanceRestart(ctx, clusterID, instanceUID, now)
 }
 
 func (s *service) AuthenticateBearerToken(ctx context.Context, authHeader string) (*collectorfleettypes.CollectorCluster, error) {

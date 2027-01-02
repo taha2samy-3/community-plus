@@ -268,6 +268,7 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 		AvailableComponents:     available,
 		HasAvailableComponents:  hasAvailableComponents,
 		AvailableComponentsHash: reportedComponentsHash,
+		WSConnected:             !session.isHTTP,
 		SeenAt:                  s.now(),
 	}
 	if rcStatus := msg.GetRemoteConfigStatus(); rcStatus != nil && len(rcStatus.GetLastRemoteConfigHash()) > 0 {

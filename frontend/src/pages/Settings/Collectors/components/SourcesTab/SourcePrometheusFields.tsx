@@ -108,11 +108,11 @@ function SourcePrometheusFields({
 		nextKeyRef.current += 1;
 		const key = `relabel-${nextKeyRef.current}`;
 		setRuleKeys((prev) => [...prev, key]);
-		setLabelTexts((prev) => ({ ...prev, [key]: '__name__' }));
+		setLabelTexts((prev) => ({ ...prev, [key]: '' }));
 		change({
 			metricRelabelConfigs: [
 				...values.metricRelabelConfigs,
-				{ action: 'drop', sourceLabels: ['__name__'], regex: '' },
+				{ action: 'drop', sourceLabels: [], regex: '' },
 			],
 		});
 		setShowRelabel(true);
@@ -268,9 +268,21 @@ function SourcePrometheusFields({
 											placeholder="Choose action"
 											items={RELABEL_ACTION_ITEMS}
 											value={rule.action}
-											onChange={(action): void =>
-												updateRule(idx, { action: action as MetricRelabelAction })
-											}
+											onChange={(action): void => {
+												const nextAction = action as MetricRelabelAction;
+												const stripsSource =
+													nextAction === 'labeldrop' || nextAction === 'labelkeep';
+												if (stripsSource) {
+													setLabelTexts((prev) => ({ ...prev, [rowKey]: '' }));
+												}
+												updateRule(idx, {
+													action: nextAction,
+													...(stripsSource ? { sourceLabels: [] } : {}),
+													...(nextAction !== 'replace'
+														? { targetLabel: '', replacement: '' }
+														: {}),
+												});
+											}}
 											testId={`metric-relabel-action-${idx}`}
 										/>
 										<Button

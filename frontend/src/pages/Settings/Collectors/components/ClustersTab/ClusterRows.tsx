@@ -91,7 +91,10 @@ function ClusterRows({
 			URL.revokeObjectURL(url);
 			toast.success(`Downloaded redacted support bundle for ${name}.`);
 		} catch (err) {
-			toast.error(getErrorMessage(err, 'Could not download the support bundle.'));
+			toast.danger(
+				getErrorMessage(err, 'Could not download the support bundle.'),
+				{ duration: 6000 },
+			);
 		}
 	}, [id, name]);
 

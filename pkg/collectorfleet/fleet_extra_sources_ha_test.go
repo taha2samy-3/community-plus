@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,6 +99,7 @@ type haTestAgent struct {
 	uid          []byte
 	config       *protobufs.AgentRemoteConfig
 	restartCount int
+	failRestart  bool
 	disconnected bool
 }
 
@@ -106,6 +108,9 @@ func (a *haTestAgent) Send(_ context.Context, msg *protobufs.ServerToAgent) erro
 		a.config = msg.GetRemoteConfig()
 	}
 	if cmd := msg.GetCommand(); cmd != nil && cmd.GetType() == protobufs.CommandType_CommandType_Restart {
+		if a.failRestart {
+			return context.DeadlineExceeded
+		}
 		a.restartCount++
 	}
 	return nil
@@ -257,8 +262,30 @@ func TestExtraSourcesAndPrometheusEnhancements(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, sqlSrc.YAML, "sql_query/orders-sql:")
 	assert.Contains(t, sqlSrc.YAML, "${file:/etc/signoz-secrets/sql-pass}")
-	assert.Contains(t, sqlSrc.YAML, "sslrootcert=/etc/signoz-secrets/ca.pem")
+	assert.Contains(t, sqlSrc.YAML, "sslrootcert='/etc/signoz-secrets/ca.pem'")
 	assert.NotContains(t, sqlSrc.YAML, "super-secret-sql-pass")
+
+	// Verify duplicate syslog port conflict & built-in OTLP port conflict are rejected.
+	_, err = svc.CreateSource(ctx, org, &collectorfleettypes.PostableSource{
+		Kind:       collectorfleettypes.SourceKindSyslog,
+		Name:       "dup-syslog",
+		ClusterIDs: []string{cluster.ID.StringValue()},
+		Spec: collectorfleettypes.SourceSpec{
+			ListenAddress: "127.0.0.1:54526",
+			Transport:     "tcp",
+		},
+	})
+	require.Error(t, err, "overlapping syslog port on same cluster must fail")
+	_, err = svc.CreateSource(ctx, org, &collectorfleettypes.PostableSource{
+		Kind:       collectorfleettypes.SourceKindSyslog,
+		Name:       "otlp-collision",
+		ClusterIDs: []string{cluster.ID.StringValue()},
+		Spec: collectorfleettypes.SourceSpec{
+			ListenAddress: "0.0.0.0:4317",
+			Transport:     "tcp",
+		},
+	})
+	require.Error(t, err, "syslog binding built-in OTLP TCP port 4317 must fail")
 
 	// Reject non-postgres caFile on sql_query.
 	_, err = svc.CreateSource(ctx, org, &collectorfleettypes.PostableSource{
@@ -306,6 +333,7 @@ func TestExtraSourcesAndPrometheusEnhancements(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Contains(t, dSrc.YAML, "docker_stats/docker-containers:")
+	assert.Contains(t, dSrc.YAML, "unix://${env:SIGNOZ_HOST_ROOT:-}/var/run/docker.sock")
 	assert.Contains(t, dSrc.YAML, "excluded_images:")
 
 	// 6. haproxy
@@ -337,10 +365,12 @@ func TestExtraSourcesAndPrometheusEnhancements(t *testing.T) {
 			KubernetesPods: &collectorfleettypes.KubernetesPodDiscovery{
 				Role:             collectorfleettypes.K8sSDRoleService,
 				Namespaces:       []string{"prod"},
+				Port:             "8080",
 				AnnotationScrape: true,
 			},
 			MetricRelabelConfigs: []collectorfleettypes.MetricRelabelRule{
 				{SourceLabels: []string{"__name__"}, Regex: "go_gc_.*", Action: "drop"},
+				{SourceLabels: []string{"__name__"}, Regex: "internal_.*", Action: "labeldrop"},
 				{SourceLabels: []string{"env"}, Regex: "(.*)", Action: "replace", TargetLabel: "deployment.env", Replacement: "$1"},
 			},
 		},
@@ -351,6 +381,14 @@ func TestExtraSourcesAndPrometheusEnhancements(t *testing.T) {
 	assert.Contains(t, promSrc.YAML, "sample_limit: 25000")
 	assert.Contains(t, promSrc.YAML, "metric_relabel_configs:")
 	assert.Contains(t, promSrc.YAML, "replacement: $$1")
+	// labeldrop must not emit source_labels, and annotation port rewrite must run AFTER explicit port rewrite.
+	assert.NotContains(t, promSrc.YAML, "action: labeldrop\n        source_labels")
+	explicitIdx := strings.Index(promSrc.YAML, "replacement: $$1:8080")
+	annIdx := strings.Index(promSrc.YAML, "__meta_kubernetes_service_annotation_prometheus_io_port")
+	assert.Greater(t, annIdx, explicitIdx, "prometheus.io/port annotation override must run after explicit fallback port")
+	// IPv6 bracketed regex must be emitted for both explicit and annotation rewrites.
+	assert.Contains(t, promSrc.YAML, `[$$1]:8080`)
+	assert.Contains(t, promSrc.YAML, `[$$1]:$$2`)
 
 	// Apply config and verify secret deletion protection covers syslog cert/key + sql_query password/CA.
 	ver, err := svc.ApplyClusterConfig(ctx, org, "admin", cluster.ID)
@@ -361,8 +399,9 @@ func TestExtraSourcesAndPrometheusEnhancements(t *testing.T) {
 	assert.Contains(t, ver.YAML, "kafka_metrics/redpanda-metrics:")
 	assert.Contains(t, ver.YAML, "docker_stats/docker-containers:")
 	assert.Contains(t, ver.YAML, "haproxy/edge-haproxy:")
-	// Windows role skips Linux-only journald cleanly.
+	// Windows and Kubernetes node roles skip Linux-host-only journald cleanly.
 	assert.NotContains(t, ver.RoleYAML[collectorfleettypes.RoleStandalone+"/windows"], "journald/systemd-core:")
+	assert.NotContains(t, ver.RoleYAML[collectorfleettypes.RoleNode], "journald/systemd-core:")
 
 	// Secret referenced by syslog cert must NOT be deletable.
 	require.Error(t, svc.DeleteSecret(ctx, org, certSecret.ID))
@@ -394,6 +433,7 @@ func TestSupportBundleRedactsSecretsAndHeaders(t *testing.T) {
 			Headers:      map[string]string{"x-tenant-id": "acme-internal-value"},
 			SecretName:   sec.Name,
 			SecretHeader: "x-api-key",
+			SecretPrefix: "SensitivePrefix ",
 		},
 	})
 	require.NoError(t, err)
@@ -425,9 +465,14 @@ func TestSupportBundleRedactsSecretsAndHeaders(t *testing.T) {
 	rawBody := rec.Body.String()
 	assert.NotContains(t, rawBody, "ultra-secret-bearer-xyz")
 	assert.NotContains(t, rawBody, "acme-internal-value")
+	assert.NotContains(t, rawBody, "SensitivePrefix")
 	assert.NotContains(t, rawBody, cluster.Token)
 	assert.Contains(t, rawBody, "[REDACTED]")
 	assert.Contains(t, rawBody, "${file:/etc/signoz-secrets/ingest-header-secret}")
+
+	// Unparseable YAML must fail closed rather than returning raw uninspected content.
+	assert.NotContains(t, collectorfleettypes.RedactYAMLHeaders("headers:\n  x-secret: [unterminated"), "x-secret")
+	assert.Contains(t, collectorfleettypes.RedactYAMLHeaders("headers:\n  x-secret: [unterminated"), "[REDACTED")
 
 	var env struct {
 		Data collectorfleettypes.SupportBundle `json:"data"`
@@ -436,6 +481,7 @@ func TestSupportBundleRedactsSecretsAndHeaders(t *testing.T) {
 	assert.Equal(t, 1, env.Data.SchemaVersion)
 	assert.Equal(t, "prod-bundle", env.Data.Cluster.Name)
 	assert.Empty(t, env.Data.Cluster.DestinationConfig.Headers)
+	assert.Empty(t, env.Data.Cluster.DestinationConfig.SecretPrefix)
 	require.Len(t, env.Data.Pipelines, 1)
 	assert.Equal(t, "prod-by-label", env.Data.Pipelines[0].Name)
 	require.Len(t, env.Data.Versions, 1)
@@ -492,22 +538,38 @@ func TestHAOpAMPDBSyncAcrossTwoReplicas(t *testing.T) {
 	assert.Equal(t, latest.DeliveryHash(""), hex.EncodeToString(agentB.config.GetConfigHash()))
 	assert.Equal(t, 1, ver1.Version)
 
-	// 2. Cross-replica remote restart: Admin calls RestartCollector on Replica A for agentB (held by Replica B).
+	// 2. Cross-replica remote restart with send failure -> retry succeeds after recovery, delivered exactly once!
+	agentB.failRestart = true
 	err = replicaA.RestartCollector(ctx, org, created.ID, formatInstanceUID(uid2))
 	require.NoError(t, err)
 	assert.Equal(t, 0, agentB.restartCount)
 	require.NoError(t, replicaB.SyncConnectedClustersOnce(ctx))
-	assert.Equal(t, 1, agentB.restartCount, "Replica B must deliver queued restart command")
+	assert.Equal(t, 0, agentB.restartCount, "failed restart send must release claim for retry")
+	agentB.failRestart = false
+	require.NoError(t, replicaB.SyncConnectedClustersOnce(ctx))
+	assert.Equal(t, 1, agentB.restartCount, "Replica B must retry and deliver queued restart command")
 	// Second sync must NOT resend restart.
 	require.NoError(t, replicaB.SyncConnectedClustersOnce(ctx))
 	assert.Equal(t, 1, agentB.restartCount, "Restart must be delivered exactly once")
 
-	// 3. Cross-replica token revocation: Admin rotates token on Replica A (0 grace) -> Replica B disconnects stale agentB!
-	_, err = replicaA.RotateClusterTokenWithGrace(ctx, org, created.ID, 0)
+	// 2b. HTTP-polling collector (no WebSocket) must be rejected by RestartCollector.
+	uidHTTP, _ := valuer.MustNewUUID("01910000-0000-7000-8000-000000000009").MarshalBinary()
+	httpAgent := &haTestAgent{fleet: replicaB, session: &opampSession{cluster: clusterModel, tokenHash: tokenHash, isHTTP: true}, uid: uidHTTP}
+	httpAgent.connect(ctx)
+	require.Error(t, replicaA.RestartCollector(ctx, org, created.ID, formatInstanceUID(uidHTTP)))
+
+	// 3. Cross-replica token revocation with snapshot safety: a session registered with the NEW token
+	// stays connected while old-token sessions in the pre-read snapshot are evicted.
+	rotated, err := replicaA.RotateClusterTokenWithGrace(ctx, org, created.ID, 0)
 	require.NoError(t, err)
+	newHash := collectorfleettypes.HashClusterToken(rotated.Token)
+	uidNew, _ := valuer.MustNewUUID("01910000-0000-7000-8000-000000000003").MarshalBinary()
+	agentNew := &haTestAgent{fleet: replicaB, session: &opampSession{cluster: clusterModel, tokenHash: newHash}, uid: uidNew}
+	agentNew.connect(ctx)
 	assert.False(t, agentB.disconnected)
 	require.NoError(t, replicaB.SyncConnectedClustersOnce(ctx))
 	assert.True(t, agentB.disconnected, "Replica B must disconnect idle session whose token was revoked on Replica A")
+	assert.False(t, agentNew.disconnected, "Valid session authenticated with new token must stay connected")
 
 	// 4. Verify Start / Healthy / Stop lifecycle runs cleanly without leaks.
 	replicaB.haSyncInterval = 20 * time.Millisecond

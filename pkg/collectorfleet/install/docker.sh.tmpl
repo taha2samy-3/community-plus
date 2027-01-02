@@ -26,6 +26,7 @@ services:
     ports:
       - "{{if eq .Access "machine"}}127.0.0.1:{{end}}{{.GRPCPort}}:4317"
       - "{{if eq .Access "machine"}}127.0.0.1:{{end}}{{.HTTPPort}}:4318"
+      # If you enable a Syslog source, explicitly publish its port/protocol here (e.g. "54526:54526/udp").
 {{- end}}
     tmpfs:
       - /etc/signoz-secrets:uid={{if .ReadsHost}}0,gid=0{{else}}10001,gid=10001{{end}},mode=0700

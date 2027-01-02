@@ -36,15 +36,15 @@ const (
 )
 
 var (
-	jobNamePattern     = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
-	labelKeyPattern    = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_.-]{0,127}$`)
-	fileNamePattern    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
-	k8sSelectorRe      = regexp.MustCompile(`^[A-Za-z0-9_./,=!\s()-]{1,256}$`)
-	k8sPortNameRe      = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$`)
+	jobNamePattern       = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
+	labelKeyPattern      = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_.-]{0,127}$`)
+	fileNamePattern      = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
+	k8sSelectorRe        = regexp.MustCompile(`^[A-Za-z0-9_./,=!\s()-]{1,256}$`)
+	k8sPortNameRe        = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$`)
 	sqlMetricNamePattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9._-]{0,127}$`)
-	sqlColumnPattern   = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]{0,127}$`)
-	journalUnitPattern = regexp.MustCompile(`^[a-zA-Z0-9@_.:-]{1,128}$`)
-	semverPattern      = regexp.MustCompile(`^\d+\.\d+\.\d+(\.\d+)?$`)
+	sqlColumnPattern     = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]{0,127}$`)
+	journalUnitPattern   = regexp.MustCompile(`^[a-zA-Z0-9@_.:-]{1,128}$`)
+	semverPattern        = regexp.MustCompile(`^\d+\.\d+\.\d+(\.\d+)?$`)
 )
 
 const (
@@ -679,18 +679,20 @@ func validateMetricRelabelRules(raw []MetricRelabelRule) ([]MetricRelabelRule, e
 			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "metricRelabelConfigs[%d] action %q must be keep, drop, replace, labeldrop, or labelkeep", idx, r.Action)
 		}
 		var srcLabels []string
-		for _, lbl := range r.SourceLabels {
-			trimmed := strings.TrimSpace(lbl)
-			if trimmed == "" {
-				continue
+		if action == "keep" || action == "drop" || action == "replace" {
+			for _, lbl := range r.SourceLabels {
+				trimmed := strings.TrimSpace(lbl)
+				if trimmed == "" {
+					continue
+				}
+				if !labelKeyPattern.MatchString(trimmed) || containsExpansion(trimmed) {
+					return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "metricRelabelConfigs[%d] sourceLabel %q is invalid", idx, lbl)
+				}
+				srcLabels = append(srcLabels, trimmed)
 			}
-			if !labelKeyPattern.MatchString(trimmed) || containsExpansion(trimmed) {
-				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "metricRelabelConfigs[%d] sourceLabel %q is invalid", idx, lbl)
+			if len(srcLabels) == 0 {
+				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "metricRelabelConfigs[%d] requires at least one sourceLabel for %s", idx, action)
 			}
-			srcLabels = append(srcLabels, trimmed)
-		}
-		if (action == "keep" || action == "drop" || action == "replace") && len(srcLabels) == 0 {
-			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "metricRelabelConfigs[%d] requires at least one sourceLabel for %s", idx, action)
 		}
 		regexStr := strings.TrimSpace(r.Regex)
 		if regexStr == "" && (action == "keep" || action == "drop" || action == "labeldrop" || action == "labelkeep") {

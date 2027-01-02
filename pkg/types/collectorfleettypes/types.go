@@ -82,8 +82,10 @@ type CollectorInstance struct {
 	Labels                  map[string]string `bun:"labels,type:text"`
 	Ephemeral               bool              `bun:"ephemeral"`
 	RestartRequestedAt      *time.Time        `bun:"restart_requested_at"`
+	RestartClaimedAt        *time.Time        `bun:"restart_claimed_at"`
 	OfferedConfigHash       string            `bun:"offered_config_hash,type:text"`
 	OfferedConfigAt         *time.Time        `bun:"offered_config_at"`
+	WSConnected             bool              `bun:"ws_connected"`
 }
 
 // CollectorDetails is where a collector runs, and what it does there.

@@ -9,6 +9,7 @@ import * as collectorsApi from 'api/collectors';
 import { USER_ROLES } from 'types/roles';
 
 import ClusterRows from '../components/ClustersTab/ClusterRows';
+import SourceAddressFields from '../components/SourcesTab/SourceAddressFields';
 import { parseFleetQuery } from '../fleet/querySyntax';
 import {
 	missingInSource,
@@ -16,6 +17,7 @@ import {
 	toSourceFormValues,
 	toSourceSpec,
 } from '../sources/form';
+import { sourceKindOf } from '../sources/kinds';
 import { cluster } from './fixtures';
 
 jest.mock('api/collectors');
@@ -30,7 +32,6 @@ describe('PR F extra sources, Prometheus enhancements, and cluster support bundl
 	});
 
 	it('serializes and validates all 6 new OTel 0.167.0 source kinds cleanly', () => {
-		// 1. journald
 		const journaldVals = {
 			...toSourceFormValues(null, ['c-1']),
 			kind: 'journald' as const,
@@ -46,7 +47,6 @@ describe('PR F extra sources, Prometheus enhancements, and cluster support bundl
 			fromStart: true,
 		});
 
-		// 2. syslog TCP with TLS + client CA
 		const syslogBad = {
 			...toSourceFormValues(null, ['c-1']),
 			kind: 'syslog' as const,
@@ -74,7 +74,6 @@ describe('PR F extra sources, Prometheus enhancements, and cluster support bundl
 			labels: { 'source.kind': 'firewall' },
 		});
 
-		// 3. sql_query
 		const sqlVals = {
 			...toSourceFormValues(null, ['c-1']),
 			kind: 'sql_query' as const,
@@ -113,7 +112,6 @@ describe('PR F extra sources, Prometheus enhancements, and cluster support bundl
 			],
 		});
 
-		// 4. kafka_metrics
 		const kafkaVals = {
 			...toSourceFormValues(null, ['c-1']),
 			kind: 'kafka_metrics' as const,
@@ -129,7 +127,6 @@ describe('PR F extra sources, Prometheus enhancements, and cluster support bundl
 			protocolVersion: '2.0.0',
 		});
 
-		// 5. docker_stats
 		const dockerVals = {
 			...toSourceFormValues(null, ['c-1']),
 			kind: 'docker_stats' as const,
@@ -143,7 +140,6 @@ describe('PR F extra sources, Prometheus enhancements, and cluster support bundl
 			excludedImages: ['*pause*'],
 		});
 
-		// 6. haproxy
 		const haproxyVals = {
 			...toSourceFormValues(null, ['c-1']),
 			kind: 'haproxy' as const,
@@ -160,7 +156,72 @@ describe('PR F extra sources, Prometheus enhancements, and cluster support bundl
 		});
 	});
 
-	it('serializes Prometheus K8s service SD, annotationScrape, sampleLimit, and metricRelabelConfigs', () => {
+	it('validates Prometheus sampleLimit strictly and blocks incomplete metricRelabelConfigs', () => {
+		const base = {
+			...toSourceFormValues(null, ['c-1']),
+			kind: 'prometheus' as const,
+			name: 'prom-valid',
+			targets: 'app:9090',
+		};
+		expect(missingInSource({ ...base, sampleLimit: '' })).toBeNull();
+		expect(
+			toSourceSpec({ ...base, sampleLimit: '' }).sampleLimit,
+		).toBeUndefined();
+		expect(missingInSource({ ...base, sampleLimit: '25000' })).toBeNull();
+		expect(toSourceSpec({ ...base, sampleLimit: '25000' }).sampleLimit).toBe(
+			25000,
+		);
+
+		for (const bad of ['0', '-5', '1e5', '12.5', 'abc', '10000001']) {
+			expect(missingInSource({ ...base, sampleLimit: bad })).toContain(
+				'Sample limit',
+			);
+			expect(
+				toSourceSpec({ ...base, sampleLimit: bad }).sampleLimit,
+			).toBeUndefined();
+		}
+
+		// Incomplete draft rules must be blocked with row identification.
+		expect(
+			missingInSource({
+				...base,
+				metricRelabelConfigs: [{ action: 'drop', sourceLabels: [], regex: '' }],
+			}),
+		).toContain('Metric relabel rule 1');
+		expect(
+			missingInSource({
+				...base,
+				metricRelabelConfigs: [
+					{ action: 'drop', sourceLabels: ['__name__'], regex: '' },
+				],
+			}),
+		).toContain('Metric relabel rule 1: enter a regex');
+		expect(
+			missingInSource({
+				...base,
+				metricRelabelConfigs: [
+					{ action: 'replace', sourceLabels: ['env'], regex: '(.*)' },
+				],
+			}),
+		).toContain('Metric relabel rule 1: enter a target label');
+
+		// labeldrop omits sourceLabels even if leftover labels exist on the object.
+		const spec = toSourceSpec({
+			...base,
+			metricRelabelConfigs: [
+				{
+					action: 'labeldrop',
+					sourceLabels: ['__name__'],
+					regex: 'internal_.*',
+				},
+			],
+		});
+		expect(spec.metricRelabelConfigs).toEqual([
+			{ action: 'labeldrop', regex: 'internal_.*' },
+		]);
+	});
+
+	it('serializes Prometheus K8s service SD, annotationScrape, and summarizes correctly', () => {
 		const promVals = {
 			...toSourceFormValues(null, ['c-1']),
 			kind: 'prometheus' as const,
@@ -186,10 +247,6 @@ describe('PR F extra sources, Prometheus enhancements, and cluster support bundl
 			namespaces: ['prod'],
 			annotationScrape: true,
 		});
-		expect(spec.sampleLimit).toBe(25000);
-		expect(spec.metricRelabelConfigs).toEqual([
-			{ action: 'drop', sourceLabels: ['__name__'], regex: 'go_gc_.*' },
-		]);
 		expect(
 			summarizeSpec({
 				id: 's-1',
@@ -204,6 +261,52 @@ describe('PR F extra sources, Prometheus enhancements, and cluster support bundl
 				updatedAt: '',
 			}),
 		).toBe('Services (prometheus.io/scrape) in prod');
+	});
+
+	it('resets SQL attribute column input when switching source kind away and back', async () => {
+		const baseSql = {
+			...toSourceFormValues(null, ['c-1']),
+			kind: 'sql_query' as const,
+			name: 'orders-sql',
+		};
+		const { rerender } = render(
+			<SourceAddressFields
+				definition={sourceKindOf('sql_query')}
+				values={baseSql}
+				change={jest.fn()}
+				passwords={[]}
+				secrets={[]}
+			/>,
+		);
+		const attrInput = screen
+			.getByTestId('sql-query-attrs-0')
+			.querySelector('input') as HTMLInputElement;
+		await user.type(attrInput, 'status, region');
+		expect(attrInput.value).toBe('status, region');
+
+		// Switch away to prometheus, then back to a fresh sql_query form.
+		rerender(
+			<SourceAddressFields
+				definition={sourceKindOf('prometheus')}
+				values={{ ...toSourceFormValues(null, ['c-1']), kind: 'prometheus' }}
+				change={jest.fn()}
+				passwords={[]}
+				secrets={[]}
+			/>,
+		);
+		rerender(
+			<SourceAddressFields
+				definition={sourceKindOf('sql_query')}
+				values={baseSql}
+				change={jest.fn()}
+				passwords={[]}
+				secrets={[]}
+			/>,
+		);
+		const freshInput = screen
+			.getByTestId('sql-query-attrs-0')
+			.querySelector('input') as HTMLInputElement;
+		expect(freshInput.value).toBe('');
 	});
 
 	it('downloads a redacted support bundle from the cluster menu', async () => {
@@ -255,7 +358,7 @@ describe('PR F extra sources, Prometheus enhancements, and cluster support bundl
 		);
 
 		await user.click(screen.getByTestId(`cluster-menu-${cluster.name}`));
-		await user.click(screen.getByTestId(`support-bundle-${cluster.name}`));
+		await user.click(await screen.findByTestId(`support-bundle-${cluster.name}`));
 
 		await waitFor(() => {
 			expect(api.getClusterSupportBundle).toHaveBeenCalledWith(cluster.id);
