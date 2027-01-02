@@ -19,6 +19,7 @@ import (
 	"github.com/open-telemetry/opamp-go/server"
 	opampTypes "github.com/open-telemetry/opamp-go/server/types"
 	"github.com/uptrace/bun"
+	"golang.org/x/sync/singleflight"
 )
 
 type Service interface {
@@ -106,6 +107,8 @@ type service struct {
 	mu          sync.RWMutex
 	connections map[string]map[opampTypes.Connection]*liveOpAMPConn // clusterID -> conn -> entry
 	graceTimers map[string]*time.Timer                              // clusterID -> pending grace disconnect timer
+	healthCache map[string]cachedHealthTelemetry
+	healthGroup singleflight.Group
 
 	rolloutMu sync.Mutex
 	// offers holds what was sent to collectors that did not answer yet.
@@ -140,6 +143,7 @@ func NewService(store Store, logger opampCommon.Logger) Service {
 		staleAfter:  collectorfleettypes.DefaultStaleAfter,
 		connections: make(map[string]map[opampTypes.Connection]*liveOpAMPConn),
 		graceTimers: make(map[string]*time.Timer),
+		healthCache: make(map[string]cachedHealthTelemetry),
 		logger:      logger,
 	}
 }
@@ -212,7 +216,7 @@ func (s *service) ListClusters(ctx context.Context, orgID valuer.UUID) ([]collec
 	if err != nil {
 		return nil, err
 	}
-	healthTelemetry := s.clusterHealthTelemetry(ctx, orgID, clusters, instances)
+	healthTelemetry := s.cachedClusterHealthTelemetry(ctx, orgID, clusters, instances)
 	byCluster := make(map[string][]collectorfleettypes.CollectorInstance, len(clusters))
 	for _, inst := range instances {
 		key := inst.ClusterID.StringValue()
@@ -238,7 +242,7 @@ func (s *service) GetCluster(ctx context.Context, orgID, id valuer.UUID) (*colle
 	if err != nil {
 		return nil, err
 	}
-	healthTelemetry := s.clusterHealthTelemetry(ctx, orgID, []collectorfleettypes.CollectorCluster{*cluster}, instances)
+	healthTelemetry := s.cachedClusterHealthTelemetry(ctx, orgID, nil, nil)
 	view := s.buildClusterView(*cluster, instances, true)
 	if err := s.addConfigStatusWithTelemetry(ctx, *cluster, instances, &view, healthTelemetry[id.StringValue()]); err != nil {
 		return nil, err

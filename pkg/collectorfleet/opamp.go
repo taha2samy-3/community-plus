@@ -244,7 +244,10 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 	labels := collectorLabels(msg)
 	ac := msg.GetAvailableComponents()
 	available := extractAvailableComponents(ac)
-	hasAvailableComponents := len(available) > 0 || (ac != nil && session.takeComponentsRequested())
+	// Always consume the pending-request marker when an AvailableComponents message arrives
+	// so a later hash-only heartbeat cannot erase stored components.
+	wasRequested := ac != nil && session.takeComponentsRequested()
+	hasAvailableComponents := len(available) > 0 || wasRequested
 	reportedComponentsHash := ""
 	if ac != nil && len(ac.GetHash()) > 0 {
 		reportedComponentsHash = hex.EncodeToString(ac.GetHash())

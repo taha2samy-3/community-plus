@@ -317,6 +317,74 @@ func addUsage(out *collectorfleettypes.CollectorTelemetry, values map[string][]t
 	}
 }
 
+const healthTelemetryCacheTTL = 45 * time.Second
+
+type cachedHealthTelemetry struct {
+	fetchedAt time.Time
+	data      map[string]*collectorfleettypes.HealthTelemetryInput
+}
+
+// cachedClusterHealthTelemetry caches org-wide exporter health telemetry for 45s and deduplicates
+// concurrent refreshes via singleflight so 10s UI polling never floods the metrics store.
+func (s *service) cachedClusterHealthTelemetry(
+	ctx context.Context,
+	orgID valuer.UUID,
+	clusters []collectorfleettypes.CollectorCluster,
+	instances []collectorfleettypes.CollectorInstance,
+) map[string]*collectorfleettypes.HealthTelemetryInput {
+	s.mu.RLock()
+	q := s.querier
+	entry, ok := s.healthCache[orgID.StringValue()]
+	s.mu.RUnlock()
+	if q == nil {
+		return nil
+	}
+	now := s.now()
+	if ok && now.Sub(entry.fetchedAt) < healthTelemetryCacheTTL {
+		return entry.data
+	}
+
+	val, _, _ := s.healthGroup.Do(orgID.StringValue(), func() (any, error) {
+		s.mu.RLock()
+		cached, hit := s.healthCache[orgID.StringValue()]
+		s.mu.RUnlock()
+		if hit && s.now().Sub(cached.fetchedAt) < healthTelemetryCacheTTL {
+			return cached.data, nil
+		}
+		allClusters := clusters
+		allInstances := instances
+		if len(allClusters) == 0 {
+			var err error
+			allClusters, err = s.store.ListClusters(ctx, orgID)
+			if err != nil || len(allClusters) == 0 {
+				return map[string]*collectorfleettypes.HealthTelemetryInput(nil), nil
+			}
+			ids := make([]valuer.UUID, len(allClusters))
+			for i, c := range allClusters {
+				ids[i] = c.ID
+			}
+			allInstances, err = s.store.ListInstancesByClusters(ctx, ids)
+			if err != nil {
+				return map[string]*collectorfleettypes.HealthTelemetryInput(nil), nil
+			}
+		}
+		data := s.clusterHealthTelemetry(ctx, orgID, allClusters, allInstances)
+		if data != nil {
+			s.mu.Lock()
+			if s.healthCache == nil {
+				s.healthCache = make(map[string]cachedHealthTelemetry)
+			}
+			s.healthCache[orgID.StringValue()] = cachedHealthTelemetry{fetchedAt: s.now(), data: data}
+			s.mu.Unlock()
+		}
+		return data, nil
+	})
+	if res, ok := val.(map[string]*collectorfleettypes.HealthTelemetryInput); ok {
+		return res
+	}
+	return nil
+}
+
 // clusterHealthTelemetry fetches last-hour exporter delivery and per-exporter peak queue
 // utilization per cluster so ComputeClusterHealth reflects real destination drops and saturation.
 func (s *service) clusterHealthTelemetry(

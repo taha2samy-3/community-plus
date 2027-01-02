@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/SigNoz/signoz/pkg/types/collectorfleettypes"
+	"github.com/open-telemetry/opamp-go/protobufs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -383,6 +384,43 @@ func TestPRD_QodoRegressions(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, reloaded, 1)
 	assert.Equal(t, collectorfleettypes.StateConnected, reloaded[0].State, "replacement connection must keep instance connected")
+
+	// Qodo round 3 #1: nonempty AvailableComponents response consumes the pending request marker
+	// so a later hash-only report cannot erase stored components.
+	sess := &opampSession{cluster: &collectorfleettypes.CollectorCluster{ID: c2.ID}}
+	sess.markComponentsRequested()
+	rawUID := []byte("0123456789abcdef")
+	strUID := formatInstanceUID(rawUID)
+	raw.onMessage(ctx, sess, &trackingConn{}, &protobufs.AgentToServer{
+		InstanceUid:  rawUID,
+		Capabilities: uint64(protobufs.AgentCapabilities_AgentCapabilities_ReportsAvailableComponents),
+		AvailableComponents: &protobufs.AvailableComponents{
+			Hash: []byte{1, 2, 3},
+			Components: map[string]*protobufs.ComponentDetails{
+				"exporters": {
+					SubComponentMap: map[string]*protobufs.ComponentDetails{
+						"otlp_http": {},
+					},
+				},
+			},
+		},
+	})
+	assert.False(t, sess.takeComponentsRequested(), "nonempty report must consume pending request marker")
+	raw.onMessage(ctx, sess, &trackingConn{}, &protobufs.AgentToServer{
+		InstanceUid:         rawUID,
+		Capabilities:        uint64(protobufs.AgentCapabilities_AgentCapabilities_ReportsAvailableComponents),
+		AvailableComponents: &protobufs.AvailableComponents{Hash: []byte{4, 5, 6}},
+	})
+	waiterInsts, err := raw.store.ListInstancesByCluster(ctx, c2.ID)
+	require.NoError(t, err)
+	var found *collectorfleettypes.CollectorInstance
+	for i := range waiterInsts {
+		if waiterInsts[i].InstanceUID == strUID {
+			found = &waiterInsts[i]
+		}
+	}
+	require.NotNil(t, found)
+	assert.Contains(t, found.AvailableComponents, "exporters:otlp_http")
 }
 
 type trackingConn struct {
