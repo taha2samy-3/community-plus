@@ -116,7 +116,7 @@ function buildPromAlertUrl(
 						aggregateAttribute: {
 							id: '',
 							key: '',
-							dataType: DataTypes.UNKNOWN,
+							dataType: DataTypes.EMPTY,
 							type: '',
 						},
 						aggregateOperator: 'noop',
@@ -133,6 +133,7 @@ function buildPromAlertUrl(
 					},
 				],
 				queryFormulas: [],
+				queryTraceOperator: [],
 			},
 			promql: [{ name: 'A', query: expr, legend: '', disabled: false }],
 			clickhouse_sql: [{ name: 'A', query: '', legend: '', disabled: false }],

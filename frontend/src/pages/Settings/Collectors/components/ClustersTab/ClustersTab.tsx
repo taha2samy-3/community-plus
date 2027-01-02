@@ -110,14 +110,27 @@ function ClustersTab({ clusters, isAdmin }: ClustersTabProps): JSX.Element {
 					<div className={styles.filterRow} data-testid="fleet-quick-filters">
 						{QUICK_FILTERS.map(({ label, token }) => {
 							const active = search.trim() === token;
-							return (
+							const testId = `quick-filter-${label.toLowerCase()}`;
+							const onClick = (): void => setSearch(token);
+							return active ? (
 								<Button
 									key={label}
 									size="sm"
-									variant={active ? 'solid' : 'outlined'}
-									color={active ? 'primary' : 'secondary'}
-									onClick={(): void => setSearch(token)}
-									testId={`quick-filter-${label.toLowerCase()}`}
+									variant="solid"
+									color="primary"
+									onClick={onClick}
+									testId={testId}
+								>
+									{label}
+								</Button>
+							) : (
+								<Button
+									key={label}
+									size="sm"
+									variant="outlined"
+									color="secondary"
+									onClick={onClick}
+									testId={testId}
 								>
 									{label}
 								</Button>

@@ -156,6 +156,7 @@ function RolloutOptionsDialog({
 							color="secondary"
 							prefix={<Plus size={14} />}
 							disabled={stages.length >= 10}
+							disabledTooltip="At most 10 progressive rollout stages are allowed"
 							onClick={(): void =>
 								setStages((prev) => [...prev, { name: '', key: '', value: '' }])
 							}
@@ -220,7 +221,7 @@ function RolloutOptionsDialog({
 											<Button
 												size="sm"
 												variant="ghost"
-												color="danger"
+												color="secondary"
 												icon
 												aria-label="Remove stage"
 												onClick={(): void =>

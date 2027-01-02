@@ -314,7 +314,7 @@ function ReviewPage({
 								{canAbort && (
 									<Button
 										size="sm"
-										variant="ghost"
+										variant="link"
 										color="danger"
 										loading={abort.isLoading}
 										onClick={(): void => setIsAbortOpen(true)}

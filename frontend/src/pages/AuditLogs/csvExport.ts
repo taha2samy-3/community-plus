@@ -1,4 +1,4 @@
-import type { AuditLog } from '../types';
+import type { AuditLog } from './types';
 
 const FORMULA_PREFIX = /^[=+\-@\t\r]/;
 

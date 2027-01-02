@@ -139,12 +139,14 @@ function CollectorPage({
 
 	const handleRestart = (): void => {
 		restart.mutate(undefined, {
-			onSuccess: () =>
-				toast.success(`Restart requested for ${collectorName(collector)}`),
-			onError: (err) =>
+			onSuccess: () => {
+				toast.success(`Restart requested for ${collectorName(collector)}`);
+			},
+			onError: (err) => {
 				toast.danger(getErrorMessage(err, 'Could not send restart command.'), {
 					action: { label: 'Dismiss' },
-				}),
+				});
+			},
 		});
 	};
 

@@ -127,6 +127,7 @@ function AuditLogs(): JSX.Element {
 								size="sm"
 								prefix={<Download size={14} />}
 								disabled={logs.length === 0}
+								disabledTooltip="No loaded audit log rows to export"
 								onClick={(): void => downloadAuditLogsCsv(logs)}
 								testId="audit-logs-export-csv"
 							>
