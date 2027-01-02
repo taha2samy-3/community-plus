@@ -90,8 +90,7 @@ function DataPane({
 		: undefined;
 	const sourceMismatch = snapshotId
 		? result?.sampleSource !== 'snapshot'
-		: result?.sampleSource === 'snapshot' ||
-			result?.sampleSource === 'provided';
+		: result?.sampleSource === 'snapshot' || result?.sampleSource === 'provided';
 	const canSaveSnapshot =
 		isAdmin &&
 		!snapshotId &&
