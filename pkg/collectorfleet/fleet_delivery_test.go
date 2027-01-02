@@ -507,7 +507,26 @@ func TestPR_E_Regression_LegacyUpdatesViewerRedactionAndSettingsTransfer(t *test
 	assert.Len(t, orgBProd.ExtraDestinations, 2)
 	assert.Len(t, orgBProd.RoutingRules, 2)
 
-	// Clearing delivery on orgA and re-importing into orgB clears orgB's delivery settings too.
+	// Legacy YAML omitting delivery fields must preserve existing orgB delivery settings.
+	legacyDry, err := svc.ImportSettings(ctx, orgB, "admin", &collectorfleettypes.SettingsImportRequest{
+		YAML:   "version: 1\nclusters:\n  - name: prod\n    dataEndpoint: https://ingest.example.com:4318\n    labels:\n      env: prod\n",
+		DryRun: true,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, collectorfleettypes.SettingsActionSame, legacyDry.Changes[0].Action)
+
+	// Partial delivery import (clearing extras & routing while omitting destinationConfig) preserves destinationConfig.
+	_, err = svc.ImportSettings(ctx, orgB, "admin", &collectorfleettypes.SettingsImportRequest{
+		YAML: "version: 1\nclusters:\n  - name: prod\n    dataEndpoint: https://ingest.example.com:4318\n    labels:\n      env: prod\n    extraDestinations: []\n    routingRules: []\n",
+	})
+	require.NoError(t, err)
+	orgBPartial, err := svc.GetCluster(ctx, orgB, orgBProd.ID)
+	require.NoError(t, err)
+	assert.Empty(t, orgBPartial.ExtraDestinations)
+	assert.Empty(t, orgBPartial.RoutingRules)
+	assert.Equal(t, "/etc/signoz-secrets/local-ca.pem", orgBPartial.DestinationConfig.CAFile)
+
+	// Clearing delivery on orgA and re-importing into orgB clears orgB's delivery settings too (including headers).
 	_, err = svc.UpdateClusterDelivery(ctx, orgA, prod.ID, &collectorfleettypes.ClusterDeliveryPayload{})
 	require.NoError(t, err)
 	expCleared, err := svc.ExportSettings(ctx, orgA, "")
@@ -529,4 +548,5 @@ func TestPR_E_Regression_LegacyUpdatesViewerRedactionAndSettingsTransfer(t *test
 	assert.Empty(t, orgBProdAfter.ExtraDestinations)
 	assert.Empty(t, orgBProdAfter.RoutingRules)
 	assert.Empty(t, orgBProdAfter.DestinationConfig.CAFile)
+	assert.Empty(t, orgBProdAfter.DestinationConfig.Headers)
 }
