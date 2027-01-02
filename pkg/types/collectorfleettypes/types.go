@@ -172,8 +172,25 @@ type CollectorConfigVersion struct {
 	CurrentStage   int               `bun:"current_stage"`
 }
 
+// resolvedVariant resolves a requested role variant against this saved revision.
+// Revisions saved before container variants existed only carry the base role
+// ("standalone" or "machine"), so a container collector falls back to its base
+// role rather than defaulting to standalone YAML (which would duplicate
+// cluster-wide sources on a machine-only Docker collector) and still matches
+// the previously delivered base-role hash.
+func (v CollectorConfigVersion) resolvedVariant(variant string) string {
+	if _, ok := v.RoleYAML[variant]; ok {
+		return variant
+	}
+	if base, trimmed := strings.CutSuffix(variant, containerSuffix); trimmed {
+		return base
+	}
+	return variant
+}
+
 // Config is what a collector with this role runs.
 func (v CollectorConfigVersion) Config(variant string) string {
+	variant = v.resolvedVariant(variant)
 	if config, ok := v.RoleYAML[variant]; ok {
 		return config
 	}
@@ -261,10 +278,7 @@ func (v CollectorConfigVersion) RolloutWithOptions(instances []CollectorInstance
 	return out
 }
 
-// DeliveryHash identifies this version to the collectors. A retry or a restore has the
-// content of an earlier version, and must not be mistaken for it. Each role has its own, so
-// that a collector with a new role gets the settings of that role.
-func (v CollectorConfigVersion) DeliveryHash(variant string) string {
+func (v CollectorConfigVersion) rawDeliveryHash(variant string) string {
 	if variant == RoleStandalone {
 		variant = ""
 	}
@@ -272,11 +286,20 @@ func (v CollectorConfigVersion) DeliveryHash(variant string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// DeliveryHashes are those of all roles.
+// DeliveryHash identifies this version to the collectors. A retry or a restore has the
+// content of an earlier version, and must not be mistaken for it. Each role has its own, so
+// that a collector with a new role gets the settings of that role.
+func (v CollectorConfigVersion) DeliveryHash(variant string) string {
+	return v.rawDeliveryHash(v.resolvedVariant(variant))
+}
+
+// DeliveryHashes are the possible hashes across all known roles, including versions
+// loaded without RoleYAML (e.g. ListConfigVersions) so reverse version lookup works
+// for both pre-upgrade base hashes and post-upgrade container hashes.
 func (v CollectorConfigVersion) DeliveryHashes() []string {
 	out := make([]string, len(collectorRoles))
 	for i, role := range collectorRoles {
-		out[i] = v.DeliveryHash(role.name)
+		out[i] = v.rawDeliveryHash(role.name)
 	}
 	return out
 }

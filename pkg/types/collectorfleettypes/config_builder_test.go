@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/SigNoz/signoz/pkg/types"
 	"github.com/SigNoz/signoz/pkg/valuer"
@@ -510,4 +511,64 @@ func TestBuildClusterConfigs_KubernetesPodDiscovery(t *testing.T) {
 func TestEscapeCollectorDollar(t *testing.T) {
 	assert.Equal(t, "a$$b$$$$c", EscapeCollectorDollar("a$b$$c"))
 	assert.Equal(t, "plain", EscapeCollectorDollar("plain"))
+}
+
+func TestConfigVersion_PreUpgradeContainerFallback(t *testing.T) {
+	now := time.Now().UTC()
+	preUpgrade := CollectorConfigVersion{
+		Identifiable: types.Identifiable{ID: valuer.GenerateUUID()},
+		Version:      1,
+		YAML:         "receivers:\n  prometheus: {}\n  host_metrics/host: {}\n",
+		Hash:         "pre-upgrade-hash",
+		RoleYAML: map[string]string{
+			RoleMachine: "receivers:\n  host_metrics/host: {}\n",
+		},
+	}
+
+	dockerMachine := CollectorInstance{
+		State:       StateConnected,
+		LastSeenAt:  now,
+		ConfigState: VersionStateApplied,
+		ConfigHash:  preUpgrade.DeliveryHash(RoleMachine),
+		Details:     &CollectorDetails{Role: RoleMachine, OS: "linux", Runtime: "container"},
+	}
+	dockerStandalone := CollectorInstance{
+		State:       StateConnected,
+		LastSeenAt:  now,
+		ConfigState: VersionStateApplied,
+		ConfigHash:  preUpgrade.DeliveryHash(RoleStandalone),
+		Details:     &CollectorDetails{Role: RoleStandalone, OS: "linux", Runtime: "container"},
+	}
+
+	assert.Equal(t, RoleMachine+"/container", dockerMachine.RoleVariant())
+	assert.Equal(t, preUpgrade.RoleYAML[RoleMachine], preUpgrade.Config(dockerMachine.RoleVariant()), "must deliver saved machine YAML instead of standalone")
+	assert.NotContains(t, preUpgrade.Config(dockerMachine.RoleVariant()), "prometheus")
+	assert.Equal(t, preUpgrade.DeliveryHash(RoleMachine), preUpgrade.DeliveryHash(dockerMachine.RoleVariant()), "must recognize previously applied machine hash")
+	assert.Equal(t, preUpgrade.YAML, preUpgrade.Config(dockerStandalone.RoleVariant()))
+	assert.Equal(t, preUpgrade.DeliveryHash(RoleStandalone), preUpgrade.DeliveryHash(dockerStandalone.RoleVariant()))
+
+	rollout := preUpgrade.Rollout([]CollectorInstance{dockerMachine, dockerStandalone}, now, time.Minute)
+	assert.Equal(t, 2, rollout.Applied)
+	assert.Equal(t, 0, rollout.Waiting)
+
+	// Post-upgrade revision carries container-specific variants and uses them distinctly.
+	postUpgrade := CollectorConfigVersion{
+		Identifiable: types.Identifiable{ID: valuer.GenerateUUID()},
+		Version:      2,
+		YAML:         "receivers:\n  journald/sys: {}\n  prometheus: {}\n",
+		Hash:         "post-upgrade-hash",
+		RoleYAML: map[string]string{
+			RoleMachine:                "receivers:\n  journald/sys: {}\n",
+			RoleMachine + "/container": "receivers:\n  host_metrics/host: {}\n",
+		},
+	}
+	assert.Equal(t, postUpgrade.RoleYAML[RoleMachine+"/container"], postUpgrade.Config(dockerMachine.RoleVariant()))
+	assert.NotEqual(t, postUpgrade.DeliveryHash(RoleMachine), postUpgrade.DeliveryHash(dockerMachine.RoleVariant()))
+
+	// ListConfigVersions omits RoleYAML, yet DeliveryHashes must still include both base and container hashes.
+	listed := postUpgrade
+	listed.RoleYAML = nil
+	allHashes := listed.DeliveryHashes()
+	assert.Contains(t, allHashes, postUpgrade.DeliveryHash(RoleMachine))
+	assert.Contains(t, allHashes, postUpgrade.DeliveryHash(RoleMachine+"/container"))
 }
