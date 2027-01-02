@@ -10,6 +10,9 @@ import (
 	"github.com/SigNoz/signoz/pkg/instrumentation/instrumentationtest"
 	"github.com/SigNoz/signoz/pkg/sqlstore"
 	"github.com/SigNoz/signoz/pkg/sqlstore/sqlstoretest"
+	"github.com/SigNoz/signoz/pkg/types/authtypes"
+	"github.com/SigNoz/signoz/pkg/types/coretypes"
+	"github.com/SigNoz/signoz/pkg/valuer"
 	"github.com/openfga/language/pkg/go/transformer"
 	"github.com/stretchr/testify/require"
 )
@@ -46,4 +49,26 @@ func TestProviderStartStop(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, sqlstore.SQLDB().Ping(), "the other services still use the database")
+}
+
+func TestCheckWithTupleCreationWithoutClaimsDeniesAuditLogs(t *testing.T) {
+	server := &Server{}
+	for _, resource := range []coretypes.Resource{
+		coretypes.ResourceTelemetryResourceAuditLogs,
+		coretypes.ResourceMetaResourceAuditLogsField,
+	} {
+		err := server.CheckWithTupleCreationWithoutClaims(
+			context.Background(),
+			valuer.GenerateUUID(),
+			authtypes.Relation{Verb: coretypes.VerbRead},
+			resource,
+			nil,
+			[]coretypes.Selector{
+				coretypes.TypeRole.MustSelector(authtypes.SigNozAdminRoleName),
+				coretypes.TypeRole.MustSelector(authtypes.SigNozViewerRoleName),
+			},
+		)
+		require.Error(t, err)
+		require.ErrorContains(t, err, "audit logs")
+	}
 }

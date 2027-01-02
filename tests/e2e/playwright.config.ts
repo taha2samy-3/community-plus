@@ -102,7 +102,13 @@ export default defineConfig({
 			name: 'chromium',
 			use: {
 				...devices['Desktop Chrome'],
+				...(process.env.SIGNOZ_E2E_CHROME_CHANNEL
+					? { channel: process.env.SIGNOZ_E2E_CHROME_CHANNEL }
+					: {}),
 				launchOptions: {
+					...(process.env.SIGNOZ_E2E_EXECUTABLE_PATH
+						? { executablePath: process.env.SIGNOZ_E2E_EXECUTABLE_PATH }
+						: {}),
 					// Google Fonts CSS blocks the app script and `load` until it settles,
 					// so a stalled request blanks the page. Failing DNS settles it at once;
 					// a `route` would too, but routing turns off the HTTP cache.

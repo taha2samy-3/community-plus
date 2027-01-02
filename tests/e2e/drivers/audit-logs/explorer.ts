@@ -22,7 +22,9 @@ const RELOAD_BUDGET_MS = 60_000;
 const QUERY_RANGE_PATH = '/api/v5/query_range';
 
 interface QueryRangeBody {
-	compositeQuery?: { queries?: { spec?: { offset?: number } }[] };
+	compositeQuery?: {
+		queries?: { spec?: { offset?: number; cursor?: string } }[];
+	};
 }
 
 type AuditFormat = 'Raw' | 'Default' | 'Column';
@@ -42,6 +44,7 @@ export interface AuditDrawer {
 	field(
 		name: 'principal' | 'outcome' | 'event' | 'resource' | 'resource-id',
 	): Locator;
+	resourceLink(): Locator;
 	body(): Locator;
 	/** Press copy link and return the clipboard text. */
 	copyLink(): Promise<string>;
@@ -54,6 +57,8 @@ export interface AuditLogs {
 	drawer: AuditDrawer;
 	/** Open the page filtered to `email`, reloading until its newest event renders. */
 	gotoUntil(email: string): Promise<void>;
+	/** Open the page, apply `filterExpression`, and reload until a row containing `expectedText` renders. */
+	gotoAndWaitFor(filterExpression: string, expectedText: string): Promise<void>;
 	/** Narrow the list to one principal, through the query bar. */
 	filterTo(expression: string): Promise<void>;
 	/** Pick a format in the options menu and wait until the url carries it. */
@@ -81,6 +86,8 @@ export function auditLogsDriver(page: Page): AuditLogs {
 	const drawer: AuditDrawer = {
 		root: (target = page) => target.getByTestId(DRAWER),
 		field: (name) => drawer.root().getByTestId(`audit-log-detail-${name}`),
+		resourceLink: () =>
+			drawer.root().getByTestId('audit-log-detail-resource-id').locator('a'),
 		body: () => drawer.root().getByTestId('audit-log-detail-body'),
 		copyLink: async () => {
 			await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -108,6 +115,24 @@ export function auditLogsDriver(page: Page): AuditLogs {
 				}
 				attempt += 1;
 				await expect(audit.rowByBody(eventBody(email, 0)).first()).toBeVisible({
+					timeout: 10_000,
+				});
+			}).toPass({ timeout: RELOAD_BUDGET_MS, intervals: [1_000] });
+		},
+
+		gotoAndWaitFor: async (filterExpression, expectedText) => {
+			allowFor(SEEDED_TEST_BUDGET);
+			await dismissQuickFiltersAnnouncement(page);
+			await page.goto(`${AUDIT_LOGS_PATH}?relativeTime=${RELATIVE_TIME}`);
+			await expect(page.getByTestId(FORMAT_OPTIONS)).toBeVisible();
+			await search.apply(filterExpression);
+			let attempt = 0;
+			await expect(async () => {
+				if (attempt > 0) {
+					await page.reload();
+				}
+				attempt += 1;
+				await expect(audit.rowByBody(expectedText).first()).toBeVisible({
 					timeout: 10_000,
 				});
 			}).toPass({ timeout: RELOAD_BUDGET_MS, intervals: [1_000] });
@@ -152,13 +177,17 @@ export function auditLogsDriver(page: Page): AuditLogs {
 		},
 
 		pageRequest: (offset) =>
-			page.waitForRequest(
-				(request) =>
-					request.method() === 'POST' &&
-					request.url().includes(QUERY_RANGE_PATH) &&
-					(request.postDataJSON() as QueryRangeBody).compositeQuery?.queries?.[0]
-						?.spec?.offset === offset,
-			),
+			page.waitForRequest((request) => {
+				if (
+					request.method() !== 'POST' ||
+					!request.url().includes(QUERY_RANGE_PATH)
+				) {
+					return false;
+				}
+				const spec = (request.postDataJSON() as QueryRangeBody).compositeQuery
+					?.queries?.[0]?.spec;
+				return spec?.offset === offset || Boolean(spec?.cursor);
+			}),
 
 		scrollUntil: async (body) => {
 			allowFor(SEEDED_TEST_BUDGET);

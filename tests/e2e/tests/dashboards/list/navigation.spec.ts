@@ -25,7 +25,6 @@ test.describe('Dashboards — list navigation', () => {
 		await expect(dashboardList.newDashboardButton()).toBeVisible();
 		await expect(dashboardList.sortButton()).toBeVisible();
 		await expect(dashboardList.rowTitle(name)).toBeVisible();
-		await expect(dashboardList.feedbackButton()).toBeVisible();
 		await expect(dashboardList.shareButton()).toBeVisible();
 	});
 

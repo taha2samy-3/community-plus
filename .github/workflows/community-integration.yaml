@@ -78,6 +78,46 @@ jobs:
           - suite: postgres-preference
             provider: postgres
             args: integration/tests/preference/
+          - suite: collectorfleet
+            args: integration/tests/collectorfleet/
+          - suite: fileauditor
+            args: integration/tests/fileauditor/
+          - suite: dashboard
+            args: >-
+              integration/tests/dashboard/
+              --ignore integration/tests/dashboard/02_public_dashboard.py
+              --ignore integration/tests/dashboard/05_v2_public_dashboard.py
+              --ignore integration/tests/dashboard/06_authz.py
+          - suite: logpipelines
+            args: integration/tests/logpipelines/
+          - suite: savedview
+            args: >-
+              integration/tests/savedview/
+              --ignore integration/tests/savedview/02_authz.py
+          - suite: ruler
+            args: >-
+              integration/tests/ruler/
+              --ignore integration/tests/ruler/08_authz.py
+          - suite: serviceaccount
+            args: >-
+              integration/tests/serviceaccount/
+              --ignore integration/tests/serviceaccount/06_fga.py
+          - suite: tracedetail
+            args: >-
+              integration/tests/tracedetail/
+              --ignore integration/tests/tracedetail/05_authz.py
+          - suite: rawexportdata
+            args: >-
+              integration/tests/rawexportdata/
+              --ignore integration/tests/rawexportdata/04_authz.py
+          - suite: ttl
+            args: integration/tests/ttl/
+          - suite: spanmapper
+            args: integration/tests/spanmapper/
+          - suite: semconvfamilies
+            args: integration/tests/semconvfamilies/
+          - suite: promapiconformance
+            args: integration/tests/promapiconformance/
     name: ${{ matrix.suite }}
     defaults:
       run:
@@ -103,6 +143,7 @@ jobs:
             "clickhouse/clickhouse-keeper:$(version clickhouse)" \
             "signoz/signoz-otel-collector:$(version signoz-otel-collector)" \
             "postgres:$(version postgres)" \
+            "quay.io/keycloak/keycloak:26.3.0" \
             wiremock/wiremock:2.35.1-1 \
             maildev/maildev:2.2.1; do
             for attempt in 1 2 3 4 5; do

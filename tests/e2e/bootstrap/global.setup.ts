@@ -1,8 +1,10 @@
 import { expect, test as setup } from '@playwright/test';
 
 const seederUrl = process.env.SIGNOZ_E2E_SEEDER_URL ?? '';
+const skipSeed = process.env.SIGNOZ_E2E_SKIP_SEED === '1';
 
 setup('refresh golden dataset', async ({ request }) => {
+	setup.skip(skipSeed, 'SIGNOZ_E2E_SKIP_SEED=1');
 	setup.setTimeout(150_000);
 	expect(seederUrl, 'SIGNOZ_E2E_SEEDER_URL not set').not.toBe('');
 	const response = await request.post(`${seederUrl}/seed/golden`, {
