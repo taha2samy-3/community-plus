@@ -22,13 +22,14 @@ const (
 
 	SampleSourceLive     = "live"
 	SampleSourceProvided = "provided"
+	SampleSourceSnapshot = "snapshot"
 
 	PreviewUnitLogs   = "logs"
 	PreviewUnitSpans  = "spans"
 	PreviewUnitSeries = "series"
 )
 
-// PreviewRequest runs a pipeline that is not saved on data of SigNoz, or on Samples.
+// PreviewRequest runs a pipeline that is not saved on data of SigNoz, or on Samples/SnapshotID.
 type PreviewRequest struct {
 	// Pipeline adds the other saved pipelines to the preview. Without it only this one runs.
 	Pipeline *PreviewTarget `json:"pipeline,omitempty"`
@@ -39,6 +40,8 @@ type PreviewRequest struct {
 	Search string `json:"search,omitempty"`
 	// ClusterIDs limits the samples to these clusters. All when it is empty.
 	ClusterIDs []string `json:"clusterIds,omitempty"`
+	// SnapshotID runs the preview against a saved encrypted snapshot recording instead of live data.
+	SnapshotID string   `json:"snapshotId,omitempty"`
 	Samples    []Record `json:"samples,omitempty"`
 }
 
@@ -296,6 +299,21 @@ func (r *previewRun) step(pipeline PreviewPipeline, step *compiledStep) PreviewS
 		count.Left = count.Arrived - count.Dropped
 		return count
 	}
+	if step.Type == StepDedup {
+		r.dedup(step, event, &count, done)
+		count.Left = count.Arrived - count.Dropped - count.Merged
+		return count
+	}
+	if step.Type == StepCumulativeToDelta {
+		r.note("Cumulative counters and histograms are converted to delta temporality across scrapes by the collector.")
+		count.Left = count.Arrived
+		return count
+	}
+	if step.Type == StepLogsToMetrics {
+		r.countLogsToMetrics(step, event)
+		count.Left = count.Arrived
+		return count
+	}
 	resourceWhere := step.where.onResource()
 	for _, state := range r.states {
 		if !chosen(state) {
@@ -306,6 +324,11 @@ func (r *previewRun) step(pipeline PreviewPipeline, step *compiledStep) PreviewS
 		case StepDrop:
 			if matches {
 				drop(state, "matches the condition")
+			}
+			continue
+		case StepSeverityFilter:
+			if step.dropWhere.Matches(state.cur) {
+				drop(state, "below minimum severity "+step.MinSeverity)
 			}
 			continue
 		case StepKeep:
@@ -524,6 +547,23 @@ func (s *compiledStep) edit(r *Record, resource bool) {
 		}
 		return
 	}
+	if s.Type == StepDeleteEmpty {
+		for _, field := range s.fields {
+			if field.inResource != resource {
+				continue
+			}
+			if resource {
+				if val, ok := r.Resource[field.from.Name]; ok && val == "" {
+					delete(r.Resource, field.from.Name)
+				}
+				continue
+			}
+			if val, ok := r.Attributes[field.from.Name]; ok && isEmptyAttributeValue(val) {
+				delete(r.Attributes, field.from.Name)
+			}
+		}
+		return
+	}
 	if s.OnlyListed || s.re != nil {
 		s.editKeys(r, resource)
 	}
@@ -727,18 +767,153 @@ func inTraceSample(salt, traceID string, percent float64) bool {
 // DroppedFilter finds at least the stored data that the drop steps of a pipeline drop. It is
 // empty when the step does not drop, or when a query cannot find what it does.
 func DroppedFilter(signal string, filter string, step PipelineStep) (string, error) {
-	if step.Type != StepDrop || step.Disabled {
+	if (step.Type != StepDrop && step.Type != StepSeverityFilter) || step.Disabled {
 		return "", nil
 	}
 	scope, err := ParseFilter(signal, filter)
 	if err != nil {
 		return "", err
 	}
+	if step.Type == StepSeverityFilter {
+		compiled, err := compileStep(signal, step, scope)
+		if err != nil {
+			return "", err
+		}
+		return joinFilters(opAnd, scope, compiled.dropWhere).stored(signal), nil
+	}
 	where, err := ParseFilter(signal, step.Where)
 	if err != nil {
 		return "", err
 	}
 	return joinFilters(opAnd, scope, where).stored(signal), nil
+}
+
+func (r *previewRun) dedup(step *compiledStep, event PreviewStep, count *PreviewStepCount, done func(*previewState) bool) {
+	type bucket struct {
+		anchor time.Time
+		states []*previewState
+	}
+	var keys []string
+	buckets := map[string]*bucket{}
+	for _, state := range r.states {
+		if !state.chosen || !state.left() {
+			continue
+		}
+		if !step.where.Matches(state.cur) {
+			continue
+		}
+		if done(state) {
+			r.note("Deduplication that already runs is not applied again to stored logs that already carry its count.")
+			continue
+		}
+		sig := dedupSignature(state.cur, step.dedupExclude)
+		b := buckets[sig]
+		if b != nil && state.cur.Timestamp.Sub(b.anchor).Abs() <= step.dedupInterval {
+			b.states = append(b.states, state)
+			continue
+		}
+		fullKey := fmt.Sprintf("%s#%d", sig, len(keys))
+		keys = append(keys, fullKey)
+		buckets[fullKey] = &bucket{anchor: state.cur.Timestamp, states: []*previewState{state}}
+		buckets[sig] = buckets[fullKey]
+	}
+	for _, key := range keys {
+		b := buckets[key]
+		first := b.states[0]
+		before := first.cur.clone()
+		stripDedupExcluded(&first.cur, step.dedupExclude)
+		first.cur.Attributes[step.dedupCountAttr] = float64(len(b.states))
+		if fields := changedFields(before, first.cur); len(fields) > 0 {
+			count.Changed += first.weight
+			changed := event
+			changed.Fields = fields
+			if len(b.states) > 1 {
+				changed.Text = fmt.Sprintf("collapsed %d duplicate logs", len(b.states))
+			}
+			first.Events = append(first.Events, changed)
+		}
+		for _, dup := range b.states[1:] {
+			count.Merged += dup.weight
+			mergedEvent := event
+			mergedEvent.Text = fmt.Sprintf("merged into %s=%d", step.dedupCountAttr, len(b.states))
+			dup.Merged = true
+			dup.Events = append(dup.Events, mergedEvent)
+		}
+	}
+}
+
+func dedupSignature(rec Record, exclude []FieldRef) string {
+	copyRec := rec.clone()
+	stripDedupExcluded(&copyRec, exclude)
+	attrsJSON, _ := json.Marshal(copyRec.Attributes)
+	resJSON, _ := json.Marshal(copyRec.Resource)
+	return fmt.Sprintf("%d|%s|%s|%s|%s", copyRec.SeverityNumber, copyRec.SeverityText, copyRec.Body, string(resJSON), string(attrsJSON))
+}
+
+func stripDedupExcluded(rec *Record, exclude []FieldRef) {
+	var bodyObj map[string]any
+	bodyChanged := false
+	for _, f := range exclude {
+		if f.Place == placeBody {
+			if bodyObj == nil && jsonObjectRe.MatchString(rec.Body) {
+				_ = json.Unmarshal([]byte(rec.Body), &bodyObj)
+			}
+			if bodyObj != nil && deleteNestedMapKey(bodyObj, strings.Split(f.Name, ".")) {
+				bodyChanged = true
+			}
+			continue
+		}
+		delete(rec.Attributes, f.Name)
+	}
+	if bodyChanged {
+		if encoded, err := json.Marshal(bodyObj); err == nil {
+			rec.Body = string(encoded)
+		}
+	}
+}
+
+func deleteNestedMapKey(m map[string]any, parts []string) bool {
+	if len(parts) == 0 || m == nil {
+		return false
+	}
+	if len(parts) == 1 {
+		if _, exists := m[parts[0]]; exists {
+			delete(m, parts[0])
+			return true
+		}
+		return false
+	}
+	nested, ok := m[parts[0]].(map[string]any)
+	if !ok {
+		return false
+	}
+	return deleteNestedMapKey(nested, parts[1:])
+}
+
+func (r *previewRun) countLogsToMetrics(step *compiledStep, event PreviewStep) {
+	matchedWeight := 0.0
+	series := map[string]bool{}
+	for _, state := range r.states {
+		if !state.chosen || !state.left() || !step.where.Matches(state.cur) {
+			continue
+		}
+		matchedWeight += state.weight
+		var key strings.Builder
+		for _, k := range slices.Sorted(maps.Keys(state.cur.Resource)) {
+			key.WriteString(k + "=" + state.cur.Resource[k] + "\x00")
+		}
+		for _, k := range step.groupByFields {
+			val, _ := state.cur.get(FieldRef{Name: k})
+			key.WriteString("\x00" + k + "=" + valueText(val))
+		}
+		series[key.String()] = true
+		counted := event
+		counted.Text = "counted in " + step.MetricName
+		state.Events = append(state.Events, counted)
+	}
+	if matchedWeight > 0 {
+		r.note(fmt.Sprintf("Metric %s counts %g matching logs across %d series before later steps run.", step.MetricName, math.Round(matchedWeight*10)/10, len(series)))
+	}
 }
 
 // FilterExpression chooses the stored data that the preview reads, at least all of what the

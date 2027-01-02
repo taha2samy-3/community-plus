@@ -41,6 +41,7 @@ describe('SignalPipelines', () => {
 		jest.resetAllMocks();
 		api.listClusters.mockResolvedValue([cluster]);
 		api.listPipelines.mockResolvedValue([pipeline]);
+		api.listSnapshots.mockResolvedValue([]);
 		api.getTelemetry.mockResolvedValue(telemetry);
 		api.previewPipeline.mockResolvedValue(preview);
 	});
@@ -123,6 +124,132 @@ describe('SignalPipelines', () => {
 						expect.objectContaining({ type: 'parse', format: 'json' }),
 						expect.objectContaining({ type: 'severity', from: 'level' }),
 					],
+				}),
+			),
+		);
+	});
+
+	it('saves and replays a snapshot recording', async () => {
+		const savedSnapshot: collectorsApi.CollectorSnapshot = {
+			id: 'snap-1',
+			signal: 'logs',
+			name: 'baseline-logs',
+			sampleCount: preview.samples.length,
+			createdBy: 'admin@example.com',
+			createdAt: '2027-01-01T00:00:00Z',
+		};
+		api.previewPipeline.mockImplementation(async (_signal, req) => ({
+			...preview,
+			sampleSource: req.snapshotId ? 'snapshot' : 'live',
+		}));
+		api.createSnapshot.mockResolvedValue(savedSnapshot);
+		api.listSnapshots
+			.mockResolvedValueOnce([])
+			.mockResolvedValue([savedSnapshot]);
+		open('pipeline=p1');
+
+		await user.click(await screen.findByTestId('snapshot-save'));
+		await user.type(
+			await screen.findByTestId('snapshot-name-field'),
+			'baseline-logs',
+		);
+		await user.click(screen.getByTestId('collectors-form-submit'));
+
+		await waitFor(() =>
+			expect(api.createSnapshot).toHaveBeenCalledWith({
+				signal: 'logs',
+				name: 'baseline-logs',
+				samples: preview.samples.map((item) => item.before),
+			}),
+		);
+		await waitFor(() =>
+			expect(screen.getByTestId('snapshot-active-note')).toHaveTextContent(
+				'Replaying saved snapshot "baseline-logs"',
+			),
+		);
+		expect(screen.queryByTestId('snapshot-save')).not.toBeInTheDocument();
+		await waitFor(() =>
+			expect(
+				api.previewPipeline.mock.calls.some(
+					([, req]) => req.snapshotId === 'snap-1',
+				),
+			).toBe(true),
+		);
+	});
+
+	it('explains stale snapshot samples while switching back to live data', async () => {
+		const savedSnapshot: collectorsApi.CollectorSnapshot = {
+			id: 'snap-1',
+			signal: 'logs',
+			name: 'baseline-logs',
+			sampleCount: preview.samples.length,
+			createdBy: 'admin@example.com',
+			createdAt: '2027-01-01T00:00:00Z',
+		};
+		let shouldHoldLive = false;
+		let resolveLive: ((value: collectorsApi.PreviewResponse) => void) | undefined;
+		api.listSnapshots.mockResolvedValue([savedSnapshot]);
+		api.previewPipeline.mockImplementation(async (_signal, req) => {
+			if (req.snapshotId) {
+				return { ...preview, sampleSource: 'snapshot', notes: [] };
+			}
+			if (shouldHoldLive) {
+				return new Promise((resolve) => {
+					resolveLive = resolve;
+				});
+			}
+			return { ...preview, sampleSource: 'live', notes: [] };
+		});
+		open('pipeline=p1');
+
+		await user.click(await screen.findByTestId('preview-source'));
+		await user.click(
+			await screen.findByRole('option', {
+				name: `baseline-logs (${preview.samples.length})`,
+			}),
+		);
+		await waitFor(() =>
+			expect(screen.getByTestId('snapshot-active-note')).toHaveTextContent(
+				'Replaying saved snapshot "baseline-logs"',
+			),
+		);
+
+		shouldHoldLive = true;
+		await user.click(screen.getByTestId('preview-source'));
+		await user.click(await screen.findByRole('option', { name: 'Live data' }));
+
+		expect(
+			await screen.findByTestId('snapshot-switching-note'),
+		).toHaveTextContent(
+			'Loading live data… Below is the last result from the previous source.',
+		);
+		act(() => resolveLive?.({ ...preview, sampleSource: 'live', notes: [] }));
+		await waitFor(() =>
+			expect(
+				screen.queryByTestId('snapshot-switching-note'),
+			).not.toBeInTheDocument(),
+		);
+	});
+
+	it('starts from the ClickHouse Log Hygiene blueprint', async () => {
+		api.createPipeline.mockResolvedValue(pipeline);
+		open('pipeline=new');
+
+		await user.click(await screen.findByTestId('template-4'));
+		await user.click(screen.getByTestId('save-pipeline'));
+		await waitFor(() =>
+			expect(api.createPipeline).toHaveBeenCalledWith(
+				expect.objectContaining({
+					signal: 'logs',
+					name: 'ClickHouse Log Hygiene',
+					steps: expect.arrayContaining([
+						expect.objectContaining({ type: 'severity_filter', minSeverity: 'INFO' }),
+						expect.objectContaining({
+							type: 'dedup',
+							interval: '30s',
+							logCountAttribute: 'dedup_count',
+						}),
+					]),
 				}),
 			),
 		);

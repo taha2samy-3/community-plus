@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SigNoz/signoz/pkg/valuer"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -52,6 +53,16 @@ func TestCompilePipeline(t *testing.T) {
 		"a value and a field":             {PipelineSignalLogs, stepsOf("", PipelineStep{Type: StepSet, Fields: []StepField{{To: "a", From: "b", Value: "x"}}}), "not both"},
 		"unknown severity":                {PipelineSignalLogs, stepsOf("", PipelineStep{Type: StepSeverity, From: "a", Values: []StepValue{{From: []string{"x"}, To: "LOUD"}}}), `severity "LOUD"`},
 		"a wrong step that is turned off": {PipelineSignalLogs, stepsOf("", PipelineStep{Type: StepDrop, Disabled: true}), "step 1"},
+		"csv without headers":             {PipelineSignalLogs, stepsOf("", PipelineStep{Type: StepParse, Format: ParseFormatCSV}), "CSV column names"},
+		"csv multi-char delimiter":        {PipelineSignalLogs, stepsOf("", PipelineStep{Type: StepParse, Format: ParseFormatCSV, CSVHeaders: []string{"a"}, CSVDelimiter: "::"}), "single character"},
+		"csv duplicate headers":           {PipelineSignalLogs, stepsOf("", PipelineStep{Type: StepParse, Format: ParseFormatCSV, CSVHeaders: []string{"a", "a"}}), `duplicate CSV column name "a"`},
+		"severity filter trace":           {PipelineSignalLogs, stepsOf("", PipelineStep{Type: StepSeverityFilter, MinSeverity: "TRACE"}), "minSeverity must be DEBUG"},
+		"delete empty without fields":     {PipelineSignalLogs, stepsOf("", PipelineStep{Type: StepDeleteEmpty}), "add a field"},
+		"delete empty with onlyListed":    {PipelineSignalLogs, stepsOf("", PipelineStep{Type: StepDeleteEmpty, OnlyListed: true, Fields: []StepField{{From: "a"}}}), "onlyListed is not supported"},
+		"dedup bad interval":              {PipelineSignalLogs, stepsOf("", PipelineStep{Type: StepDedup, Interval: "500ms"}), "between 1s and 10m"},
+		"dedup resource exclude":          {PipelineSignalLogs, stepsOf("", PipelineStep{Type: StepDedup, ExcludeFields: []string{"resource.service.name"}}), "cannot be excluded from deduplication"},
+		"cumulative with filter":          {PipelineSignalMetrics, stepsOf("service.name = 'pay'", PipelineStep{Type: StepCumulativeToDelta}), "use includeMetrics or excludeMetrics"},
+		"logs to metrics bad name":        {PipelineSignalLogs, stepsOf("", PipelineStep{Type: StepLogsToMetrics, MetricName: "123-bad"}), "valid metric name"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := compilePipeline(tc.signal, "", tc.spec)
@@ -295,4 +306,171 @@ func TestTimeStep_WithoutAYear_IsNotInTheFuture(t *testing.T) {
 		assert.Equal(t, at.Format("Jan 02 15:04:05"), read.Format("Jan 02 15:04:05"))
 		assert.True(t, read.Before(time.Now().AddDate(0, 0, 7)), read)
 	}
+}
+
+func TestNewSteps_PreviewAndCompiledYAML(t *testing.T) {
+	t.Run("dedup collapses matching logs within interval", func(t *testing.T) {
+		base := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+		records := []Record{
+			{Timestamp: base, Body: "db timeout", SeverityNumber: 17, SeverityText: "ERROR", Attributes: map[string]any{"request.id": "r1", "env": "prod"}},
+			{Timestamp: base.Add(10 * time.Second), Body: "db timeout", SeverityNumber: 17, SeverityText: "ERROR", Attributes: map[string]any{"request.id": "r2", "env": "prod"}},
+			{Timestamp: base.Add(90 * time.Second), Body: "db timeout", SeverityNumber: 17, SeverityText: "ERROR", Attributes: map[string]any{"request.id": "r3", "env": "prod"}},
+			{Timestamp: base.Add(12 * time.Second), Body: "ok", SeverityNumber: 9, SeverityText: "INFO", Attributes: map[string]any{"env": "prod"}},
+		}
+		resp, err := SimulatePreview(PipelineSignalLogs, PreviewData{Source: SampleSourceSnapshot, Records: records}, []PreviewPipeline{{
+			ID: "p1", Draft: true,
+			Spec: stepsOf("", PipelineStep{
+				Type: StepDedup, Interval: "30s", LogCountAttribute: "dedup_count",
+				ExcludeFields: []string{"request.id"}, Where: "severity_number >= 13",
+			}),
+		}}, 20)
+		require.NoError(t, err)
+		assert.Equal(t, SampleSourceSnapshot, resp.SampleSource)
+		assert.InDelta(t, 4, resp.Total, 0)
+		assert.InDelta(t, 3, resp.Stored, 0)
+		assert.InDelta(t, 1, resp.Steps[0].Merged, 0)
+		assert.Equal(t, float64(2), resp.Samples[0].After.Attributes["dedup_count"])
+		assert.NotContains(t, resp.Samples[0].After.Attributes, "request.id")
+		assert.True(t, resp.Samples[1].Merged)
+		assert.Equal(t, float64(1), resp.Samples[2].After.Attributes["dedup_count"])
+		assert.Contains(t, resp.GeneratedYAML, "log_dedup/")
+		assert.Contains(t, resp.GeneratedYAML, "timestamp_mode: preserved")
+	})
+
+	t.Run("severity_filter drops below min with keepWhere bypass", func(t *testing.T) {
+		records := []Record{
+			caseLog("api", 5, "debug prod", map[string]any{"env": "prod"}),
+			caseLog("api", 5, "debug dev", map[string]any{"env": "dev"}),
+			caseLog("api", 0, "text debug", map[string]any{"env": "prod"}),
+			caseLog("api", 0, "unassigned severity", map[string]any{"env": "prod"}),
+			caseLog("api", 9, "info ok", map[string]any{"env": "prod"}),
+		}
+		records[2].SeverityText = "DEBUG"
+		step := PipelineStep{Type: StepSeverityFilter, MinSeverity: "INFO", KeepWhere: "env = 'dev'"}
+		resp, err := SimulatePreview(PipelineSignalLogs, PreviewData{Records: records}, []PreviewPipeline{{ID: "p1", Draft: true, Spec: stepsOf("", step)}}, 20)
+		require.NoError(t, err)
+		assert.InDelta(t, 5, resp.Total, 0)
+		assert.InDelta(t, 2, resp.Stored, 0)
+		assert.InDelta(t, 3, resp.Steps[0].Dropped, 0)
+		dropped, err := DroppedFilter(PipelineSignalLogs, "", step)
+		require.NoError(t, err)
+		assert.Equal(t, "", dropped, "OR with NOT safely widens DroppedFilter to empty")
+	})
+
+	t.Run("delete_empty removes empty strings, lists, and maps only", func(t *testing.T) {
+		records := []Record{
+			caseLog("api", 9, "msg", map[string]any{"a": "", "b": []any{}, "c": map[string]any{}, "d": 0.0, "e": false, "f": "keep"}),
+		}
+		resp, err := SimulatePreview(PipelineSignalLogs, PreviewData{Records: records}, []PreviewPipeline{{
+			ID: "p1", Draft: true,
+			Spec: stepsOf("", PipelineStep{Type: StepDeleteEmpty, Fields: []StepField{{From: "a"}, {From: "b"}, {From: "c"}, {From: "d"}, {From: "e"}, {From: "f"}}}),
+		}}, 20)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]any{"d": 0.0, "e": false, "f": "keep"}, resp.Samples[0].After.Attributes)
+	})
+
+	t.Run("parse csv and xml extract structured fields", func(t *testing.T) {
+		records := []Record{
+			caseLog("api", 9, `10.0.0.1,GET,200`, nil),
+			caseLog("api", 9, `<root><action>login</action><meta><ok>true</ok></meta></root>`, nil),
+		}
+		resp, err := SimulatePreview(PipelineSignalLogs, PreviewData{Records: records}, []PreviewPipeline{{
+			ID: "p1", Draft: true,
+			Spec: stepsOf("",
+				PipelineStep{Type: StepParse, Format: ParseFormatCSV, CSVHeaders: []string{"ip", "method", "status"}},
+				PipelineStep{Type: StepParse, Format: ParseFormatXML, Prefix: "xml."},
+			),
+		}}, 20)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]any{"ip": "10.0.0.1", "method": "GET", "status": "200"}, resp.Samples[0].After.Attributes)
+		assert.Equal(t, map[string]any{"xml.root.action": "login", "xml.root.meta.ok": "true"}, resp.Samples[1].After.Attributes)
+		assert.Contains(t, resp.GeneratedYAML, "ParseCSV(")
+		assert.Contains(t, resp.GeneratedYAML, "ParseSimplifiedXML(")
+	})
+
+	t.Run("logs_to_metrics wires count connector into standalone role YAML", func(t *testing.T) {
+		spec := stepsOf("", PipelineStep{Type: StepLogsToMetrics, MetricName: "log.errors.count", Description: "Errors", Where: "severity_number >= 17", GroupBy: []string{"service.name"}})
+		raw, err := json.Marshal(spec)
+		require.NoError(t, err)
+		processors, err := ProcessorsForCluster([]CollectorPipeline{{Signal: PipelineSignalLogs, Enabled: true, AllClusters: true, Rules: string(raw)}}, valuer.GenerateUUID())
+		require.NoError(t, err)
+		config, _, _, err := BuildClusterConfigs(CollectorCluster{Name: "c", DataEndpoint: "http://signoz:4318"}, nil, processors, nil)
+		require.NoError(t, err)
+		assert.Contains(t, config, "connectors:")
+		assert.Contains(t, config, "count/")
+		assert.Contains(t, config, "metrics/logs_count:")
+
+		resp, err := SimulatePreview(PipelineSignalLogs, PreviewData{Records: []Record{caseLog("pay", 17, "err", nil), caseLog("pay", 9, "ok", nil)}}, []PreviewPipeline{{ID: "p1", Draft: true, Spec: spec}}, 20)
+		require.NoError(t, err)
+		require.NotEmpty(t, resp.Notes)
+		assert.Contains(t, resp.Notes[0], "log.errors.count")
+	})
+
+	t.Run("cumulative_to_delta emits canonical processor name", func(t *testing.T) {
+		val := 5.0
+		resp, err := SimulatePreview(PipelineSignalMetrics, PreviewData{Records: []Record{casePoint("http_requests_total", val, nil, nil)}}, []PreviewPipeline{{
+			ID: "p1", Draft: true,
+			Spec: stepsOf("", PipelineStep{Type: StepCumulativeToDelta, IncludeMetrics: []string{"http_requests_total"}, MaxStaleness: "1h"}),
+		}}, 20)
+		require.NoError(t, err)
+		assert.Contains(t, resp.GeneratedYAML, "cumulative_to_delta/")
+		assert.Contains(t, resp.GeneratedYAML, "match_type: strict")
+		assert.NotEmpty(t, resp.Notes)
+	})
+
+	t.Run("kubernetes events blueprint drops routine events and maps severities", func(t *testing.T) {
+		normal := caseLog("k8s", 9, "Scaled down", map[string]any{"k8s.event.reason": "ScalingReplicaSet", "k8s.event.uid": "ev-1"})
+		normal.SeverityText = "Normal"
+		normal.Resource["k8s.object.uid"] = "obj-1"
+		warning := caseLog("k8s", 13, "Back-off", map[string]any{"k8s.event.reason": "BackOff", "k8s.event.uid": "ev-2"})
+		warning.SeverityText = "Warning"
+		warning.Resource["k8s.object.uid"] = "obj-2"
+		bp := stepsOf("",
+			PipelineStep{Type: StepDrop, Where: "severity_text = 'Normal' AND k8s.event.reason IN ['ScalingReplicaSet', 'SuccessfulCreate', 'SuccessfulDelete', 'Scheduled', 'Started', 'Created', 'Pulled', 'Killing', 'SuccessfulRescale']"},
+			PipelineStep{Type: StepRemove, Fields: []StepField{{From: "attribute.k8s.event.uid"}, {From: "resource.k8s.object.uid"}}},
+			PipelineStep{Type: StepSeverity, From: "severity_text", Values: []StepValue{{To: "INFO", From: []string{"Normal"}}, {To: "WARN", From: []string{"Warning"}}}},
+		)
+		resp, err := SimulatePreview(PipelineSignalLogs, PreviewData{Records: []Record{normal, warning}}, []PreviewPipeline{{ID: "bp", Draft: true, Spec: bp}}, 20)
+		require.NoError(t, err)
+		assert.InDelta(t, 1, resp.Stored, 0)
+		assert.True(t, resp.Samples[0].Dropped)
+		require.NotNil(t, resp.Samples[1].After)
+		assert.Equal(t, "WARN", resp.Samples[1].After.SeverityText)
+		assert.NotContains(t, resp.Samples[1].After.Attributes, "k8s.event.uid")
+		assert.NotContains(t, resp.Samples[1].After.Resource, "k8s.object.uid")
+	})
+
+	t.Run("clickhouse blueprints compile cleanly", func(t *testing.T) {
+		blueprints := map[string]PipelineSpec{
+			"ClickHouse Log Hygiene": stepsOf("",
+				PipelineStep{Type: StepParse, Format: ParseFormatJSON},
+				PipelineStep{Type: StepSeverityFilter, MinSeverity: "INFO", KeepWhere: "debug.keep = 'true' OR deployment.environment = 'dev'"},
+				PipelineStep{Type: StepMask, Data: []string{LogDataEmail, LogDataCard, LogDataSecret, LogDataPhone, LogDataIPv4}},
+				PipelineStep{Type: StepRemove, Fields: []StepField{{From: "request_id"}, {From: "session_id"}, {From: "attribute.k8s.pod.uid"}}},
+				PipelineStep{Type: StepSet, Fields: []StepField{{To: "service.name", Value: "unknown", IfExists: SetMissing}, {To: "severity_text", Value: "INFO", IfExists: SetMissing}}},
+				PipelineStep{Type: StepDedup, Interval: "30s", LogCountAttribute: "dedup_count"},
+			),
+			"Kubernetes Events Hygiene": stepsOf("",
+				PipelineStep{Type: StepDrop, Where: "severity_text = 'Normal' AND k8s.event.reason IN ['ScalingReplicaSet', 'SuccessfulCreate', 'SuccessfulDelete', 'Scheduled', 'Started', 'Created', 'Pulled', 'Killing', 'SuccessfulRescale']"},
+				PipelineStep{Type: StepRemove, Fields: []StepField{{From: "attribute.k8s.event.uid"}, {From: "resource.k8s.object.uid"}}},
+				PipelineStep{Type: StepSeverity, From: "severity_text", Values: []StepValue{{To: "INFO", From: []string{"Normal"}}, {To: "WARN", From: []string{"Warning"}}}},
+				PipelineStep{Type: StepDedup, Interval: "60s", LogCountAttribute: "event_count", Where: "severity_number >= 13"},
+			),
+			"Security & Audit Log Hygiene": stepsOf("",
+				PipelineStep{Type: StepParse, Format: ParseFormatJSON},
+				PipelineStep{Type: StepDrop, Where: "severity_number < 13 AND NOT security.keep = 'true' AND NOT event.category IN ['authentication', 'authorization', 'intrusion', 'malware']"},
+				PipelineStep{Type: StepMask, Data: []string{LogDataEmail, LogDataCard, LogDataSecret, LogDataPhone, LogDataIPv4}, MaskWith: MaskWithHash},
+				PipelineStep{Type: StepRemove, Fields: []StepField{{From: "request_id"}, {From: "correlation_id"}, {From: "attribute.k8s.pod.uid"}}},
+				PipelineStep{Type: StepSet, Where: "event.type = 'login' AND event.outcome IN ['failure', 'denied', 'failed']", Fields: []StepField{{To: "security.signal", Value: "auth_failure"}, {To: "security.priority", Value: "high"}}},
+				PipelineStep{Type: StepDedup, Interval: "60s", LogCountAttribute: "alert_count", Where: "security.signal EXISTS"},
+			),
+		}
+		for name, spec := range blueprints {
+			t.Run(name, func(t *testing.T) {
+				compiled, err := compilePipeline(PipelineSignalLogs, "bp", spec)
+				require.NoError(t, err)
+				assert.NotEmpty(t, compiled.processors())
+			})
+		}
+	})
 }

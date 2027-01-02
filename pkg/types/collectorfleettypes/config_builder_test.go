@@ -156,12 +156,33 @@ func allSources() []ClusterConfigSource {
 func sampleSteps(t *testing.T) ClusterProcessors {
 	t.Helper()
 	percent := 10.0
-	spec := PipelineSpec{Steps: []PipelineStep{{Type: StepSample, Percent: &percent, CountRequests: true}, {Type: StepRemove, Fields: []StepField{{From: "a"}}}}}
-	raw, err := json.Marshal(spec)
+	traceSpec := PipelineSpec{Steps: []PipelineStep{{Type: StepSample, Percent: &percent, CountRequests: true}, {Type: StepRemove, Fields: []StepField{{From: "a"}}}}}
+	traceRaw, err := json.Marshal(traceSpec)
 	require.NoError(t, err)
-	steps, err := ProcessorsForCluster([]CollectorPipeline{{
-		Identifiable: types.Identifiable{ID: valuer.GenerateUUID()}, Signal: PipelineSignalTraces, Enabled: true, AllClusters: true, Rules: string(raw),
-	}}, valuer.GenerateUUID())
+
+	logSpec := PipelineSpec{Steps: []PipelineStep{
+		{Type: StepParse, Format: ParseFormatCSV, CSVHeaders: []string{"ip", "verb", "code"}},
+		{Type: StepParse, Format: ParseFormatXML, Prefix: "xml."},
+		{Type: StepLogsToMetrics, MetricName: "log.errors.count", Description: "Error log counter", Where: "severity_number >= 17", GroupBy: []string{"service.name", "http.route"}},
+		{Type: StepSeverityFilter, MinSeverity: "INFO", KeepWhere: "deployment.environment = 'dev'"},
+		{Type: StepDeleteEmpty, Fields: []StepField{{From: "request.id"}}},
+		{Type: StepDedup, Interval: "30s", LogCountAttribute: "dedup_count", ExcludeFields: []string{"request.id", "body.ts"}, Where: "severity_number >= 13"},
+	}}
+	logRaw, err := json.Marshal(logSpec)
+	require.NoError(t, err)
+
+	metricSpec := PipelineSpec{Steps: []PipelineStep{
+		{Type: StepCumulativeToDelta, IncludeMetrics: []string{"http_requests_total"}, ExcludeMetrics: []string{"up"}, MaxStaleness: "1h"},
+		{Type: StepDeleteEmpty, Fields: []StepField{{From: "empty_label"}}},
+	}}
+	metricRaw, err := json.Marshal(metricSpec)
+	require.NoError(t, err)
+
+	steps, err := ProcessorsForCluster([]CollectorPipeline{
+		{Identifiable: types.Identifiable{ID: valuer.GenerateUUID()}, Signal: PipelineSignalTraces, Enabled: true, AllClusters: true, Rules: string(traceRaw)},
+		{Identifiable: types.Identifiable{ID: valuer.GenerateUUID()}, Signal: PipelineSignalLogs, Enabled: true, AllClusters: true, Rules: string(logRaw)},
+		{Identifiable: types.Identifiable{ID: valuer.GenerateUUID()}, Signal: PipelineSignalMetrics, Enabled: true, AllClusters: true, Rules: string(metricRaw)},
+	}, valuer.GenerateUUID())
 	require.NoError(t, err)
 	return steps
 }

@@ -350,6 +350,11 @@
 	width: 84px;
 }
 
+.dataSource {
+	min-width: 120px;
+	max-width: 200px;
+}
+
 .compare {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

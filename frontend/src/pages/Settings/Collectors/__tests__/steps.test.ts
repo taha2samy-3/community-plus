@@ -160,6 +160,49 @@ describe('Pipeline steps', () => {
 			fields: [{ to: 'token', value: '****', ifExists: 'only' }],
 		});
 	});
+
+	it('summarizes and validates new Bindplane processor steps', () => {
+		expect(
+			summarizeStep({ type: 'parse', format: 'csv', csvHeaders: ['ip', 'code'] }),
+		).toBe('CSV in body');
+		expect(missingIn({ type: 'parse', format: 'csv' }, '')).toBe(
+			'Enter the CSV column names',
+		);
+		expect(
+			summarizeStep({
+				type: 'severity_filter',
+				minSeverity: 'WARN',
+				keepWhere: "env = 'dev'",
+			}),
+		).toBe("keep WARN+ except env = 'dev'");
+		expect(missingIn({ type: 'delete_empty', fields: [{ from: '' }] }, '')).toBe(
+			'Enter a field',
+		);
+		expect(
+			summarizeStep({
+				type: 'dedup',
+				interval: '60s',
+				logCountAttribute: 'event_count',
+			}),
+		).toBe('every 60s into event_count');
+		expect(
+			summarizeStep({
+				type: 'cumulative_to_delta',
+				includeMetrics: ['http_requests_total'],
+				excludeMetrics: ['up'],
+			}),
+		).toBe('http_requests_total, except 1 metrics');
+		expect(missingIn({ type: 'logs_to_metrics' }, '')).toBe(
+			'Enter a metric name',
+		);
+		expect(
+			summarizeStep({
+				type: 'logs_to_metrics',
+				metricName: 'log.error.count',
+				where: 'severity_number >= 17',
+			}),
+		).toBe('count as log.error.count where severity_number >= 17');
+	});
 });
 
 describe('Pipeline samples', () => {

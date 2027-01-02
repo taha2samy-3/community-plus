@@ -39,6 +39,7 @@ const COLLECTOR_RESOURCE_TABS: Record<string, string> = {
 	'collector-pipeline': 'pipelines',
 	'collector-secret': 'secrets',
 	'collector-settings': 'overview',
+	'collector-snapshot': 'pipelines',
 };
 
 function getResourceHref(

@@ -3342,6 +3342,51 @@ components:
           nullable: true
           type: array
       type: object
+    CollectorfleettypesGettableSnapshot:
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        createdBy:
+          type: string
+        id:
+          type: string
+        name:
+          type: string
+        sampleCount:
+          type: integer
+        signal:
+          enum:
+          - logs
+          - metrics
+          - traces
+          type: string
+      type: object
+    CollectorfleettypesGettableSnapshotWithSamples:
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        createdBy:
+          type: string
+        id:
+          type: string
+        name:
+          type: string
+        sampleCount:
+          type: integer
+        samples:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesRecord'
+          nullable: true
+          type: array
+        signal:
+          enum:
+          - logs
+          - metrics
+          - traces
+          type: string
+      type: object
     CollectorfleettypesGettableSource:
       properties:
         clusterIds:
@@ -3459,15 +3504,31 @@ components:
           type: string
         countRequests:
           type: boolean
+        csvDelimiter:
+          type: string
+        csvHeaders:
+          items:
+            type: string
+          type: array
         data:
           items:
             type: string
           type: array
+        description:
+          type: string
         disabled:
           type: boolean
         else:
           nullable: true
           type: string
+        excludeFields:
+          items:
+            type: string
+          type: array
+        excludeMetrics:
+          items:
+            type: string
+          type: array
         fields:
           items:
             $ref: '#/components/schemas/CollectorfleettypesStepField'
@@ -3476,10 +3537,24 @@ components:
           type: string
         from:
           type: string
+        groupBy:
+          items:
+            type: string
+          type: array
+        includeMetrics:
+          items:
+            type: string
+          type: array
         includeResource:
           type: boolean
+        interval:
+          type: string
         keepExisting:
           type: boolean
+        keepWhere:
+          type: string
+        logCountAttribute:
+          type: string
         maskWith:
           enum:
           - text
@@ -3488,6 +3563,18 @@ components:
         maxSpansPerSecond:
           format: int64
           type: integer
+        maxStaleness:
+          type: string
+        metricName:
+          type: string
+        minSeverity:
+          enum:
+          - DEBUG
+          - INFO
+          - WARN
+          - ERROR
+          - FATAL
+          type: string
         note:
           type: string
         onlyListed:
@@ -3527,17 +3614,22 @@ components:
           enum:
           - parse
           - severity
+          - severity_filter
           - time
           - trace
           - set
           - map
           - rename
           - remove
+          - delete_empty
           - mask
+          - dedup
           - drop
           - keep
           - sample
           - rename_metric
+          - cumulative_to_delta
+          - logs_to_metrics
           type: string
         values:
           items:
@@ -3614,6 +3706,26 @@ components:
         value:
           type: string
       type: object
+    CollectorfleettypesPostableSnapshot:
+      properties:
+        name:
+          type: string
+        samples:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesRecord'
+          nullable: true
+          type: array
+        signal:
+          enum:
+          - logs
+          - metrics
+          - traces
+          type: string
+      required:
+      - signal
+      - name
+      - samples
+      type: object
     CollectorfleettypesPostableSource:
       properties:
         clusterIds:
@@ -3648,6 +3760,8 @@ components:
             $ref: '#/components/schemas/CollectorfleettypesRecord'
           type: array
         search:
+          type: string
+        snapshotId:
           type: string
         steps:
           items:
@@ -18744,6 +18858,245 @@ paths:
       security:
       - tokenizer: []
       summary: Import collector settings
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/snapshots:
+    get:
+      deprecated: false
+      description: Returns saved encrypted snapshot recording metadata for pipeline
+        replay.
+      operationId: ListCollectorSnapshots
+      parameters:
+      - description: Which signal's snapshot recordings to return.
+        in: query
+        name: signal
+        required: true
+        schema:
+          description: Which signal's snapshot recordings to return.
+          enum:
+          - logs
+          - metrics
+          - traces
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    items:
+                      $ref: '#/components/schemas/CollectorfleettypesGettableSnapshot'
+                    nullable: true
+                    type: array
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: List collector snapshot recordings
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+    post:
+      deprecated: false
+      description: Encrypts and saves telemetry samples so pipeline edits can be tested
+        against a consistent baseline.
+      operationId: CreateCollectorSnapshot
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CollectorfleettypesPostableSnapshot'
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesGettableSnapshot'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Save a collector snapshot recording
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/snapshots/{id}:
+    delete:
+      deprecated: false
+      description: Permanently deletes an encrypted snapshot recording.
+      operationId: DeleteCollectorSnapshot
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Delete a collector snapshot recording
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+    get:
+      deprecated: false
+      description: Decrypts and returns a saved snapshot recording and its telemetry
+        samples.
+      operationId: GetCollectorSnapshot
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesGettableSnapshotWithSamples'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Get a collector snapshot recording
       tags:
       - collectors
       x-signoz-stability: alpha

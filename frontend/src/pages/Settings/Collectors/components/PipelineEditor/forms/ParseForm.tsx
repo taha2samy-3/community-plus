@@ -1,9 +1,11 @@
+import { useState } from 'react';
 import { Checkbox } from '@signozhq/ui/checkbox';
 import { Input } from '@signozhq/ui/input';
 
 import { PARSE_FORMATS } from '../../../pipelines/constants';
 import SuggestInput from '../../../suggest/SuggestInput';
 import Choice from '../../Choice';
+import { toWords } from './rows';
 import type { StepFormProps } from './types';
 
 import styles from '../PipelineEditor.module.scss';
@@ -20,6 +22,10 @@ function ParseForm({
 	testId,
 }: StepFormProps): JSX.Element {
 	const pattern = PATTERNS[step.format ?? ''];
+	const isCSV = step.format === 'csv';
+	const csvHeaders = step.csvHeaders ?? [];
+	const [headerText, setHeaderText] = useState(csvHeaders.join(', '));
+	const isSameHeaders = toWords(headerText).join() === csvHeaders.join();
 	return (
 		<>
 			<div className={styles.rowTwo}>
@@ -49,6 +55,32 @@ function ParseForm({
 							placeholder={pattern.example}
 							onChange={(e): void => change({ pattern: e.target.value })}
 							testId={`${testId}-pattern`}
+						/>
+					</>
+				)}
+				{isCSV && (
+					<>
+						<span className={styles.rowLabel}>CSV columns</span>
+						<Input
+							aria-label="CSV columns"
+							value={isSameHeaders ? headerText : csvHeaders.join(', ')}
+							placeholder="ip, method, status"
+							onChange={(e): void => {
+								setHeaderText(e.target.value);
+								change({ csvHeaders: toWords(e.target.value) });
+							}}
+							testId={`${testId}-csv-headers`}
+						/>
+						<span className={styles.rowLabel}>CSV delimiter</span>
+						<Input
+							aria-label="CSV delimiter"
+							value={step.csvDelimiter ?? ''}
+							placeholder=","
+							maxLength={1}
+							onChange={(e): void =>
+								change({ csvDelimiter: e.target.value || undefined })
+							}
+							testId={`${testId}-csv-delimiter`}
 						/>
 					</>
 				)}

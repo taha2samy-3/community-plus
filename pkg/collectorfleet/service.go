@@ -70,6 +70,11 @@ type Service interface {
 	ReplaceSecret(ctx context.Context, orgID, id valuer.UUID, req *collectorfleettypes.UpdatableSecret) (*collectorfleettypes.GettableSecret, error)
 	DeleteSecret(ctx context.Context, orgID, id valuer.UUID) error
 	FetchClusterSecrets(ctx context.Context, authHeader string) (*collectorfleettypes.ClusterSecretBundle, error)
+
+	ListSnapshots(ctx context.Context, orgID valuer.UUID, signal string) ([]collectorfleettypes.GettableSnapshot, error)
+	GetSnapshot(ctx context.Context, orgID, id valuer.UUID) (*collectorfleettypes.GettableSnapshotWithSamples, error)
+	CreateSnapshot(ctx context.Context, orgID valuer.UUID, user string, req *collectorfleettypes.PostableSnapshot) (*collectorfleettypes.GettableSnapshot, error)
+	DeleteSnapshot(ctx context.Context, orgID, id valuer.UUID) error
 }
 
 // liveOpAMPConn is never changed: a collector that gets another UID gets a new entry.

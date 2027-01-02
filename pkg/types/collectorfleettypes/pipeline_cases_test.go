@@ -302,6 +302,23 @@ var pipelineCases = append(slices.Concat(conditionCases(), bodyCases(), timeCase
 	logCase("mask a service", "service.name = 'pay'", PipelineStep{Type: StepMask, Patterns: []string{`pay|web|x$`}}, PipelineStep{Type: StepSet, Fields: []StepField{fixed("after", "1")}}),
 	logCase("sample by rules", "service.name = 'web'", PipelineStep{Type: StepSample, Percent: new(0.0), Rules: []SampleRule{{Where: "severity_number >= 13", Percent: 100}, {Where: "body CONTAINS 'health'", Percent: 0}, {Where: "body CONTAINS 'status'", Percent: 100}}}),
 	logCase("turned off", "", PipelineStep{Type: StepDrop, Where: "env EXISTS", Disabled: true}, PipelineStep{Type: StepSet, Fields: []StepField{fixed("x", "1")}}),
+	pipelineCase{
+		name: "logs parse csv and xml and delete empty", signal: PipelineSignalLogs,
+		records: []Record{
+			caseLog("web", 9, `10.0.0.1,GET,200`, map[string]any{"empty_str": "", "zero_num": 0.0, "false_bool": false, "kept": "yes"}),
+			caseLog("web", 9, `10.0.0.2;POST;201`, map[string]any{"alt": "10.0.0.2;POST;201", "empty_list": []any{}, "empty_map": map[string]any{}}),
+			caseLog("web", 5, `<event><action>login</action><user><name>alice</name></user><tag>a</tag><tag>b</tag></event>`, map[string]any{"env": "dev"}),
+			caseLog("pay", 5, `debug noise`, map[string]any{"env": "production"}),
+			caseLog("pay", 0, `text debug`, map[string]any{"env": "production"}),
+		},
+		spec: stepsOf("",
+			PipelineStep{Type: StepParse, Format: ParseFormatCSV, CSVHeaders: []string{"client_ip", "method", "status"}},
+			PipelineStep{Type: StepParse, Format: ParseFormatCSV, From: "alt", Prefix: "alt.", CSVDelimiter: ";", CSVHeaders: []string{"ip", "verb", "code"}},
+			PipelineStep{Type: StepParse, Format: ParseFormatXML, Prefix: "xml."},
+			PipelineStep{Type: StepDeleteEmpty, Fields: []StepField{{From: "empty_str"}, {From: "zero_num"}, {From: "false_bool"}, {From: "kept"}, {From: "empty_list"}, {From: "empty_map"}}},
+			PipelineStep{Type: StepSeverityFilter, MinSeverity: "INFO", KeepWhere: "env = 'dev'"},
+		),
+	},
 
 	spanCase("rename the span", "", PipelineStep{Type: StepSet, Where: "http.route EXISTS", Fields: []StepField{field("http.route", "name")}}, PipelineStep{Type: StepMap, From: "status_code_string", To: "status"}, PipelineStep{Type: StepMap, From: "has_error", To: "failed"}, PipelineStep{Type: StepMap, From: "duration_ms", To: "ms"}),
 	spanCase("mask", "name = 'query'", PipelineStep{Type: StepMask, Data: []string{LogDataEmail}}),

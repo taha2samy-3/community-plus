@@ -7,30 +7,44 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/SigNoz/signoz/pkg/errors"
 	"github.com/elastic/go-grok"
 )
 
 const (
-	StepParse        = "parse"
-	StepSeverity     = "severity"
-	StepTime         = "time"
-	StepTrace        = "trace"
-	StepSet          = "set"
-	StepMap          = "map"
-	StepRename       = "rename"
-	StepRemove       = "remove"
-	StepMask         = "mask"
-	StepDrop         = "drop"
-	StepKeep         = "keep"
-	StepSample       = "sample"
-	StepRenameMetric = "rename_metric"
+	StepParse             = "parse"
+	StepSeverity          = "severity"
+	StepSeverityFilter    = "severity_filter"
+	StepTime              = "time"
+	StepTrace             = "trace"
+	StepSet               = "set"
+	StepMap               = "map"
+	StepRename            = "rename"
+	StepRemove            = "remove"
+	StepDeleteEmpty       = "delete_empty"
+	StepMask              = "mask"
+	StepDedup             = "dedup"
+	StepDrop              = "drop"
+	StepKeep              = "keep"
+	StepSample            = "sample"
+	StepRenameMetric      = "rename_metric"
+	StepCumulativeToDelta = "cumulative_to_delta"
+	StepLogsToMetrics     = "logs_to_metrics"
 
 	ParseFormatJSON     = "json"
 	ParseFormatRegex    = "regex"
 	ParseFormatKeyValue = "key_value"
 	ParseFormatGrok     = "grok"
+	ParseFormatCSV      = "csv"
+	ParseFormatXML      = "xml"
+
+	defaultDedupInterval  = "30s"
+	defaultDedupCountAttr = "dedup_count"
+	minDedupInterval      = time.Second
+	maxDedupInterval      = 10 * time.Minute
 
 	// What happens to a field that already has a value, or has none.
 	SetAlways  = "replace"
@@ -43,35 +57,42 @@ const (
 	maxStepRows = 100
 )
 
+var metricNamePattern = regexp.MustCompile(`^[a-zA-Z_:][a-zA-Z0-9_.:]{0,127}$`)
+
 var stepSignals = map[string][]string{
-	StepParse:        {PipelineSignalLogs},
-	StepSeverity:     {PipelineSignalLogs},
-	StepTime:         {PipelineSignalLogs},
-	StepTrace:        {PipelineSignalLogs},
-	StepSet:          {PipelineSignalLogs, PipelineSignalTraces, PipelineSignalMetrics},
-	StepMap:          {PipelineSignalLogs, PipelineSignalTraces, PipelineSignalMetrics},
-	StepRename:       {PipelineSignalLogs, PipelineSignalTraces, PipelineSignalMetrics},
-	StepRemove:       {PipelineSignalLogs, PipelineSignalTraces, PipelineSignalMetrics},
-	StepMask:         {PipelineSignalLogs, PipelineSignalTraces},
-	StepDrop:         {PipelineSignalLogs, PipelineSignalTraces, PipelineSignalMetrics},
-	StepKeep:         {PipelineSignalLogs, PipelineSignalTraces, PipelineSignalMetrics},
-	StepSample:       {PipelineSignalLogs, PipelineSignalTraces},
-	StepRenameMetric: {PipelineSignalMetrics},
+	StepParse:             {PipelineSignalLogs},
+	StepSeverity:          {PipelineSignalLogs},
+	StepSeverityFilter:    {PipelineSignalLogs},
+	StepTime:              {PipelineSignalLogs},
+	StepTrace:             {PipelineSignalLogs},
+	StepSet:               {PipelineSignalLogs, PipelineSignalTraces, PipelineSignalMetrics},
+	StepMap:               {PipelineSignalLogs, PipelineSignalTraces, PipelineSignalMetrics},
+	StepRename:            {PipelineSignalLogs, PipelineSignalTraces, PipelineSignalMetrics},
+	StepRemove:            {PipelineSignalLogs, PipelineSignalTraces, PipelineSignalMetrics},
+	StepDeleteEmpty:       {PipelineSignalLogs, PipelineSignalTraces, PipelineSignalMetrics},
+	StepMask:              {PipelineSignalLogs, PipelineSignalTraces},
+	StepDedup:             {PipelineSignalLogs},
+	StepDrop:              {PipelineSignalLogs, PipelineSignalTraces, PipelineSignalMetrics},
+	StepKeep:              {PipelineSignalLogs, PipelineSignalTraces, PipelineSignalMetrics},
+	StepSample:            {PipelineSignalLogs, PipelineSignalTraces},
+	StepRenameMetric:      {PipelineSignalMetrics},
+	StepCumulativeToDelta: {PipelineSignalMetrics},
+	StepLogsToMetrics:     {PipelineSignalLogs},
 }
 
 var combineFunctions = []string{"sum", "mean", "max", "min"}
 
 // PipelineStep is one action of a pipeline. Type tells which of the other fields it uses.
 type PipelineStep struct {
-	Type     string `json:"type" required:"true" enum:"parse,severity,time,trace,set,map,rename,remove,mask,drop,keep,sample,rename_metric"`
+	Type     string `json:"type" required:"true" enum:"parse,severity,severity_filter,time,trace,set,map,rename,remove,delete_empty,mask,dedup,drop,keep,sample,rename_metric,cumulative_to_delta,logs_to_metrics"`
 	Note     string `json:"note,omitempty"`
 	Disabled bool   `json:"disabled,omitempty"`
 	// Where is a condition in the language of the Explorer. For drop and keep it chooses the
 	// data, and for the others it limits the step.
 	Where string `json:"where,omitempty"`
 
-	// Format of a parse step: json, regex, grok or key_value. Of a time step: auto, iso8601, unix,
-	// unix_ms, unix_us, unix_ns or a layout with the directives of strptime.
+	// Format of a parse step: json, regex, grok, key_value, csv or xml. Of a time step: auto,
+	// iso8601, unix, unix_ms, unix_us, unix_ns or a layout with the directives of strptime.
 	Format string `json:"format,omitempty"`
 	// From is the field that parse, severity, time and map read. Parse reads the body without it.
 	From string `json:"from,omitempty"`
@@ -82,6 +103,13 @@ type PipelineStep struct {
 	Prefix string `json:"prefix,omitempty"`
 	// KeepExisting makes parse leave attributes alone that already have a value.
 	KeepExisting bool `json:"keepExisting,omitempty"`
+	// CSVHeaders names the columns of a csv parse step, separated by CSVDelimiter ("," when empty).
+	CSVHeaders   []string `json:"csvHeaders,omitempty"`
+	CSVDelimiter string   `json:"csvDelimiter,omitempty"`
+
+	// SeverityFilter drops logs below MinSeverity unless KeepWhere matches.
+	MinSeverity string `json:"minSeverity,omitempty" enum:"DEBUG,INFO,WARN,ERROR,FATAL"`
+	KeepWhere   string `json:"keepWhere,omitempty"`
 
 	// Timezone is for times that do not have one, such as Africa/Cairo. UTC when it is empty.
 	Timezone string `json:"timezone,omitempty"`
@@ -112,6 +140,21 @@ type PipelineStep struct {
 	Patterns   []string `json:"patterns,omitempty"`
 	SkipFields []string `json:"skipFields,omitempty"`
 	MaskWith   string   `json:"maskWith,omitempty" enum:"text,hash"`
+
+	// Dedup collapses identical logs within Interval and writes the count to LogCountAttribute.
+	Interval          string   `json:"interval,omitempty"`
+	LogCountAttribute string   `json:"logCountAttribute,omitempty"`
+	ExcludeFields     []string `json:"excludeFields,omitempty"`
+
+	// CumulativeToDelta converts cumulative counters and histograms to delta temporality.
+	IncludeMetrics []string `json:"includeMetrics,omitempty"`
+	ExcludeMetrics []string `json:"excludeMetrics,omitempty"`
+	MaxStaleness   string   `json:"maxStaleness,omitempty"`
+
+	// LogsToMetrics extracts a counter metric via the count connector before later steps run.
+	MetricName  string   `json:"metricName,omitempty"`
+	Description string   `json:"description,omitempty"`
+	GroupBy     []string `json:"groupBy,omitempty"`
 
 	// Sample: the first rule that matches decides, and Percent is for everything else.
 	Rules   []SampleRule `json:"rules,omitempty"`
@@ -167,16 +210,23 @@ type compiledStep struct {
 	salt  string
 	where *Filter
 
-	from    FieldRef
-	layouts []timeLayout
-	links   []traceLink
-	grok    *grok.Grok
-	fields  []compiledField
-	re      *regexp.Regexp
-	maskRe  []*regexp.Regexp
-	keyRe   *regexp.Regexp
-	rules   []compiledSample
-	rest    float64
+	from             FieldRef
+	layouts          []timeLayout
+	links            []traceLink
+	grok             *grok.Grok
+	csvDelim         rune
+	dropWhere        *Filter
+	dedupInterval    time.Duration
+	dedupCountAttr   string
+	dedupExclude     []FieldRef
+	dedupOTelExclude []string
+	groupByFields    []string
+	fields           []compiledField
+	re               *regexp.Regexp
+	maskRe           []*regexp.Regexp
+	keyRe            *regexp.Regexp
+	rules            []compiledSample
+	rest             float64
 	// kept are the names that remove leaves, in the record and in the resource.
 	kept map[bool]*regexp.Regexp
 	// resourceOnly means that the filter and the condition only read the resource.
@@ -228,8 +278,8 @@ func compilePipeline(signal, id string, spec PipelineSpec) (*compiledPipeline, e
 		}
 		compiled.number = i + 1
 		compiled.salt = fmt.Sprintf("%s_%d", out.shortID(), compiled.number)
-		if step.Type == StepRenameMetric && filter.reads(written) {
-			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "step %d: an earlier step changes what the filter of the pipeline reads, so rename the metric before it", i+1)
+		if (step.Type == StepRenameMetric || step.Type == StepCumulativeToDelta) && filter.reads(written) {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "step %d: an earlier step changes what the filter of the pipeline reads, so place %s before it", i+1, step.Type)
 		}
 		if filter.reads(written) || compiled.writesAnything() && len(filter.fields()) > 0 && i < len(spec.Steps)-1 {
 			out.marked = true
@@ -258,8 +308,12 @@ func compileStep(signal string, step PipelineStep, filter *Filter) (*compiledSte
 	if !slices.Contains(signals, signal) {
 		return nil, invalid("a %s step does not work on %s", step.Type, signal)
 	}
-	texts := []string{step.Pattern, step.Prefix, step.Format, step.Timezone, step.Combine}
-	texts = append(append(texts, step.Patterns...), step.SkipFields...)
+	texts := []string{
+		step.Pattern, step.Prefix, step.Format, step.Timezone, step.Combine,
+		step.CSVDelimiter, step.MinSeverity, step.KeepWhere, step.Interval,
+		step.LogCountAttribute, step.MaxStaleness, step.MetricName, step.Description,
+	}
+	texts = slices.Concat(texts, step.Patterns, step.SkipFields, step.CSVHeaders, step.ExcludeFields, step.IncludeMetrics, step.ExcludeMetrics, step.GroupBy)
 	for _, field := range step.Fields {
 		texts = append(texts, field.Value)
 	}
@@ -272,7 +326,9 @@ func compileStep(signal string, step PipelineStep, filter *Filter) (*compiledSte
 	if slices.ContainsFunc(texts, containsExpansion) {
 		return nil, invalid("variable expansion syntax (${...}) is not allowed")
 	}
-	if len(step.Fields) > maxStepRows || len(step.Values) > maxStepRows || len(step.Rules) > maxStepRows || len(step.Patterns) > maxStepRows {
+	if len(step.Fields) > maxStepRows || len(step.Values) > maxStepRows || len(step.Rules) > maxStepRows || len(step.Patterns) > maxStepRows ||
+		len(step.CSVHeaders) > maxStepRows || len(step.ExcludeFields) > maxStepRows || len(step.IncludeMetrics) > maxStepRows ||
+		len(step.ExcludeMetrics) > maxStepRows || len(step.GroupBy) > maxStepRows {
 		return nil, invalid("a step can have at most %d rows", maxStepRows)
 	}
 	out := &compiledStep{PipelineStep: step}
@@ -336,7 +392,37 @@ func compileStep(signal string, step PipelineStep, filter *Filter) (*compiledSte
 			return nil, invalid("parse cannot read %s", out.from)
 		}
 		switch step.Format {
-		case ParseFormatJSON, ParseFormatKeyValue:
+		case ParseFormatJSON, ParseFormatKeyValue, ParseFormatXML:
+		case ParseFormatCSV:
+			out.csvDelim = ','
+			if step.CSVDelimiter != "" {
+				if utf8.RuneCountInString(step.CSVDelimiter) != 1 {
+					return nil, invalid("csvDelimiter must be a single character")
+				}
+				r, _ := utf8.DecodeRuneInString(step.CSVDelimiter)
+				if r == '\r' || r == '\n' || r == '"' {
+					return nil, invalid("csvDelimiter cannot be a quote or newline")
+				}
+				out.csvDelim = r
+			}
+			if len(step.CSVHeaders) == 0 {
+				return nil, invalid("enter the CSV column names")
+			}
+			headers := make([]string, 0, len(step.CSVHeaders))
+			for _, h := range step.CSVHeaders {
+				h = strings.TrimSpace(h)
+				if h == "" {
+					return nil, invalid("CSV column names cannot be empty")
+				}
+				if strings.ContainsRune(h, out.csvDelim) {
+					return nil, invalid("CSV column name %q cannot contain the delimiter", h)
+				}
+				if slices.Contains(headers, h) {
+					return nil, invalid("duplicate CSV column name %q", h)
+				}
+				headers = append(headers, h)
+			}
+			out.CSVHeaders = headers
 		case ParseFormatRegex:
 			if out.re, err = regexp.Compile(step.Pattern); err != nil {
 				return nil, invalid("invalid regex: %v", err)
@@ -349,7 +435,7 @@ func compileStep(signal string, step PipelineStep, filter *Filter) (*compiledSte
 				return nil, err
 			}
 		default:
-			return nil, invalid("the format must be json, regex, grok or key_value")
+			return nil, invalid("the format must be json, regex, grok, key_value, csv or xml")
 		}
 	case StepSeverity:
 		if step.From == "" {
@@ -501,6 +587,152 @@ func compileStep(signal string, step PipelineStep, filter *Filter) (*compiledSte
 		if err := out.compileSample(signal); err != nil {
 			return nil, err
 		}
+	case StepSeverityFilter:
+		minNum, ok := logSeverities[step.MinSeverity]
+		if !ok || minNum <= logSeverities["TRACE"] {
+			return nil, invalid("minSeverity must be DEBUG, INFO, WARN, ERROR or FATAL")
+		}
+		var lower []string
+		for _, name := range severityNames {
+			if logSeverities[name] < minNum {
+				lower = append(lower, name)
+			}
+		}
+		belowExpr := fmt.Sprintf("severity_number < %d OR (NOT severity_number >= 1 AND (NOT severity_text EXISTS OR severity_text REGEXP '(?i)^(%s)$'))", minNum, strings.Join(lower, "|"))
+		belowFilter, parseErr := ParseFilter(signal, belowExpr)
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		keepFilter, parseErr := ParseFilter(signal, step.KeepWhere)
+		if parseErr != nil {
+			return nil, invalid("keepWhere: %v", parseErr)
+		}
+		if err := refuseTraceDuration(keepFilter); err != nil {
+			return nil, err
+		}
+		if keepFilter != nil {
+			belowFilter = joinFilters(opAnd, belowFilter, notFilter(keepFilter))
+		}
+		out.dropWhere = joinFilters(opAnd, out.where, belowFilter)
+	case StepDeleteEmpty:
+		if step.OnlyListed {
+			return nil, invalid("onlyListed is not supported for delete_empty")
+		}
+		if step.Pattern != "" {
+			return nil, invalid("pattern is not supported for delete_empty")
+		}
+		if step.Combine != "" {
+			return nil, invalid("combine is not supported for delete_empty")
+		}
+		for _, row := range step.Fields {
+			field := compiledField{StepField: row, erase: true}
+			if field.from, err = erase(row.From); err != nil {
+				return nil, err
+			}
+			add(field)
+		}
+		if len(out.fields) == 0 {
+			return nil, invalid("add a field")
+		}
+	case StepDedup:
+		intervalText := strings.TrimSpace(step.Interval)
+		if intervalText == "" {
+			intervalText = defaultDedupInterval
+		}
+		dur, durErr := time.ParseDuration(intervalText)
+		if durErr != nil || dur < minDedupInterval || dur > maxDedupInterval {
+			return nil, invalid("interval must be a duration between 1s and 10m, such as 30s")
+		}
+		out.Interval = intervalText
+		out.dedupInterval = dur
+
+		countAttr := strings.TrimSpace(step.LogCountAttribute)
+		if countAttr == "" {
+			countAttr = defaultDedupCountAttr
+		}
+		countField, fieldErr := write("attribute." + countAttr)
+		if fieldErr != nil || countField.Place != placeAttribute {
+			return nil, invalid("logCountAttribute must be a valid attribute name")
+		}
+		out.dedupCountAttr = countField.Name
+		out.LogCountAttribute = countField.Name
+
+		if tz := strings.TrimSpace(step.Timezone); tz != "" {
+			if _, tzErr := time.LoadLocation(tz); tzErr != nil {
+				return nil, invalid("invalid timezone %q", tz)
+			}
+			out.Timezone = tz
+		}
+		for _, raw := range step.ExcludeFields {
+			f, fErr := ParseField(signal, raw)
+			if fErr != nil {
+				return nil, fErr
+			}
+			if f.Place == placeTop || f.Place == placeResource {
+				return nil, invalid("%s cannot be excluded from deduplication; only attributes and body fields can", f)
+			}
+			var otelKey string
+			if f.Place == placeBody {
+				otelKey = "body." + f.Name
+			} else {
+				f.Place = placeAttribute
+				otelKey = "attributes." + strings.ReplaceAll(f.Name, ".", `\.`)
+			}
+			if slices.Contains(out.dedupOTelExclude, otelKey) {
+				continue
+			}
+			out.dedupExclude = append(out.dedupExclude, f)
+			out.dedupOTelExclude = append(out.dedupOTelExclude, otelKey)
+		}
+	case StepCumulativeToDelta:
+		if filter != nil || out.where != nil {
+			return nil, invalid("cumulative_to_delta applies to whole metrics by name; use includeMetrics or excludeMetrics instead of a filter or condition")
+		}
+		if staleness := strings.TrimSpace(step.MaxStaleness); staleness != "" {
+			dur, durErr := time.ParseDuration(staleness)
+			if durErr != nil || dur < 0 {
+				return nil, invalid("maxStaleness must be a valid duration such as 1h")
+			}
+			out.MaxStaleness = staleness
+		}
+		cleanMetrics := func(names []string) ([]string, error) {
+			var cleaned []string
+			for _, raw := range names {
+				name := strings.TrimSpace(raw)
+				if name == "" {
+					return nil, invalid("metric names cannot be empty")
+				}
+				if !slices.Contains(cleaned, name) {
+					cleaned = append(cleaned, name)
+				}
+			}
+			return cleaned, nil
+		}
+		if out.IncludeMetrics, err = cleanMetrics(step.IncludeMetrics); err != nil {
+			return nil, err
+		}
+		if out.ExcludeMetrics, err = cleanMetrics(step.ExcludeMetrics); err != nil {
+			return nil, err
+		}
+	case StepLogsToMetrics:
+		metricName := strings.TrimSpace(step.MetricName)
+		if !metricNamePattern.MatchString(metricName) {
+			return nil, invalid("enter a valid metric name such as log.error.count")
+		}
+		out.MetricName = metricName
+		out.Description = strings.TrimSpace(step.Description)
+		for _, raw := range step.GroupBy {
+			f, fErr := ParseField(signal, raw)
+			if fErr != nil {
+				return nil, fErr
+			}
+			if f.Place == placeTop || f.Place == placeBody {
+				return nil, invalid("%s cannot be used in groupBy; parse or copy it into an attribute first", f)
+			}
+			if !slices.Contains(out.groupByFields, f.Name) {
+				out.groupByFields = append(out.groupByFields, f.Name)
+			}
+		}
 	}
 	if slices.Contains([]string{StepSet, StepRename, StepRenameMetric}, step.Type) && len(out.fields) == 0 {
 		return nil, invalid("add a field")
@@ -583,7 +815,7 @@ func (s *compiledStep) compileSample(signal string) error {
 
 // readsBody tells whether the OTTL of the step needs bodyStatements.
 func (s *compiledStep) readsBody() bool {
-	return s.where.readsBody() || s.from.Place == placeBody ||
+	return s.where.readsBody() || s.dropWhere.readsBody() || s.from.Place == placeBody ||
 		slices.ContainsFunc(s.links, func(link traceLink) bool { return link.from.Place == placeBody }) ||
 		slices.ContainsFunc(s.fields, func(field compiledField) bool { return field.from.Place == placeBody }) ||
 		slices.ContainsFunc(s.rules, func(rule compiledSample) bool { return rule.where.readsBody() })
@@ -596,6 +828,12 @@ func (s *compiledStep) writes() []FieldRef {
 		return []FieldRef{{Place: placeTop, Name: "severity_text"}}
 	case StepRenameMetric:
 		return []FieldRef{{Place: placeTop, Name: "metric_name"}}
+	case StepDedup:
+		out := []FieldRef{{Place: placeAttribute, Name: s.dedupCountAttr}}
+		for _, f := range s.dedupExclude {
+			out = append(out, f)
+		}
+		return out
 	}
 	var out []FieldRef
 	for _, link := range s.links {

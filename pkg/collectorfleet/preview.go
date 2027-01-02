@@ -43,6 +43,13 @@ func (s *service) PreviewPipeline(ctx context.Context, orgID valuer.UUID, signal
 		resp.Error = failure
 		return resp, nil
 	}
+	if req.SnapshotID != "" {
+		data, err := s.loadSnapshotPreviewData(ctx, orgID, signal, req.SnapshotID, req.Search)
+		if err != nil {
+			return nil, err
+		}
+		return simulate(data, "")
+	}
 	if len(req.Samples) > 0 {
 		records := req.Samples[:min(len(req.Samples), collectorfleettypes.MaxPreviewSamples)]
 		return simulate(collectorfleettypes.PreviewData{Source: collectorfleettypes.SampleSourceProvided, Records: records}, "")

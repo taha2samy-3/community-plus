@@ -2,8 +2,11 @@ package collectorfleettypes
 
 import (
 	"crypto/sha3"
+	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
+	"io"
 	"regexp"
 	"slices"
 	"strconv"
@@ -21,9 +24,10 @@ const (
 	LogDataIBAN   = "iban"
 	LogDataSecret = "secret"
 
-	// Text that can be a JSON object. Parsing anything else would only log errors.
+	// Text that can be a JSON object or XML element. Parsing anything else would only log errors.
 	jsonObjectPattern = `^\s*\{`
 	keyValuePattern   = `^\s*[^\s=]+=`
+	xmlElementPattern = `^\s*<`
 
 	maskText = "****"
 )
@@ -31,6 +35,7 @@ const (
 var (
 	jsonObjectRe = regexp.MustCompile(jsonObjectPattern)
 	keyValueRe   = regexp.MustCompile(keyValuePattern)
+	xmlElementRe = regexp.MustCompile(xmlElementPattern)
 )
 
 // logSeverities are the first numbers of the OpenTelemetry severity ranges.
@@ -173,6 +178,16 @@ func (s *compiledStep) parse(text string) map[string]any {
 			}
 			flattenInto(read, prefix, named)
 		}
+	case ParseFormatCSV:
+		if named := parseCSVRowValues(text, s.CSVHeaders, s.csvDelim); len(named) > 0 {
+			flattenInto(read, prefix, named)
+		}
+	case ParseFormatXML:
+		if xmlElementRe.MatchString(text) {
+			if named, err := parseSimplifiedXMLMap(text); err == nil && len(named) > 0 {
+				flattenInto(read, prefix, named)
+			}
+		}
 	default:
 		match := s.re.FindStringSubmatch(text)
 		if match == nil {
@@ -257,4 +272,120 @@ func flattenInto(out map[string]any, prefix string, value any) {
 	default:
 		out[prefix] = value
 	}
+}
+
+func isEmptyAttributeValue(value any) bool {
+	switch v := value.(type) {
+	case nil:
+		return true
+	case string:
+		return len(v) == 0
+	case []any:
+		return len(v) == 0
+	case map[string]any:
+		return len(v) == 0
+	default:
+		return false
+	}
+}
+
+func parseCSVRowValues(text string, headers []string, delim rune) map[string]any {
+	trimmed := strings.Trim(text, "\r\n")
+	if trimmed == "" || len(headers) == 0 {
+		return nil
+	}
+	reader := csv.NewReader(strings.NewReader(trimmed))
+	reader.Comma = delim
+	reader.FieldsPerRecord = len(headers)
+	fields, err := reader.Read()
+	if err != nil || len(fields) != len(headers) {
+		return nil
+	}
+	if _, extraErr := reader.Read(); extraErr != io.EOF {
+		return nil
+	}
+	out := make(map[string]any, len(headers))
+	for i, h := range headers {
+		out[h] = fields[i]
+	}
+	return out
+}
+
+type xmlNode struct {
+	name     string
+	text     strings.Builder
+	children []*xmlNode
+}
+
+func parseSimplifiedXMLMap(raw string) (map[string]any, error) {
+	dec := xml.NewDecoder(strings.NewReader(raw))
+	root := &xmlNode{}
+	stack := []*xmlNode{root}
+	const maxDepth = 32
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			if len(stack) > maxDepth {
+				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "exceeded maximum XML nesting depth")
+			}
+			node := &xmlNode{name: t.Name.Local}
+			parent := stack[len(stack)-1]
+			parent.children = append(parent.children, node)
+			stack = append(stack, node)
+		case xml.EndElement:
+			if len(stack) <= 1 {
+				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "unexpected closing XML tag")
+			}
+			stack = stack[:len(stack)-1]
+		case xml.CharData:
+			if len(stack) > 1 {
+				stack[len(stack)-1].text.Write(t)
+			}
+		}
+	}
+	if len(stack) != 1 || len(root.children) == 0 {
+		return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "invalid XML document")
+	}
+	return xmlChildrenToMap(root), nil
+}
+
+func xmlChildrenToMap(parent *xmlNode) map[string]any {
+	counts := make(map[string]int, len(parent.children))
+	for _, child := range parent.children {
+		counts[child.name]++
+	}
+	out := make(map[string]any, len(counts))
+	for _, child := range parent.children {
+		if len(child.children) == 0 {
+			val := child.text.String()
+			if val == "" {
+				continue
+			}
+			if counts[child.name] > 1 {
+				existing, _ := out[child.name].([]any)
+				out[child.name] = append(existing, val)
+			} else {
+				out[child.name] = val
+			}
+			continue
+		}
+		nested := xmlChildrenToMap(child)
+		if len(nested) == 0 {
+			continue
+		}
+		if counts[child.name] > 1 {
+			existing, _ := out[child.name].([]any)
+			out[child.name] = append(existing, nested)
+		} else {
+			out[child.name] = nested
+		}
+	}
+	return out
 }
