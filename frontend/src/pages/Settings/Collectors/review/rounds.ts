@@ -22,8 +22,16 @@ export function describeRollout({
 	applied,
 	failed,
 	stopped,
+	paused,
+	aborted,
 }: ClusterRollout): string {
 	const done = `${applied} of ${total} collectors run them`;
+	if (aborted) {
+		return `${done}. Rollout aborted; waiting collectors will not receive this version.`;
+	}
+	if (paused) {
+		return `${done}. Rollout paused; resume when ready.`;
+	}
 	if (stopped) {
 		return `${done}. ${failed} could not start with them and went back to the last good ones, so the others did not get them.`;
 	}

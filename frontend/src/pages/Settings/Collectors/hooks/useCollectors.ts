@@ -15,6 +15,7 @@ import {
 	CollectorTelemetry,
 	getCluster,
 	getClusterChanges,
+	checkRestorePreflight,
 	getSourceStatus,
 	getTelemetry,
 	listClusters,
@@ -23,6 +24,7 @@ import {
 	listSecrets,
 	listSources,
 	PipelineSignal,
+	RestorePreflightResponse,
 	SourceStatusResponse,
 	SourceStatusWindow,
 } from 'api/collectors';
@@ -106,6 +108,17 @@ export function useClusterChanges(
 ): UseQueryResult<ClusterChanges> {
 	return useQuery([ROOT_KEY, 'clusters', id, 'changes', version], () =>
 		getClusterChanges(id, version),
+	);
+}
+
+export function useRestorePreflight(
+	clusterId: string,
+	version: number | undefined,
+): UseQueryResult<RestorePreflightResponse> {
+	return useQuery(
+		[ROOT_KEY, 'clusters', clusterId, 'versions', version, 'preflight'],
+		() => checkRestorePreflight(clusterId, version as number),
+		{ enabled: Boolean(version && version > 0) },
 	);
 }
 

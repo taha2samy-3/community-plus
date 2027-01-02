@@ -47,8 +47,11 @@ export interface FieldAction {
 	value: string;
 }
 
+export type TemplateCategory = 'hygiene' | 'k8s' | 'security' | 'parsing';
+
 export interface PipelineTemplate {
 	name: string;
 	description: string;
+	category?: TemplateCategory;
 	steps: PipelineStep[];
 }

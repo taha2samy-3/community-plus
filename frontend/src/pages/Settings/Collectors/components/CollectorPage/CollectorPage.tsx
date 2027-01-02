@@ -3,10 +3,12 @@ import { Trash2 } from '@signozhq/icons';
 import { Button } from '@signozhq/ui/button';
 import { Dialog } from '@signozhq/ui/dialog';
 import { Skeleton } from '@signozhq/ui/skeleton';
+import { toast } from '@signozhq/ui/toast';
 import { ToggleGroup } from '@signozhq/ui/toggle-group';
 import {
 	CollectorCluster,
 	deleteCollectorInstance,
+	restartCollector,
 	SourceStatusWindow,
 } from 'api/collectors';
 import CodeBlock from 'components/CodeBlock/CodeBlock';
@@ -25,7 +27,12 @@ import {
 	useTelemetry,
 } from '../../hooks/useCollectors';
 import { tabLink } from '../../links';
-import { formatCount, formatRelativeTime, getErrorMessage } from '../../utils';
+import {
+	formatCount,
+	formatLabels,
+	formatRelativeTime,
+	getErrorMessage,
+} from '../../utils';
 import ConfirmDialog from '../ConfirmDialog';
 import ErrorCallout from '../ErrorCallout';
 import PageHeader from '../PageHeader';
@@ -66,6 +73,7 @@ function CollectorPage({
 	const { mutateAsync: removeInstance } = useCollectorMutation(() =>
 		deleteCollectorInstance(cluster.id, uid),
 	);
+	const restart = useCollectorMutation(() => restartCollector(cluster.id, uid));
 	const collector = details?.collectors?.find(
 		({ instanceUid }) => instanceUid === uid,
 	);
@@ -99,6 +107,10 @@ function CollectorPage({
 	);
 	const { role, os, osDetails, arch, address, distribution, node, pod } =
 		collector.details;
+	const labelText =
+		collector.labels && Object.keys(collector.labels).length > 0
+			? formatLabels(collector.labels)
+			: undefined;
 	const facts: [string, string | undefined][] = [
 		['Cluster', cluster.name],
 		['Work', role && ROLE_TEXTS[role]],
@@ -113,10 +125,28 @@ function CollectorPage({
 		['Address', address],
 		['Node', node],
 		['Pod', pod],
+		['Labels', labelText],
+		[
+			'Missing components',
+			collector.missingComponents?.length
+				? collector.missingComponents.join(', ')
+				: undefined,
+		],
 		['First seen', formatRelativeTime(collector.firstSeenAt)],
 		['Last contact', formatRelativeTime(collector.lastSeenAt)],
 		['ID', collector.instanceUid],
 	];
+
+	const handleRestart = (): void => {
+		restart.mutate(undefined, {
+			onSuccess: () =>
+				toast.success(`Restart requested for ${collectorName(collector)}`),
+			onError: (err) =>
+				toast.danger(getErrorMessage(err, 'Could not send restart command.'), {
+					action: { label: 'Dismiss' },
+				}),
+		});
+	};
 
 	return (
 		<div className={shared.stack} data-testid="collector-page">
@@ -126,7 +156,20 @@ function CollectorPage({
 				title={collectorName(collector)}
 				actions={
 					<>
-						<StatusBadge status={describeCollector(collector)} />
+						<div className={shared.tagRow}>
+							<StatusBadge status={describeCollector(collector)} />
+							{collector.ephemeral && <span className={shared.tag}>Ephemeral</span>}
+							{collector.drifted && (
+								<span className={shared.tag} data-tone="warning">
+									Drifted
+								</span>
+							)}
+							{collector.incompatible && (
+								<span className={shared.tag} data-tone="warning">
+									Incompatible
+								</span>
+							)}
+						</div>
 						{collector.effectiveYaml && (
 							<Button
 								variant="ghost"
@@ -136,6 +179,18 @@ function CollectorPage({
 								testId="collector-effective-yaml"
 							>
 								View YAML
+							</Button>
+						)}
+						{isAdmin && collector.state === 'connected' && (
+							<Button
+								variant="outlined"
+								color="secondary"
+								size="sm"
+								loading={restart.isLoading}
+								onClick={handleRestart}
+								testId="collector-restart"
+							>
+								Restart
 							</Button>
 						)}
 						{isAdmin && collector.state === 'disconnected' && (
@@ -232,7 +287,7 @@ function CollectorPage({
 			{isRemoving && (
 				<ConfirmDialog
 					title={`Remove ${collectorName(collector)}`}
-					description="Removes this disconnected collector from the cluster list now instead of waiting 7 days. If it reconnects later, it will appear again."
+					description={`Removes this disconnected collector from the cluster list now instead of waiting ${collector.ephemeral ? '15 minutes' : '7 days'}. If it reconnects later, it will appear again.`}
 					confirmText="Remove collector"
 					onConfirm={async (): Promise<void> => {
 						await removeInstance(undefined);

@@ -181,19 +181,23 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 	}
 
 	details := collectorDetails(msg, session.address)
+	labels := collectorLabels(msg)
+	available := extractAvailableComponents(msg.GetAvailableComponents())
 	if details != nil {
 		session.setRole(collectorfleettypes.RoleVariant(details.Role, details.OS))
 	}
 	heartbeat := InstanceHeartbeat{
-		ClusterID:   session.cluster.ID,
-		InstanceUID: uid,
-		Version:     version,
-		HasVersion:  hasVersion,
-		State:       state,
-		LastError:   lastError,
-		HasHealth:   hasHealth,
-		Details:     details,
-		SeenAt:      s.now(),
+		ClusterID:           session.cluster.ID,
+		InstanceUID:         uid,
+		Version:             version,
+		HasVersion:          hasVersion,
+		State:               state,
+		LastError:           lastError,
+		HasHealth:           hasHealth,
+		Details:             details,
+		Labels:              labels,
+		AvailableComponents: available,
+		SeenAt:              s.now(),
 	}
 	if rcStatus := msg.GetRemoteConfigStatus(); rcStatus != nil && len(rcStatus.GetLastRemoteConfigHash()) > 0 {
 		if configState, ok := mapRemoteConfigStatus(rcStatus.GetStatus()); ok {
@@ -263,6 +267,11 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 		resp.Flags = uint64(protobufs.ServerToAgentFlags_ServerToAgentFlags_ReportFullState)
 		return resp
 	}
+	// Request AvailableComponents once when a collector advertises support and we have not stored them yet.
+	if msg.GetCapabilities()&uint64(protobufs.AgentCapabilities_AgentCapabilities_ReportsAvailableComponents) != 0 &&
+		len(available) == 0 && len(stored.AvailableComponents) == 0 {
+		resp.Flags |= uint64(protobufs.ServerToAgentFlags_ServerToAgentFlags_ReportAvailableComponents)
+	}
 
 	if !isReadOnly(msg) {
 		if err := s.offerConfig(ctx, session, uid, resp); err != nil {
@@ -325,7 +334,11 @@ func (s *service) refreshConfigVersionState(ctx context.Context, clusterID value
 		return err
 	}
 	now := s.now()
-	state := latest.RolloutState(instances, now, s.staleAfter)
+	var opts collectorfleettypes.RolloutOptions
+	if cluster, cErr := s.store.GetClusterByID(ctx, clusterID); cErr == nil && cluster != nil && cluster.RolloutOptions != nil {
+		opts = *cluster.RolloutOptions
+	}
+	state := latest.RolloutStateWithOptions(instances, now, s.staleAfter, opts)
 	if state == latest.State {
 		return nil
 	}
@@ -441,4 +454,59 @@ func collectorDetails(msg *protobufs.AgentToServer, address string) *collectorfl
 		Arch: values["host.arch"], Address: address, Distribution: values["service.name"], Node: values["k8s.node.name"], Pod: values["k8s.pod.name"],
 		ReadOnly: isReadOnly(msg),
 	}
+}
+
+const (
+	maxCollectorLabels     = 64
+	maxAvailableComponents = 500
+)
+
+func collectorLabels(msg *protobufs.AgentToServer) map[string]string {
+	description := msg.GetAgentDescription()
+	if description == nil {
+		return nil
+	}
+	out := map[string]string{}
+	for _, attribute := range slices.Concat(description.GetIdentifyingAttributes(), description.GetNonIdentifyingAttributes()) {
+		if len(out) >= maxCollectorLabels {
+			break
+		}
+		key := attribute.GetKey()
+		if key == "" {
+			continue
+		}
+		text := attribute.GetValue().GetStringValue()
+		out[key] = text[:min(len(text), maxDetailLength)]
+	}
+	return out
+}
+
+func extractAvailableComponents(msg *protobufs.AvailableComponents) []string {
+	if msg == nil || len(msg.GetComponents()) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	var walk func(prefix string, m map[string]*protobufs.ComponentDetails)
+	walk = func(prefix string, m map[string]*protobufs.ComponentDetails) {
+		for k, details := range m {
+			if len(seen) >= maxAvailableComponents {
+				return
+			}
+			key := k
+			if prefix != "" {
+				key = prefix + ":" + k
+			}
+			seen[key] = true
+			if details != nil && len(details.GetSubComponentMap()) > 0 {
+				walk(k, details.GetSubComponentMap())
+			}
+		}
+	}
+	walk("", msg.GetComponents())
+	out := make([]string, 0, len(seen))
+	for item := range seen {
+		out = append(out, item)
+	}
+	slices.Sort(out)
+	return out
 }

@@ -9,10 +9,18 @@ import { AppLink } from 'lib/router/AppLink';
 import { useCollectorMutation } from '../../hooks/useCollectors';
 import { addCollectorsLink } from '../../links';
 import { getErrorMessage } from '../../utils';
+import Choice from '../Choice';
 import ErrorCallout from '../ErrorCallout';
 import Text from '../Text';
 
 import styles from '../../Collectors.module.scss';
+
+const GRACE_OPTIONS = [
+	{ value: '0', label: 'Revoke immediately (0h)' },
+	{ value: '1', label: 'Keep old token valid for 1 hour' },
+	{ value: '24', label: 'Keep old token valid for 24 hours' },
+	{ value: '72', label: 'Keep old token valid for 72 hours' },
+];
 
 interface RotateTokenDialogProps {
 	cluster: CollectorCluster;
@@ -24,10 +32,13 @@ function RotateTokenDialog({
 	onClose,
 }: RotateTokenDialogProps): JSX.Element {
 	const [token, setToken] = useState<string | null>(null);
-	const rotate = useCollectorMutation(() => rotateClusterToken(cluster.id));
+	const [graceHours, setGraceHours] = useState('24');
+	const rotate = useCollectorMutation((hours: number) =>
+		rotateClusterToken(cluster.id, hours),
+	);
 
 	const handleRotate = (): void => {
-		rotate.mutate(undefined, {
+		rotate.mutate(Number(graceHours), {
 			onSuccess: (res) => setToken(res.token),
 		});
 	};
@@ -87,8 +98,10 @@ function RotateTokenDialog({
 				{token ? (
 					<>
 						<Text color="main">
-							Save this token now. It will not be shown again. Update the token on the
-							collectors of {cluster.name} so they reconnect.
+							Save this token now. It will not be shown again.{' '}
+							{Number(graceHours) > 0
+								? `The previous token remains accepted for ${graceHours}h while you update collectors in ${cluster.name}.`
+								: `Update the token on the collectors of ${cluster.name} so they reconnect.`}
 						</Text>
 						<CodeBlock code={token} language="bash" />
 						<AppLink
@@ -100,11 +113,25 @@ function RotateTokenDialog({
 						</AppLink>
 					</>
 				) : (
-					<Text>
-						This invalidates the current OpAMP token immediately and disconnects
-						active collectors in {cluster.name} until they are restarted with the new
-						token.
-					</Text>
+					<>
+						<Text>
+							Choose whether active collectors in {cluster.name} should keep connecting
+							with the current token during rollout of the new one.
+						</Text>
+						<Choice
+							label="Token overlap window"
+							items={GRACE_OPTIONS}
+							value={graceHours}
+							onChange={setGraceHours}
+							placeholder="Keep old token valid for 24 hours"
+							testId="rotate-token-grace"
+						/>
+						<Text>
+							{Number(graceHours) === 0
+								? 'The current OpAMP token will be revoked immediately and active collectors will disconnect until restarted.'
+								: `The current OpAMP token stays valid for ${graceHours} hour(s), letting you roll out the new token without disconnecting collectors.`}
+						</Text>
+					</>
 				)}
 			</div>
 		</Dialog>

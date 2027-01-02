@@ -51,7 +51,7 @@ func (s *service) GetTelemetry(ctx context.Context, orgID valuer.UUID, params co
 		Window: window, CheckedAt: now, Signals: []collectorfleettypes.SignalVolume{}, Sources: []collectorfleettypes.SourceVolume{},
 		Pipelines: []collectorfleettypes.PipelineVolume{}, Collectors: []collectorfleettypes.CollectorUsage{},
 	}
-	uids, err := s.telemetryCollectors(ctx, orgID, params, now.Add(-duration))
+	uids, clusterByUID, err := s.telemetryCollectors(ctx, orgID, params, now.Add(-duration))
 	if err != nil || len(uids) == 0 {
 		return out, err
 	}
@@ -124,26 +124,26 @@ func (s *service) GetTelemetry(ctx context.Context, orgID valuer.UUID, params co
 	}
 	addVolumes(out, values, sources)
 	addPipelineVolumes(out, values, pipelines)
-	addUsage(out, values, uids)
+	addUsage(out, values, uids, clusterByUID)
 	return out, nil
 }
 
 // telemetryCollectors leaves out collectors that stopped before the time range.
-func (s *service) telemetryCollectors(ctx context.Context, orgID valuer.UUID, params collectorfleettypes.TelemetryParams, since time.Time) ([]string, error) {
+func (s *service) telemetryCollectors(ctx context.Context, orgID valuer.UUID, params collectorfleettypes.TelemetryParams, since time.Time) ([]string, map[string]string, error) {
 	var clusterIDs []valuer.UUID
 	if params.Cluster != "" {
 		id, err := valuer.NewUUID(params.Cluster)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if _, err := s.store.GetCluster(ctx, orgID, id); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		clusterIDs = []valuer.UUID{id}
 	} else {
 		clusters, err := s.store.ListClusters(ctx, orgID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, cluster := range clusters {
 			clusterIDs = append(clusterIDs, cluster.ID)
@@ -151,15 +151,17 @@ func (s *service) telemetryCollectors(ctx context.Context, orgID valuer.UUID, pa
 	}
 	instances, err := s.store.ListInstancesByClusters(ctx, clusterIDs)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var uids []string
+	clusterByUID := map[string]string{}
 	for _, inst := range instances {
 		if len(uids) < maxTelemetryCollectors && inst.LastSeenAt.After(since) && (params.Collector == "" || params.Collector == inst.InstanceUID) {
 			uids = append(uids, inst.InstanceUID)
+			clusterByUID[inst.InstanceUID] = inst.ClusterID.StringValue()
 		}
 	}
-	return uids, nil
+	return uids, clusterByUID, nil
 }
 
 func telemetryValues(series []*qbtypes.TimeSeries, part string, withPoints bool) []telemetryValue {
@@ -288,9 +290,9 @@ func addPipelineVolumes(out *collectorfleettypes.CollectorTelemetry, values map[
 	}
 }
 
-func addUsage(out *collectorfleettypes.CollectorTelemetry, values map[string][]telemetryValue, uids []string) {
+func addUsage(out *collectorfleettypes.CollectorTelemetry, values map[string][]telemetryValue, uids []string, clusterByUID map[string]string) {
 	for _, uid := range uids {
-		usage := collectorfleettypes.CollectorUsage{InstanceUID: uid}
+		usage := collectorfleettypes.CollectorUsage{InstanceUID: uid, ClusterID: clusterByUID[uid]}
 		sum := func(key string, keep func(part string) bool) (total float64, points []collectorfleettypes.UsagePoint) {
 			for _, value := range values[key] {
 				if value.collector == uid && keep(value.part) {

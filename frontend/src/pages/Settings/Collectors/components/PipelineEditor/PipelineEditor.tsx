@@ -175,6 +175,7 @@ function PipelineEditor({
 						preview={whole}
 						window={window}
 						known={known}
+						isSnapshot={Boolean(snapshotId)}
 					/>
 					{drafts.length === 0 && (
 						<Templates signal={signal} onUse={handleTemplate} />

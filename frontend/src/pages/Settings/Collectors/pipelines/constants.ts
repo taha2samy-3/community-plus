@@ -272,21 +272,25 @@ export const TEMPLATES: Record<PipelineSignal, PipelineTemplate[]> = {
 		{
 			name: 'Read JSON logs',
 			description: 'Parse the text, then set the severity from its level.',
+			category: 'parsing',
 			steps: [STEP.parse.create(), STEP.severity.create()],
 		},
 		{
 			name: 'Link JSON logs to traces',
 			description: 'Parse the text, then use its trace_id and span_id.',
+			category: 'parsing',
 			steps: [STEP.parse.create(), STEP.trace.create()],
 		},
 		{
 			name: 'Hide personal data',
 			description: 'Mask emails, card numbers, passwords and tokens.',
+			category: 'security',
 			steps: [STEP.mask.create()],
 		},
 		{
 			name: 'Drop health checks and debug logs',
 			description: 'The two most common kinds of noise.',
+			category: 'hygiene',
 			steps: [
 				{
 					type: 'drop',
@@ -299,6 +303,7 @@ export const TEMPLATES: Record<PipelineSignal, PipelineTemplate[]> = {
 			name: 'ClickHouse Log Hygiene',
 			description:
 				'Parse JSON, drop DEBUG/TRACE outside dev, mask PII, remove noisy IDs, set defaults and deduplicate (30s).',
+			category: 'hygiene',
 			steps: [
 				STEP.parse.create(),
 				{
@@ -336,6 +341,7 @@ export const TEMPLATES: Record<PipelineSignal, PipelineTemplate[]> = {
 			name: 'Kubernetes Events Hygiene',
 			description:
 				'Drop routine Normal events, strip event and object UIDs, map Normal/Warning to severity and deduplicate warnings (60s).',
+			category: 'k8s',
 			steps: [
 				{
 					type: 'drop',
@@ -369,6 +375,7 @@ export const TEMPLATES: Record<PipelineSignal, PipelineTemplate[]> = {
 			name: 'Security & Audit Log Hygiene',
 			description:
 				'Keep auth and intrusion events, hash PII for forensic correlation, tag auth failures and deduplicate alert storms (60s).',
+			category: 'security',
 			steps: [
 				STEP.parse.create(),
 				{
@@ -411,11 +418,13 @@ export const TEMPLATES: Record<PipelineSignal, PipelineTemplate[]> = {
 		{
 			name: 'Keep what matters',
 			description: 'All errors and slow traces, and 10% of the others.',
+			category: 'hygiene',
 			steps: [TRACE_SAMPLE.create()],
 		},
 		{
 			name: 'Drop health checks',
 			description: 'Spans of probes from Kubernetes and load balancers.',
+			category: 'hygiene',
 			steps: [
 				{
 					type: 'drop',
@@ -426,6 +435,7 @@ export const TEMPLATES: Record<PipelineSignal, PipelineTemplate[]> = {
 		{
 			name: 'Hide personal data',
 			description: 'Mask emails, card numbers, passwords and tokens.',
+			category: 'security',
 			steps: [STEP.mask.create()],
 		},
 	],
@@ -433,6 +443,7 @@ export const TEMPLATES: Record<PipelineSignal, PipelineTemplate[]> = {
 		{
 			name: 'Fewer series',
 			description: 'Remove a label with many values, and add the series up.',
+			category: 'hygiene',
 			steps: [
 				{ type: 'remove', fields: [{ from: 'container_id' }], combine: 'sum' },
 			],
@@ -440,6 +451,7 @@ export const TEMPLATES: Record<PipelineSignal, PipelineTemplate[]> = {
 		{
 			name: 'Drop metrics about the exporters',
 			description: 'Most dashboards never read go_, process_ and promhttp_.',
+			category: 'hygiene',
 			steps: [
 				{
 					type: 'drop',

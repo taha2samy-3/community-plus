@@ -80,7 +80,7 @@ func TestGetTelemetry(t *testing.T) {
 		{Name: "Apps", Kind: "otlp", Signal: "traces", Received: 30},
 	}, got.Sources)
 	assert.Equal(t, []collectorfleettypes.PipelineVolume{{ID: id, Dropped: 30, Steps: []collectorfleettypes.StepVolume{{Step: 1, Dropped: 30}}}}, got.Pipelines)
-	assert.Equal(t, []collectorfleettypes.CollectorUsage{{InstanceUID: "one", CPU: 0.25, QueueCapacity: 1000, Received: 180, Sent: 150}}, got.Collectors)
+	assert.Equal(t, []collectorfleettypes.CollectorUsage{{InstanceUID: "one", ClusterID: cluster.ID.StringValue(), CPU: 0.25, QueueCapacity: 1000, Received: 180, Sent: 150}}, got.Collectors)
 
 	_, err = svc.GetTelemetry(ctx, other, collectorfleettypes.TelemetryParams{Cluster: cluster.ID.StringValue()})
 	require.Error(t, err, "another organization")

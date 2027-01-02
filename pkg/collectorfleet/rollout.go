@@ -81,13 +81,30 @@ func (s *service) takeTurn(ctx context.Context, clusterID valuer.UUID, uid strin
 			taken++
 		}
 	}
+	cluster, err := s.store.GetClusterByID(ctx, clusterID)
+	if err != nil && !errors.Ast(err, errors.TypeNotFound) {
+		return nil, self, err
+	}
+	var opts collectorfleettypes.RolloutOptions
+	if cluster != nil && cluster.RolloutOptions != nil {
+		opts = *cluster.RolloutOptions
+	}
 	// Its report was not stored, so its role is not known.
 	if self.InstanceUID == "" {
 		return nil, self, nil
 	}
-	rollout := latest.Rollout(instances, now, s.staleAfter)
-	if rollout.Failed == 0 && taken < collectorfleettypes.RoundSize(rollout.Applied) {
-		s.offers.set(lostReportKey{clusterID, uid}, latest.DeliveryHash(self.RoleVariant()), now)
+	variant := self.RoleVariant()
+	latestHash := latest.DeliveryHash(variant)
+	required := collectorfleettypes.RequiredComponents(latest.Config(variant))
+	if len(collectorfleettypes.MissingComponents(required, self.AvailableComponents)) > 0 {
+		// Never push a config to a collector missing required OTel components.
+		return nil, self, nil
+	}
+	inActiveStage := len(opts.Stages) == 0 || collectorfleettypes.StageIndexForInstance(opts.Stages, self) <= latest.CurrentStage
+	rollout := latest.RolloutWithOptions(instances, now, s.staleAfter, opts)
+	canRollout := !rollout.Paused && !rollout.Aborted && !rollout.ExceededMaxErrors() && inActiveStage
+	if canRollout && taken < collectorfleettypes.RoundSize(rollout.Applied) {
+		s.offers.set(lostReportKey{clusterID, uid}, latestHash, now)
 		return latest, self, nil
 	}
 	if self.ConfigHash != "" {

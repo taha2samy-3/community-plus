@@ -8,8 +8,15 @@ import type {
 	SourceStatusWindow,
 } from 'api/collectors';
 import { useSafeNavigate } from 'hooks/useSafeNavigate';
+import { AppLink } from 'lib/router/AppLink';
 
 import { STATUS_WINDOWS } from '../../constants';
+import {
+	buildReadyFleetAlerts,
+	describeHealth,
+	summarizeClusterTelemetry,
+	worstClusterHealth,
+} from '../../fleet/health';
 import { usePipelines, useTelemetry } from '../../hooks/useCollectors';
 import { addCollectorsLink, reviewLink, tabLink } from '../../links';
 import { getErrorMessage } from '../../utils';
@@ -20,7 +27,6 @@ import StatusBadge from '../StatusBadge';
 import Text from '../Text';
 import OverviewPipelines from './OverviewPipelines';
 import SignalFlow from './SignalFlow';
-import { AppLink } from 'lib/router/AppLink';
 
 import shared from '../../Collectors.module.scss';
 import styles from './OverviewTab.module.scss';
@@ -49,59 +55,66 @@ function OverviewTab({ clusters, isAdmin }: OverviewTabProps): JSX.Element {
 		() => [...(logs ?? []), ...(traces ?? []), ...(metrics ?? [])],
 		[logs, traces, metrics],
 	);
+	const readyAlerts = useMemo(() => buildReadyFleetAlerts(), []);
+
+	const visibleClusters = useMemo(() => {
+		if (!clusters) {
+			return [];
+		}
+		return clusterId === ALL
+			? clusters
+			: clusters.filter((item) => item.id === clusterId);
+	}, [clusters, clusterId]);
+
 	const fleetHealth = useMemo(() => {
-		if (!clusters || clusters.length === 0) {
+		if (visibleClusters.length === 0) {
 			return null;
 		}
-		const totalCollectors = clusters.reduce(
+		const totalCollectors = visibleClusters.reduce(
 			(sum, item) => sum + item.collectorCount,
 			0,
 		);
-		const connectedCollectors = clusters.reduce(
+		const connectedCollectors = visibleClusters.reduce(
 			(sum, item) => sum + item.connectedCount,
 			0,
 		);
-		const disconnectedCollectors = Math.max(
-			0,
-			totalCollectors - connectedCollectors,
-		);
-		const failedRollouts = clusters.filter(
+		const failedRollouts = visibleClusters.filter(
 			({ configState }) => configState === 'failed',
 		);
 		const queuePressured = (telemetry?.collectors ?? []).filter(
 			({ queueBytes, queueCapacity }) =>
-				queueCapacity > 0 && queueBytes / queueCapacity >= 0.8,
+				queueCapacity > 0 && queueBytes / queueCapacity >= 0.9,
 		).length;
 		const failedExports = (telemetry?.signals ?? []).reduce(
 			(sum, item) => sum + item.failed,
 			0,
 		);
 
-		let tone: 'success' | 'warning' | 'danger' = 'success';
-		let label = 'Healthy';
-		if (
-			failedRollouts.length > 0 ||
-			(totalCollectors > 0 && connectedCollectors === 0) ||
-			failedExports > 0
-		) {
-			tone = 'danger';
-			label = 'Action needed';
-		} else if (disconnectedCollectors > 0 || queuePressured > 0) {
-			tone = 'warning';
-			label = 'Degraded';
-		}
+		const overallState = worstClusterHealth(visibleClusters);
+		const fallbackBadge = describeHealth({
+			state:
+				overallState !== 'unknown'
+					? overallState
+					: failedRollouts.length > 0 || failedExports > 0
+						? 'error'
+						: queuePressured > 0
+							? 'warning'
+							: totalCollectors > 0 && connectedCollectors > 0
+								? 'healthy'
+								: 'unknown',
+			destinationState: 'unknown',
+			reasons: [],
+		});
 
 		return {
-			tone,
-			label,
+			badge: fallbackBadge,
 			totalCollectors,
 			connectedCollectors,
-			disconnectedCollectors,
 			failedRollouts,
 			queuePressured,
 			failedExports,
 		};
-	}, [clusters, telemetry]);
+	}, [visibleClusters, telemetry]);
 
 	if (!clusters) {
 		return (
@@ -139,10 +152,7 @@ function OverviewTab({ clusters, isAdmin }: OverviewTabProps): JSX.Element {
 			{fleetHealth && (
 				<div className={shared.healthStrip} data-testid="fleet-health-strip">
 					<div className={shared.healthItems}>
-						<StatusBadge
-							status={{ label: fleetHealth.label, color: fleetHealth.tone }}
-							testId="fleet-health-badge"
-						/>
+						<StatusBadge status={fleetHealth.badge} testId="fleet-health-badge" />
 						<Text>
 							{`${fleetHealth.connectedCollectors}/${fleetHealth.totalCollectors} collectors connected`}
 						</Text>
@@ -157,7 +167,7 @@ function OverviewTab({ clusters, isAdmin }: OverviewTabProps): JSX.Element {
 						)}
 						{fleetHealth.queuePressured > 0 && (
 							<Text color="danger">
-								{`${fleetHealth.queuePressured} collector queue ≥80% full`}
+								{`${fleetHealth.queuePressured} collector queue >=90% full`}
 							</Text>
 						)}
 						{fleetHealth.failedExports > 0 && (
@@ -171,6 +181,52 @@ function OverviewTab({ clusters, isAdmin }: OverviewTabProps): JSX.Element {
 					</AppLink>
 				</div>
 			)}
+
+			{visibleClusters.length > 0 && (
+				<div className={shared.healthGrid} data-testid="cluster-health-grid">
+					{visibleClusters.map((cluster) => {
+						const summary = summarizeClusterTelemetry(
+							cluster.id,
+							telemetry?.collectors ?? [],
+							cluster.health,
+						);
+						const reasonText = (cluster.health?.reasons ?? [])
+							.map((r) => r.message)
+							.join(' ');
+						return (
+							<div
+								key={cluster.id}
+								className={shared.healthCard}
+								data-testid={`health-card-${cluster.name}`}
+							>
+								<div className={shared.healthCardHead}>
+									<Text strong color="main">
+										{cluster.name}
+									</Text>
+									<StatusBadge
+										status={describeHealth(cluster.health)}
+										title={reasonText || undefined}
+										testId={`health-badge-${cluster.name}`}
+									/>
+								</div>
+								<Text>
+									{`${cluster.connectedCount}/${cluster.collectorCount} connected`}
+									{summary.dropRatePercent !== null
+										? ` · ${summary.dropRatePercent}% dropped`
+										: ''}
+									{summary.queuePeakPercent !== null
+										? ` · queue ${summary.queuePeakPercent}%`
+										: ''}
+								</Text>
+								{cluster.health?.reasons && cluster.health.reasons.length > 0 && (
+									<Text>{cluster.health.reasons[0].message}</Text>
+								)}
+							</div>
+						);
+					})}
+				</div>
+			)}
+
 			<div className={shared.actions}>
 				{clusters.length > 1 && (
 					<div className={shared.picker}>
@@ -226,6 +282,29 @@ function OverviewTab({ clusters, isAdmin }: OverviewTabProps): JSX.Element {
 			{pipelines.length > 0 && (
 				<OverviewPipelines pipelines={pipelines} telemetry={telemetry} />
 			)}
+
+			<section className={shared.section} data-testid="ready-fleet-alerts">
+				<h2 className={shared.heading}>Ready fleet alerts</h2>
+				<div className={shared.readyAlerts}>
+					{readyAlerts.map((alert) => (
+						<div key={alert.id} className={shared.readyAlertItem}>
+							<div className={shared.lines}>
+								<Text strong color="main">
+									{alert.title}
+								</Text>
+								<Text>{alert.description}</Text>
+							</div>
+							<AppLink
+								to={alert.href}
+								className={shared.link}
+								data-testid={`ready-alert-${alert.id}`}
+							>
+								Create alert rule
+							</AppLink>
+						</div>
+					))}
+				</div>
+			</section>
 		</section>
 	);
 }
