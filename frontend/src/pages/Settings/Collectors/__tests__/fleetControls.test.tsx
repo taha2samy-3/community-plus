@@ -247,7 +247,10 @@ describe('PR D fleet health, rollouts, query syntax, and OpAMP controls', () => 
 		expect(
 			await screen.findByTestId('restore-preflight-warning'),
 		).toHaveTextContent('prom-token');
-		expect(screen.getByTestId('restore-version')).toBeDisabled();
+		expect(screen.getByTestId('restore-version')).toHaveAttribute(
+			'aria-disabled',
+			'true',
+		);
 
 		const stagedCluster: collectorsApi.CollectorCluster = {
 			...cluster,
@@ -322,9 +325,9 @@ describe('PR D fleet health, rollouts, query syntax, and OpAMP controls', () => 
 		);
 
 		await user.click(screen.getByTestId('rollout-add-stage'));
-		await user.type(screen.getByTestId('rollout-stage-name-0'), 'canary');
-		await user.type(screen.getByTestId('rollout-stage-key-0'), 'tier');
-		await user.type(screen.getByTestId('rollout-stage-value-0'), 'canary');
+		await user.type(screen.getByTestId('rollout-stage-name-0-field'), 'canary');
+		await user.type(screen.getByTestId('rollout-stage-key-0-field'), 'tier');
+		await user.type(screen.getByTestId('rollout-stage-value-0-field'), 'canary');
 		await user.click(screen.getByRole('button', { name: 'Save' }));
 
 		await waitFor(() =>
@@ -372,7 +375,7 @@ describe('PR D fleet health, rollouts, query syntax, and OpAMP controls', () => 
 				onClose={jest.fn()}
 			/>,
 		);
-		const maxErrorsInput = screen.getByTestId('rollout-max-errors');
+		const maxErrorsInput = screen.getByTestId('rollout-max-errors-field');
 		await user.clear(maxErrorsInput);
 		await user.type(maxErrorsInput, '2');
 		await user.click(screen.getByRole('button', { name: 'Save' }));
