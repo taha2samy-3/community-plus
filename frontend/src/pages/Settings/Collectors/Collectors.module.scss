@@ -457,10 +457,7 @@
 
 .stageDraftRow {
 	display: grid;
-	grid-template-columns: minmax(120px, 1fr) minmax(120px, 1fr) minmax(
-			120px,
-			1fr
-		) auto;
+	grid-template-columns: minmax(140px, 1fr) minmax(140px, 1fr) auto;
 	gap: var(--spacing-3);
 	align-items: center;
 

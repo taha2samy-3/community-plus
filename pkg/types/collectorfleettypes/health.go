@@ -99,37 +99,64 @@ func ComputeClusterHealth(
 		return out
 	}
 
-	// Destination health (last hour).
-	if telemetry != nil && telemetry.HasData && (telemetry.Sent+telemetry.Failed) > 0 {
+	// Destination health (last hour). Evaluate queue saturation independently of sent/failed counts.
+	if telemetry != nil && telemetry.HasData {
 		total := telemetry.Sent + telemetry.Failed
-		dropPct := math.Round((telemetry.Failed/total)*1000) / 10
 		queuePct := math.Round(telemetry.QueuePeakPercent*10) / 10
-		out.DropRatePercent = dropPct
 		out.QueuePeakPercent = queuePct
-		switch {
-		case dropPct >= 1.0 || queuePct >= 100.0:
-			out.DestinationState = HealthError
-			out.Reasons = append(out.Reasons, HealthReason{
-				Component: "destination",
-				State:     HealthError,
-				Message:   fmt.Sprintf("SigNoz exporter dropped %.1f%% of data (queue peak %.0f%%).", dropPct, queuePct),
-			})
-		case dropPct > 0 || queuePct >= 90.0:
-			out.DestinationState = HealthWarning
-			out.Reasons = append(out.Reasons, HealthReason{
-				Component: "destination",
-				State:     HealthWarning,
-				Message:   fmt.Sprintf("SigNoz exporter dropped %.1f%% of data (queue peak %.0f%%).", dropPct, queuePct),
-			})
-		default:
-			out.DestinationState = HealthHealthy
-			out.Reasons = append(out.Reasons, HealthReason{
-				Component: "destination",
-				State:     HealthHealthy,
-				Message:   fmt.Sprintf("Delivering normally (queue peak %.0f%%).", queuePct),
-			})
+		if total > 0 {
+			dropPct := math.Round((telemetry.Failed/total)*1000) / 10
+			out.DropRatePercent = dropPct
+			switch {
+			case dropPct >= 1.0 || queuePct >= 100.0:
+				out.DestinationState = HealthError
+				out.Reasons = append(out.Reasons, HealthReason{
+					Component: "destination",
+					State:     HealthError,
+					Message:   fmt.Sprintf("SigNoz exporter dropped %.1f%% of data (queue peak %.0f%%).", dropPct, queuePct),
+				})
+			case dropPct > 0 || queuePct >= 90.0:
+				out.DestinationState = HealthWarning
+				out.Reasons = append(out.Reasons, HealthReason{
+					Component: "destination",
+					State:     HealthWarning,
+					Message:   fmt.Sprintf("SigNoz exporter dropped %.1f%% of data (queue peak %.0f%%).", dropPct, queuePct),
+				})
+			default:
+				out.DestinationState = HealthHealthy
+				out.Reasons = append(out.Reasons, HealthReason{
+					Component: "destination",
+					State:     HealthHealthy,
+					Message:   fmt.Sprintf("Delivering normally (queue peak %.0f%%).", queuePct),
+				})
+			}
+			out.State = raiseHealth(out.State, out.DestinationState)
+		} else {
+			switch {
+			case queuePct >= 100.0:
+				out.DestinationState = HealthError
+				out.Reasons = append(out.Reasons, HealthReason{
+					Component: "destination",
+					State:     HealthError,
+					Message:   fmt.Sprintf("SigNoz exporter queue is full (queue peak %.0f%%) with no data delivered.", queuePct),
+				})
+				out.State = raiseHealth(out.State, out.DestinationState)
+			case queuePct >= 90.0:
+				out.DestinationState = HealthWarning
+				out.Reasons = append(out.Reasons, HealthReason{
+					Component: "destination",
+					State:     HealthWarning,
+					Message:   fmt.Sprintf("SigNoz exporter queue is saturated (queue peak %.0f%%) with no data delivered.", queuePct),
+				})
+				out.State = raiseHealth(out.State, out.DestinationState)
+			default:
+				out.Reasons = append(out.Reasons, HealthReason{
+					Component: "destination",
+					State:     HealthUnknown,
+					Message:   "No exporter telemetry reported in the last hour.",
+				})
+			}
 		}
-		out.State = raiseHealth(out.State, out.DestinationState)
 	} else if telemetry != nil && !telemetry.HasData {
 		out.Reasons = append(out.Reasons, HealthReason{
 			Component: "destination",

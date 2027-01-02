@@ -39,6 +39,7 @@ func (migration *addCollectorFleetControls) Up(ctx context.Context, db *bun.DB) 
 		{"collector_config_version", "rollout_aborted", sqlschema.DataTypeBoolean},
 		{"collector_config_version", "current_stage", sqlschema.DataTypeInteger},
 		{"collector_instance", "available_components", sqlschema.DataTypeText},
+		{"collector_instance", "available_components_hash", sqlschema.DataTypeText},
 		{"collector_instance", "labels", sqlschema.DataTypeText},
 		{"collector_instance", "ephemeral", sqlschema.DataTypeBoolean},
 	}

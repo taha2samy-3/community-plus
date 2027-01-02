@@ -105,6 +105,7 @@ type service struct {
 
 	mu          sync.RWMutex
 	connections map[string]map[opampTypes.Connection]*liveOpAMPConn // clusterID -> conn -> entry
+	graceTimers map[string]*time.Timer                              // clusterID -> pending grace disconnect timer
 
 	rolloutMu sync.Mutex
 	// offers holds what was sent to collectors that did not answer yet.
@@ -138,6 +139,7 @@ func NewService(store Store, logger opampCommon.Logger) Service {
 		now:         func() time.Time { return time.Now().UTC() },
 		staleAfter:  collectorfleettypes.DefaultStaleAfter,
 		connections: make(map[string]map[opampTypes.Connection]*liveOpAMPConn),
+		graceTimers: make(map[string]*time.Timer),
 		logger:      logger,
 	}
 }
@@ -201,13 +203,16 @@ func (s *service) ListClusters(ctx context.Context, orgID valuer.UUID) ([]collec
 		return []collectorfleettypes.GettableCluster{}, nil
 	}
 	ids := make([]valuer.UUID, len(clusters))
+	now := s.now()
 	for i, c := range clusters {
 		ids[i] = c.ID
+		_ = s.store.DeleteExpiredEphemeralInstances(ctx, c.ID, now, s.staleAfter)
 	}
 	instances, err := s.store.ListInstancesByClusters(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
+	healthTelemetry := s.clusterHealthTelemetry(ctx, orgID, instances)
 	byCluster := make(map[string][]collectorfleettypes.CollectorInstance, len(clusters))
 	for _, inst := range instances {
 		key := inst.ClusterID.StringValue()
@@ -216,7 +221,7 @@ func (s *service) ListClusters(ctx context.Context, orgID valuer.UUID) ([]collec
 	out := make([]collectorfleettypes.GettableCluster, len(clusters))
 	for i, c := range clusters {
 		out[i] = s.buildClusterView(c, byCluster[c.ID.StringValue()], false)
-		if err := s.addConfigStatus(ctx, c, byCluster[c.ID.StringValue()], &out[i]); err != nil {
+		if err := s.addConfigStatusWithTelemetry(ctx, c, byCluster[c.ID.StringValue()], &out[i], healthTelemetry[c.ID.StringValue()]); err != nil {
 			return nil, err
 		}
 	}
@@ -228,12 +233,14 @@ func (s *service) GetCluster(ctx context.Context, orgID, id valuer.UUID) (*colle
 	if err != nil {
 		return nil, err
 	}
+	_ = s.store.DeleteExpiredEphemeralInstances(ctx, id, s.now(), s.staleAfter)
 	instances, err := s.store.ListInstancesByCluster(ctx, id)
 	if err != nil {
 		return nil, err
 	}
+	healthTelemetry := s.clusterHealthTelemetry(ctx, orgID, instances)
 	view := s.buildClusterView(*cluster, instances, true)
-	if err := s.addConfigStatus(ctx, *cluster, instances, &view); err != nil {
+	if err := s.addConfigStatusWithTelemetry(ctx, *cluster, instances, &view, healthTelemetry[id.StringValue()]); err != nil {
 		return nil, err
 	}
 	return &view, nil
@@ -331,7 +338,10 @@ func (s *service) RotateClusterTokenWithGrace(ctx context.Context, orgID, id val
 	cluster.PrevTokenHash = prevHash
 	cluster.PrevTokenExpiresAt = prevExpiresAt
 	if grace == 0 {
+		s.cancelGraceTimer(id)
 		s.disconnectCluster(id, true)
+	} else {
+		s.scheduleGraceDisconnect(id, prevHash, grace)
 	}
 	instances, err := s.store.ListInstancesByCluster(ctx, id)
 	if err != nil {
@@ -499,6 +509,10 @@ func (s *service) buildClusterView(cluster collectorfleettypes.CollectorCluster,
 
 // addConfigStatus fills in what the collectors of a cluster were last told to run.
 func (s *service) addConfigStatus(ctx context.Context, cluster collectorfleettypes.CollectorCluster, instances []collectorfleettypes.CollectorInstance, view *collectorfleettypes.GettableCluster) error {
+	return s.addConfigStatusWithTelemetry(ctx, cluster, instances, view, nil)
+}
+
+func (s *service) addConfigStatusWithTelemetry(ctx context.Context, cluster collectorfleettypes.CollectorCluster, instances []collectorfleettypes.CollectorInstance, view *collectorfleettypes.GettableCluster, tel *collectorfleettypes.HealthTelemetryInput) error {
 	sources, err := s.store.ListEnabledSourcesForCluster(ctx, cluster.ID)
 	if err != nil {
 		return err
@@ -511,7 +525,7 @@ func (s *service) addConfigStatus(ctx context.Context, cluster collectorfleettyp
 		}
 		view.UnappliedChanges = true
 		health := collectorfleettypes.ComputeClusterHealth(
-			view.CollectorCount, view.ConnectedCount, "", true, nil, 0, view.HealthOptions, nil,
+			view.CollectorCount, view.ConnectedCount, "", true, nil, 0, view.HealthOptions, tel,
 		)
 		view.Health = &health
 		return nil
@@ -546,12 +560,18 @@ func (s *service) addConfigStatus(ctx context.Context, cluster collectorfleettyp
 	}
 
 	health := collectorfleettypes.ComputeClusterHealth(
-		view.CollectorCount, view.ConnectedCount, view.ConfigState, view.UnappliedChanges, view.Rollout, incompatibleCount, view.HealthOptions, nil,
+		view.CollectorCount, view.ConnectedCount, view.ConfigState, view.UnappliedChanges, view.Rollout, incompatibleCount, view.HealthOptions, tel,
 	)
 	view.Health = &health
 
 	if len(view.Collectors) == 0 {
 		return nil
+	}
+	var latestApplied *collectorfleettypes.CollectorConfigVersion
+	if rollout.Paused || rollout.Aborted {
+		if ver, aErr := s.store.GetLatestAppliedConfigVersion(ctx, cluster.ID); aErr == nil {
+			latestApplied = ver
+		}
 	}
 	versions, err := s.store.ListConfigVersions(ctx, cluster.ID)
 	if err != nil {
@@ -571,9 +591,13 @@ func (s *service) addConfigStatus(ctx context.Context, cluster collectorfleettyp
 		}
 		variant := collectorfleettypes.RoleVariant(col.Details.Role, col.Details.OS)
 		if col.State != collectorfleettypes.StateDisconnected && !col.Details.ReadOnly && !col.Incompatible &&
-			col.ConfigHash != "" && col.ConfigHash != latest.DeliveryHash(variant) &&
-			(view.ConfigState == collectorfleettypes.VersionStateApplied || rollout.Paused || rollout.Aborted || rollout.Stopped) {
-			col.Drifted = true
+			col.ConfigHash != "" && col.ConfigHash != latest.DeliveryHash(variant) {
+			switch {
+			case view.ConfigState == collectorfleettypes.VersionStateApplied:
+				col.Drifted = true
+			case (rollout.Paused || rollout.Aborted) && (latestApplied == nil || col.ConfigHash != latestApplied.DeliveryHash(variant)):
+				col.Drifted = true
+			}
 		}
 		verNum := numbers[col.ConfigHash]
 		col.ConfigVersion = verNum
@@ -946,9 +970,50 @@ func (s *service) untrackConnection(clusterID string, conn opampTypes.Connection
 	return entry.instanceUID, closedAt, entry.instanceUID != ""
 }
 
+func (s *service) cancelGraceTimer(clusterID valuer.UUID) {
+	key := clusterID.StringValue()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if timer, ok := s.graceTimers[key]; ok {
+		timer.Stop()
+		delete(s.graceTimers, key)
+	}
+}
+
+func (s *service) scheduleGraceDisconnect(clusterID valuer.UUID, prevHash string, grace time.Duration) {
+	key := clusterID.StringValue()
+	s.mu.Lock()
+	if timer, ok := s.graceTimers[key]; ok {
+		timer.Stop()
+	}
+	s.graceTimers[key] = time.AfterFunc(grace, func() {
+		s.mu.Lock()
+		delete(s.graceTimers, key)
+		var toClose []*liveOpAMPConn
+		for _, entry := range s.connections[key] {
+			if entry.session != nil && entry.session.tokenHash == prevHash {
+				toClose = append(toClose, entry)
+			}
+		}
+		s.mu.Unlock()
+		now := s.now()
+		for _, entry := range toClose {
+			_ = entry.conn.Disconnect()
+			if entry.instanceUID != "" {
+				_ = s.store.MarkInstanceDisconnected(context.Background(), clusterID, entry.instanceUID, now)
+			}
+		}
+	})
+	s.mu.Unlock()
+}
+
 func (s *service) disconnectCluster(clusterID valuer.UUID, markDisconnected bool) {
 	key := clusterID.StringValue()
 	s.mu.Lock()
+	if timer, ok := s.graceTimers[key]; ok {
+		timer.Stop()
+		delete(s.graceTimers, key)
+	}
 	bucket := s.connections[key]
 	delete(s.connections, key)
 	s.mu.Unlock()

@@ -215,21 +215,32 @@ func MissingComponents(required, available []string) []string {
 	var missing []string
 	for _, req := range required {
 		section, kind, _ := strings.Cut(req, ":")
-		// Accept exact match ("processors:log_dedup") OR canonical OTel module/type match scoped to section.
+		sec := strings.ToLower(section)
 		bare := strings.ToLower(kind)
 		compact := strings.ReplaceAll(bare, "_", "")
-		if have[strings.ToLower(req)] {
+		if have[sec+":"+bare] || have[sec+":"+compact] {
 			continue
 		}
-		singular := strings.TrimSuffix(strings.ToLower(section), "s")
+		singular := strings.TrimSuffix(sec, "s")
 		found := false
 		for entry := range have {
-			if strings.HasPrefix(entry, strings.ToLower(section)+":") && (entry == strings.ToLower(section)+":"+bare || entry == strings.ToLower(section)+":"+compact) {
-				found = true
-				break
+			// Require section-scoped match so e.g. receivers:otlp never satisfies exporters:otlp.
+			if strings.HasPrefix(entry, sec+":") {
+				rest := strings.TrimPrefix(entry, sec+":")
+				if rest == bare || rest == compact || strings.HasPrefix(rest, bare+"/") || strings.HasPrefix(rest, compact+"/") ||
+					strings.Contains(rest, "/"+singular+"/"+bare) || strings.Contains(rest, "/"+singular+"/"+compact) {
+					found = true
+					break
+				}
+				continue
 			}
-			if (strings.Contains(entry, "/"+singular+"/") || !strings.Contains(entry, "/")) &&
-				(strings.Contains(entry, "/"+compact) || strings.Contains(entry, "/"+bare) || entry == bare || entry == compact) {
+			if strings.Contains(entry, "/"+singular+"/") &&
+				(strings.HasSuffix(entry, "/"+compact) || strings.HasSuffix(entry, "/"+bare) ||
+					strings.HasSuffix(entry, "/"+compact+singular) || strings.HasSuffix(entry, "/"+bare+singular) ||
+					strings.Contains(entry, "/"+compact+"/") || strings.Contains(entry, "/"+bare+"/") ||
+					strings.Contains(entry, "/"+compact+singular+"/") || strings.Contains(entry, "/"+bare+singular+"/") ||
+					strings.Contains(entry, "/"+compact+"@") || strings.Contains(entry, "/"+bare+"@") ||
+					strings.Contains(entry, "/"+compact+singular+"@") || strings.Contains(entry, "/"+bare+singular+"@")) {
 				found = true
 				break
 			}

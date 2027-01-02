@@ -9,6 +9,7 @@ export interface QueryFilterToken {
 export interface ParsedFleetQuery {
 	tokens: QueryFilterToken[];
 	terms: string[];
+	excludedTerms: string[];
 }
 
 export interface LabelSuggestions {
@@ -30,10 +31,11 @@ const KNOWN_FIELDS = new Set([
 	'label',
 ]);
 
-/** Parses Bindplane-style tokens such as `status:error,disconnected -version:0.167.0`. */
+/** Parses Bindplane-style tokens such as `status:error,disconnected -version:0.167.0 -prod`. */
 export function parseFleetQuery(raw: string): ParsedFleetQuery {
 	const tokens: QueryFilterToken[] = [];
 	const terms: string[] = [];
+	const excludedTerms: string[] = [];
 
 	raw
 		.trim()
@@ -57,10 +59,14 @@ export function parseFleetQuery(raw: string): ParsedFleetQuery {
 					}
 				}
 			}
-			terms.push(body.toLowerCase());
+			if (negated) {
+				excludedTerms.push(body.toLowerCase());
+			} else {
+				terms.push(part.toLowerCase());
+			}
 		});
 
-	return { tokens, terms };
+	return { tokens, terms, excludedTerms };
 }
 
 function collectorStatuses(collector: CollectorInstance): string[] {
@@ -107,7 +113,15 @@ function matchesLabelToken(
 
 function matchesBool(actual: boolean | undefined, values: string[]): boolean {
 	const flag = Boolean(actual);
-	return values.some((value) => (value === 'true' || value === '1') === flag);
+	return values.some((value) => {
+		if (value === 'true') {
+			return flag;
+		}
+		if (value === 'false') {
+			return !flag;
+		}
+		return false;
+	});
 }
 
 function matchCollectorToken(
@@ -195,9 +209,6 @@ export function matchesCollectorQuery(
 	if (!tokensOk) {
 		return false;
 	}
-	if (query.terms.length === 0) {
-		return true;
-	}
 	const haystack = [
 		collector.instanceUid,
 		collector.version,
@@ -212,14 +223,24 @@ export function matchesCollectorQuery(
 		.filter(Boolean)
 		.join(' ')
 		.toLowerCase();
-	return query.terms.every((term) => haystack.includes(term));
+	if (query.excludedTerms.some((term) => haystack.includes(term))) {
+		return false;
+	}
+	return (
+		query.terms.length === 0 ||
+		query.terms.every((term) => haystack.includes(term))
+	);
 }
 
 export function matchesClusterQuery(
 	cluster: CollectorCluster,
 	query: ParsedFleetQuery,
 ): boolean {
-	if (query.tokens.length === 0 && query.terms.length === 0) {
+	if (
+		query.tokens.length === 0 &&
+		query.terms.length === 0 &&
+		query.excludedTerms.length === 0
+	) {
 		return true;
 	}
 	if (query.tokens.length > 0) {
@@ -242,11 +263,13 @@ export function matchesClusterQuery(
 			return false;
 		}
 	}
-	if (query.terms.length === 0) {
-		return true;
-	}
 	const name = cluster.name.toLowerCase();
-	return query.terms.every((term) => name.includes(term));
+	if (query.excludedTerms.some((term) => name.includes(term))) {
+		return false;
+	}
+	return (
+		query.terms.length === 0 || query.terms.every((term) => name.includes(term))
+	);
 }
 
 /** Collects real label keys and values reported by clusters and collectors (no fake presets). */

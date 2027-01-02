@@ -337,4 +337,96 @@ describe('PR D fleet health, rollouts, query syntax, and OpAMP controls', () => 
 			}),
 		);
 	});
+
+	it('rejects invalid boolean tokens and excludes negated bare terms', () => {
+		const invalidBool = parseFleetQuery('incompatible:maybe');
+		expect(matchesCollectorQuery(collector, cluster, invalidBool)).toBe(false);
+
+		const excluded = parseFleetQuery('-prod');
+		expect(excluded.excludedTerms).toEqual(['prod']);
+		expect(matchesClusterQuery({ ...cluster, name: 'prod-eu' }, excluded)).toBe(
+			false,
+		);
+		expect(
+			matchesClusterQuery({ ...cluster, name: 'staging-us' }, excluded),
+		).toBe(true);
+	});
+
+	it('preserves multi-label stages on save and hides rollout controls on historical review', async () => {
+		api.updateClusterOptions.mockResolvedValue(cluster);
+		render(
+			<RolloutOptionsDialog
+				cluster={{
+					...cluster,
+					rolloutOptions: {
+						maxErrors: 0,
+						stages: [
+							{
+								name: 'canary',
+								labels: { env: 'prod', region: 'eu' },
+							},
+						],
+					},
+				}}
+				clusters={[cluster]}
+				onClose={jest.fn()}
+			/>,
+		);
+		const maxErrorsInput = screen.getByTestId('rollout-max-errors');
+		await user.clear(maxErrorsInput);
+		await user.type(maxErrorsInput, '2');
+		await user.click(screen.getByRole('button', { name: 'Save' }));
+		await waitFor(() =>
+			expect(api.updateClusterOptions).toHaveBeenCalledWith(cluster.id, {
+				healthOptions: {},
+				rolloutOptions: {
+					maxErrors: 2,
+					stages: [{ name: 'canary', labels: { env: 'prod', region: 'eu' } }],
+				},
+			}),
+		);
+
+		render(
+			<ReviewPage
+				cluster={{
+					...cluster,
+					rollout: {
+						total: 3,
+						applied: 1,
+						failed: 0,
+						waiting: 2,
+						stopped: false,
+						currentStage: 0,
+						stages: [
+							{
+								name: 'canary',
+								total: 1,
+								applied: 1,
+								failed: 0,
+								waiting: 0,
+								active: true,
+								completed: false,
+							},
+							{
+								name: 'Remaining',
+								total: 2,
+								applied: 0,
+								failed: 0,
+								waiting: 2,
+								active: false,
+								completed: false,
+							},
+						],
+					},
+				}}
+				version={1}
+				isAdmin
+			/>,
+			undefined,
+			{ role: USER_ROLES.ADMIN },
+		);
+		expect(await screen.findByTestId('restore-version')).toBeInTheDocument();
+		expect(screen.queryByTestId('rollout-controls')).not.toBeInTheDocument();
+		expect(screen.queryByTestId('rollout-stages')).not.toBeInTheDocument();
+	});
 });

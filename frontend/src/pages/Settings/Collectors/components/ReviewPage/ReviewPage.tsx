@@ -144,7 +144,9 @@ function ReviewPage({
 		);
 	}
 
-	const rollout = cluster.rollout;
+	// Suppress current rollout stages and controls when viewing a historical version review.
+	const rollout = version ? undefined : cluster.rollout;
+	// `rollout.stages` from BuildStageStatuses already appends the implicit "Remaining" stage at the last index.
 	const hasNextStage = Boolean(
 		rollout?.stages &&
 		rollout.stages.length > 0 &&

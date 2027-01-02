@@ -20,10 +20,14 @@ import Text from '../Text';
 
 import styles from '../../Collectors.module.scss';
 
-interface StageDraft {
-	name: string;
+interface LabelPairDraft {
 	key: string;
 	value: string;
+}
+
+interface StageDraft {
+	name: string;
+	labels: LabelPairDraft[];
 }
 
 interface RolloutOptionsDialogProps {
@@ -35,11 +39,13 @@ interface RolloutOptionsDialogProps {
 
 function toDrafts(stages?: RolloutStage[]): StageDraft[] {
 	return (stages ?? []).map((stage) => {
-		const [first] = Object.entries(stage.labels);
+		const pairs = Object.entries(stage.labels).map(([key, value]) => ({
+			key,
+			value,
+		}));
 		return {
 			name: stage.name,
-			key: first?.[0] ?? '',
-			value: first?.[1] ?? '',
+			labels: pairs.length > 0 ? pairs : [{ key: '', value: '' }],
 		};
 	});
 }
@@ -67,9 +73,48 @@ function RolloutOptionsDialog({
 		[clusters, collectors],
 	);
 
-	const updateStage = (index: number, patch: Partial<StageDraft>): void => {
+	const updateStageName = (index: number, name: string): void => {
 		setStages((prev) =>
-			prev.map((row, i) => (i === index ? { ...row, ...patch } : row)),
+			prev.map((row, i) => (i === index ? { ...row, name } : row)),
+		);
+	};
+
+	const updateStageLabel = (
+		stageIdx: number,
+		labelIdx: number,
+		patch: Partial<LabelPairDraft>,
+	): void => {
+		setStages((prev) =>
+			prev.map((row, i) =>
+				i === stageIdx
+					? {
+							...row,
+							labels: row.labels.map((pair, j) =>
+								j === labelIdx ? { ...pair, ...patch } : pair,
+							),
+						}
+					: row,
+			),
+		);
+	};
+
+	const addStageLabel = (stageIdx: number): void => {
+		setStages((prev) =>
+			prev.map((row, i) =>
+				i === stageIdx
+					? { ...row, labels: [...row.labels, { key: '', value: '' }] }
+					: row,
+			),
+		);
+	};
+
+	const removeStageLabel = (stageIdx: number, labelIdx: number): void => {
+		setStages((prev) =>
+			prev.map((row, i) =>
+				i === stageIdx
+					? { ...row, labels: row.labels.filter((_, j) => j !== labelIdx) }
+					: row,
+			),
 		);
 	};
 
@@ -83,13 +128,25 @@ function RolloutOptionsDialog({
 		const builtStages: RolloutStage[] = [];
 		for (const row of stages) {
 			const name = row.name.trim();
-			const key = row.key.trim();
-			const value = row.value.trim();
-			if (!name || !key || !value) {
-				setLocalError('Every stage needs a name, label key, and label value.');
+			if (!name) {
+				setLocalError('Every stage needs a name.');
 				return;
 			}
-			builtStages.push({ name, labels: { [key]: value } });
+			const labels: Record<string, string> = {};
+			for (const pair of row.labels) {
+				const key = pair.key.trim();
+				const value = pair.value.trim();
+				if (!key || !value) {
+					setLocalError('Every stage label needs both a key and a value.');
+					return;
+				}
+				labels[key] = value;
+			}
+			if (Object.keys(labels).length === 0) {
+				setLocalError(`Stage "${name}" needs at least one label.`);
+				return;
+			}
+			builtStages.push({ name, labels });
 		}
 		setLocalError(null);
 		save.mutate(
@@ -158,7 +215,10 @@ function RolloutOptionsDialog({
 							disabled={stages.length >= 10}
 							disabledTooltip="At most 10 progressive rollout stages are allowed"
 							onClick={(): void =>
-								setStages((prev) => [...prev, { name: '', key: '', value: '' }])
+								setStages((prev) => [
+									...prev,
+									{ name: '', labels: [{ key: '', value: '' }] },
+								])
 							}
 							testId="rollout-add-stage"
 						>
@@ -173,67 +233,106 @@ function RolloutOptionsDialog({
 								))}
 							</datalist>
 							<div className={styles.lines}>
-								{stages.map((stage, index) => {
-									const valueListId = `rollout-label-vals-${cluster.id}-${index}`;
-									const values = labelSuggestions.valuesByKey[stage.key.trim()] ?? [];
-									return (
-										<div
-											key={index}
-											className={styles.stageDraftRow}
-											data-testid={`rollout-stage-row-${index}`}
-										>
+								{stages.map((stage, stageIdx) => (
+									<div
+										key={stageIdx}
+										className={styles.section}
+										data-testid={`rollout-stage-row-${stageIdx}`}
+									>
+										<div className={styles.toolbar}>
 											<Input
 												aria-label="Stage name"
 												placeholder="Stage name (e.g. canary)"
 												value={stage.name}
-												onChange={(e): void => updateStage(index, { name: e.target.value })}
-												testId={`rollout-stage-name-${index}`}
+												onChange={(e): void => updateStageName(stageIdx, e.target.value)}
+												testId={`rollout-stage-name-${stageIdx}`}
 											/>
-											<Input
-												aria-label="Label key"
-												placeholder={
-													labelSuggestions.keys.length > 0
-														? `Label key (${labelSuggestions.keys[0]})`
-														: 'Label key'
-												}
-												list={keyListId}
-												value={stage.key}
-												onChange={(e): void => updateStage(index, { key: e.target.value })}
-												testId={`rollout-stage-key-${index}`}
-											/>
-											<Input
-												aria-label="Label value"
-												placeholder="Label value"
-												list={values.length > 0 ? valueListId : undefined}
-												value={stage.value}
-												onChange={(e): void =>
-													updateStage(index, { value: e.target.value })
-												}
-												testId={`rollout-stage-value-${index}`}
-											/>
-											{values.length > 0 && (
-												<datalist id={valueListId}>
-													{values.map((val) => (
-														<option key={val} value={val} />
-													))}
-												</datalist>
-											)}
-											<Button
-												size="sm"
-												variant="ghost"
-												color="secondary"
-												icon
-												aria-label="Remove stage"
-												onClick={(): void =>
-													setStages((prev) => prev.filter((_, i) => i !== index))
-												}
-												testId={`rollout-stage-remove-${index}`}
-											>
-												<Trash2 size={14} />
-											</Button>
+											<div className={styles.actions}>
+												<Button
+													size="sm"
+													variant="ghost"
+													color="secondary"
+													prefix={<Plus size={14} />}
+													onClick={(): void => addStageLabel(stageIdx)}
+													testId={`rollout-stage-add-label-${stageIdx}`}
+												>
+													Add label
+												</Button>
+												<Button
+													size="sm"
+													variant="ghost"
+													color="secondary"
+													icon
+													aria-label="Remove stage"
+													onClick={(): void =>
+														setStages((prev) => prev.filter((_, i) => i !== stageIdx))
+													}
+													testId={`rollout-stage-remove-${stageIdx}`}
+												>
+													<Trash2 size={14} />
+												</Button>
+											</div>
 										</div>
-									);
-								})}
+										{stage.labels.map((pair, labelIdx) => {
+											const valueListId = `rollout-label-vals-${cluster.id}-${stageIdx}-${labelIdx}`;
+											const values = labelSuggestions.valuesByKey[pair.key.trim()] ?? [];
+											const suffix =
+												labelIdx === 0 ? `${stageIdx}` : `${stageIdx}-${labelIdx}`;
+											return (
+												<div key={labelIdx} className={styles.stageDraftRow}>
+													<Input
+														aria-label="Label key"
+														placeholder={
+															labelSuggestions.keys.length > 0
+																? `Label key (${labelSuggestions.keys[0]})`
+																: 'Label key'
+														}
+														list={keyListId}
+														value={pair.key}
+														onChange={(e): void =>
+															updateStageLabel(stageIdx, labelIdx, {
+																key: e.target.value,
+															})
+														}
+														testId={`rollout-stage-key-${suffix}`}
+													/>
+													<Input
+														aria-label="Label value"
+														placeholder="Label value"
+														list={values.length > 0 ? valueListId : undefined}
+														value={pair.value}
+														onChange={(e): void =>
+															updateStageLabel(stageIdx, labelIdx, {
+																value: e.target.value,
+															})
+														}
+														testId={`rollout-stage-value-${suffix}`}
+													/>
+													{values.length > 0 && (
+														<datalist id={valueListId}>
+															{values.map((val) => (
+																<option key={val} value={val} />
+															))}
+														</datalist>
+													)}
+													{stage.labels.length > 1 && (
+														<Button
+															size="sm"
+															variant="ghost"
+															color="secondary"
+															icon
+															aria-label="Remove label"
+															onClick={(): void => removeStageLabel(stageIdx, labelIdx)}
+															testId={`rollout-stage-remove-label-${suffix}`}
+														>
+															<Trash2 size={14} />
+														</Button>
+													)}
+												</div>
+											);
+										})}
+									</div>
+								))}
 							</div>
 							{labelSuggestions.keys.length === 0 && (
 								<Text>

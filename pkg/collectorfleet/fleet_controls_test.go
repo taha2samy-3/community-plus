@@ -254,3 +254,82 @@ func TestPRD_RestorePreflightDetectsMissingSecret(t *testing.T) {
 	assert.False(t, pf.OK)
 	assert.NotEmpty(t, pf.MissingSecrets)
 }
+
+func TestPRD_QodoRegressions(t *testing.T) {
+	// Qodo #2: Full queue with zero sent/failed counts must still report error/warning.
+	h := collectorfleettypes.ComputeClusterHealth(
+		1, 1, collectorfleettypes.VersionStateApplied, false, nil, 0, collectorfleettypes.HealthOptions{},
+		&collectorfleettypes.HealthTelemetryInput{HasData: true, Sent: 0, Failed: 0, QueuePeakPercent: 100},
+	)
+	assert.Equal(t, collectorfleettypes.HealthError, h.State)
+	assert.Equal(t, collectorfleettypes.HealthError, h.DestinationState)
+
+	// Qodo #4: receivers:otlp must NOT satisfy exporters:otlp.
+	missing := collectorfleettypes.MissingComponents(
+		[]string{"exporters:otlp"},
+		[]string{"receivers:otlp"},
+	)
+	assert.Equal(t, []string{"exporters/otlp"}, missing)
+
+	// Qodo #7: Rollout with MaxErrors=1, 1 failed, 2 applied, 0 waiting must complete as applied.
+	base := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	ver := collectorfleettypes.CollectorConfigVersion{YAML: "service: {}", Hash: "h1", State: collectorfleettypes.VersionStateSent}
+	dHash := ver.DeliveryHash(collectorfleettypes.RoleStandalone)
+	instances := []collectorfleettypes.CollectorInstance{
+		{InstanceUID: "a", State: collectorfleettypes.StateConnected, LastSeenAt: base, ConfigHash: dHash, ConfigState: collectorfleettypes.VersionStateApplied},
+		{InstanceUID: "b", State: collectorfleettypes.StateConnected, LastSeenAt: base, ConfigHash: dHash, ConfigState: collectorfleettypes.VersionStateApplied},
+		{InstanceUID: "c", State: collectorfleettypes.StateConnected, LastSeenAt: base, ConfigHash: dHash, ConfigState: collectorfleettypes.VersionStateFailed},
+	}
+	assert.Equal(
+		t,
+		collectorfleettypes.VersionStateApplied,
+		ver.RolloutStateWithOptions(instances, base, time.Minute, collectorfleettypes.RolloutOptions{MaxErrors: 1}),
+	)
+
+	// Qodo #3 & #13: Ephemeral HTTP-polling collector (state=connected) purged after silence without new inserts.
+	ctx := t.Context()
+	svc, _, org, _ := newTestFleet(t)
+	raw := svc.(*service)
+	raw.now = func() time.Time { return base }
+	cluster, err := svc.CreateCluster(ctx, org, &collectorfleettypes.PostableCluster{Name: "eph-http"})
+	require.NoError(t, err)
+	require.NoError(t, raw.store.UpsertInstance(ctx, InstanceHeartbeat{
+		ClusterID:   cluster.ID,
+		InstanceUID: "http-eph",
+		Version:     "0.167.0",
+		HasVersion:  true,
+		State:       collectorfleettypes.StateConnected,
+		Labels:      map[string]string{"ephemeral": "true"},
+		SeenAt:      base,
+	}))
+	raw.now = func() time.Time { return base.Add(20 * time.Minute) }
+	got, err := svc.GetCluster(ctx, org, cluster.ID)
+	require.NoError(t, err)
+	assert.Empty(t, got.Collectors, "silent ephemeral HTTP collector must be purged on read without new inserts")
+
+	// Qodo #14: Waiting collector on paused rollout running latestApplied version is NOT drifted.
+	raw.now = func() time.Time { return base }
+	c2, err := svc.CreateCluster(ctx, org, &collectorfleettypes.PostableCluster{Name: "drift-cluster"})
+	require.NoError(t, err)
+	v1, err := svc.ApplyClusterConfig(ctx, org, "admin@example.com", c2.ID)
+	require.NoError(t, err)
+	require.NoError(t, raw.store.UpdateConfigVersionStateByID(ctx, v1.ID, collectorfleettypes.VersionStateApplied, base))
+	v1Rec, err := raw.store.GetConfigVersion(ctx, c2.ID, 1)
+	require.NoError(t, err)
+	require.NoError(t, raw.store.UpsertInstance(ctx, InstanceHeartbeat{
+		ClusterID:   c2.ID,
+		InstanceUID: "waiter",
+		Version:     "0.167.0",
+		HasVersion:  true,
+		State:       collectorfleettypes.StateConnected,
+		ConfigHash:  v1Rec.DeliveryHash(collectorfleettypes.RoleStandalone),
+		ConfigState: collectorfleettypes.VersionStateApplied,
+		SeenAt:      base,
+	}))
+	_, err = svc.ApplyClusterConfig(ctx, org, "admin@example.com", c2.ID)
+	require.NoError(t, err)
+	paused, err := svc.PauseRollout(ctx, org, c2.ID)
+	require.NoError(t, err)
+	require.Len(t, paused.Collectors, 1)
+	assert.False(t, paused.Collectors[0].Drifted, "waiting collector on last applied version must not be flagged as drifted after pause")
+}

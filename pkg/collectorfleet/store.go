@@ -11,6 +11,7 @@ import (
 	"github.com/SigNoz/signoz/pkg/types"
 	"github.com/SigNoz/signoz/pkg/types/collectorfleettypes"
 	"github.com/SigNoz/signoz/pkg/valuer"
+	"github.com/uptrace/bun"
 )
 
 type Store interface {
@@ -32,6 +33,7 @@ type Store interface {
 	ListInstancesByClusters(ctx context.Context, clusterIDs []valuer.UUID) ([]collectorfleettypes.CollectorInstance, error)
 	UpsertInstance(ctx context.Context, update InstanceHeartbeat) error
 	MarkInstanceDisconnected(ctx context.Context, clusterID valuer.UUID, instanceUID string, at time.Time) error
+	DeleteExpiredEphemeralInstances(ctx context.Context, clusterID valuer.UUID, now time.Time, staleAfter time.Duration) error
 	DeleteInstance(ctx context.Context, clusterID valuer.UUID, instanceUID string) error
 
 	CreateSource(ctx context.Context, source *collectorfleettypes.CollectorSource, clusterIDs []valuer.UUID) error
@@ -92,10 +94,11 @@ type InstanceHeartbeat struct {
 	ConfigState string
 	ConfigError string
 	// Details is nil when the collector did not describe itself.
-	Details             *collectorfleettypes.CollectorDetails
-	Labels              map[string]string
-	AvailableComponents []string
-	SeenAt              time.Time
+	Details                 *collectorfleettypes.CollectorDetails
+	Labels                  map[string]string
+	AvailableComponents     []string
+	AvailableComponentsHash string
+	SeenAt                  time.Time
 }
 
 const (
@@ -304,21 +307,22 @@ func (s *sqlStore) UpsertInstance(ctx context.Context, update InstanceHeartbeat)
 				state = collectorfleettypes.StateConnected
 			}
 			inst := &collectorfleettypes.CollectorInstance{
-				Identifiable:        types.Identifiable{ID: valuer.GenerateUUID()},
-				TimeAuditable:       types.TimeAuditable{CreatedAt: update.SeenAt, UpdatedAt: update.SeenAt},
-				ClusterID:           update.ClusterID,
-				InstanceUID:         update.InstanceUID,
-				Version:             update.Version,
-				State:               state,
-				LastSeenAt:          update.SeenAt,
-				LastError:           update.LastError,
-				ConfigHash:          update.ConfigHash,
-				ConfigState:         update.ConfigState,
-				ConfigError:         update.ConfigError,
-				Details:             update.Details,
-				AvailableComponents: update.AvailableComponents,
-				Labels:              update.Labels,
-				Ephemeral:           collectorfleettypes.IsEphemeralLabel(update.Labels),
+				Identifiable:            types.Identifiable{ID: valuer.GenerateUUID()},
+				TimeAuditable:           types.TimeAuditable{CreatedAt: update.SeenAt, UpdatedAt: update.SeenAt},
+				ClusterID:               update.ClusterID,
+				InstanceUID:             update.InstanceUID,
+				Version:                 update.Version,
+				State:                   state,
+				LastSeenAt:              update.SeenAt,
+				LastError:               update.LastError,
+				ConfigHash:              update.ConfigHash,
+				ConfigState:             update.ConfigState,
+				ConfigError:             update.ConfigError,
+				Details:                 update.Details,
+				AvailableComponents:     update.AvailableComponents,
+				AvailableComponentsHash: update.AvailableComponentsHash,
+				Labels:                  update.Labels,
+				Ephemeral:               collectorfleettypes.IsEphemeralLabel(update.Labels),
 			}
 			// Pods and containers that were replaced never come back under their old ID.
 			if _, err := db.NewDelete().Model((*collectorfleettypes.CollectorInstance)(nil)).
@@ -327,13 +331,8 @@ func (s *sqlStore) UpsertInstance(ctx context.Context, update InstanceHeartbeat)
 				Exec(txCtx); err != nil {
 				return err
 			}
-			// Ephemeral collectors (autoscaling VMs / jobs) are purged after 15 minutes disconnected.
-			if _, err := db.NewDelete().Model((*collectorfleettypes.CollectorInstance)(nil)).
-				Where("cluster_id = ?", update.ClusterID).
-				Where("ephemeral = ?", true).
-				Where("state = ?", collectorfleettypes.StateDisconnected).
-				Where("last_seen_at < ?", update.SeenAt.Add(-forgetEphemeralInstanceAfter)).
-				Exec(txCtx); err != nil {
+			// Ephemeral collectors (autoscaling VMs / jobs / HTTP-polling agents) are purged after 15m disconnected or silent.
+			if err := deleteExpiredEphemeralTx(txCtx, db, update.ClusterID, update.SeenAt, collectorfleettypes.DefaultStaleAfter); err != nil {
 				return err
 			}
 			_, insertErr := db.NewInsert().Model(inst).Exec(txCtx)
@@ -352,6 +351,9 @@ func (s *sqlStore) UpsertInstance(ctx context.Context, update InstanceHeartbeat)
 		}
 		if len(update.AvailableComponents) > 0 {
 			existing.AvailableComponents = update.AvailableComponents
+			existing.AvailableComponentsHash = update.AvailableComponentsHash
+		} else if update.AvailableComponentsHash != "" && len(existing.AvailableComponents) > 0 && existing.AvailableComponentsHash == "" {
+			existing.AvailableComponentsHash = update.AvailableComponentsHash
 		}
 		if update.HasHealth {
 			existing.LastError = update.LastError
@@ -372,11 +374,26 @@ func (s *sqlStore) UpsertInstance(ctx context.Context, update InstanceHeartbeat)
 		existing.UpdatedAt = update.SeenAt
 		_, err = db.NewUpdate().
 			Model(existing).
-			Column("version", "state", "last_seen_at", "last_error", "config_hash", "config_state", "config_error", "details", "available_components", "labels", "ephemeral", "updated_at").
+			Column("version", "state", "last_seen_at", "last_error", "config_hash", "config_state", "config_error", "details", "available_components", "available_components_hash", "labels", "ephemeral", "updated_at").
 			Where("id = ?", existing.ID).
 			Exec(txCtx)
 		return err
 	})
+}
+
+func deleteExpiredEphemeralTx(ctx context.Context, db bun.IDB, clusterID valuer.UUID, now time.Time, staleAfter time.Duration) error {
+	discCutoff := now.Add(-forgetEphemeralInstanceAfter)
+	silentCutoff := now.Add(-(forgetEphemeralInstanceAfter + staleAfter))
+	_, err := db.NewDelete().Model((*collectorfleettypes.CollectorInstance)(nil)).
+		Where("cluster_id = ?", clusterID).
+		Where("ephemeral = ?", true).
+		Where("(state = ? AND last_seen_at < ?) OR last_seen_at < ?", collectorfleettypes.StateDisconnected, discCutoff, silentCutoff).
+		Exec(ctx)
+	return err
+}
+
+func (s *sqlStore) DeleteExpiredEphemeralInstances(ctx context.Context, clusterID valuer.UUID, now time.Time, staleAfter time.Duration) error {
+	return deleteExpiredEphemeralTx(ctx, s.sqlstore.BunDBCtx(ctx), clusterID, now, staleAfter)
 }
 
 func (s *sqlStore) MarkInstanceDisconnected(ctx context.Context, clusterID valuer.UUID, instanceUID string, at time.Time) error {

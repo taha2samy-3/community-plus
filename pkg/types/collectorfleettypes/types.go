@@ -73,10 +73,11 @@ type CollectorInstance struct {
 	ConfigState string `bun:"config_state,type:text,notnull"`
 	ConfigError string `bun:"config_error,type:text,notnull"`
 	// Details is what the collector told about itself. Nil before its first description.
-	Details             *CollectorDetails `bun:"details,type:text"`
-	AvailableComponents []string          `bun:"available_components,type:text"`
-	Labels              map[string]string `bun:"labels,type:text"`
-	Ephemeral           bool              `bun:"ephemeral"`
+	Details                 *CollectorDetails `bun:"details,type:text"`
+	AvailableComponents     []string          `bun:"available_components,type:text"`
+	AvailableComponentsHash string            `bun:"available_components_hash,type:text"`
+	Labels                  map[string]string `bun:"labels,type:text"`
+	Ephemeral               bool              `bun:"ephemeral"`
 }
 
 // CollectorDetails is where a collector runs, and what it does there.
@@ -304,6 +305,8 @@ func (v CollectorConfigVersion) RolloutStateWithOptions(instances []CollectorIns
 	case rollout.Failed > rollout.MaxErrors:
 		return VersionStateFailed
 	case rollout.Applied == rollout.Total:
+		return VersionStateApplied
+	case rollout.Waiting == 0 && rollout.Failed <= rollout.MaxErrors && rollout.Applied+rollout.Failed == rollout.Total:
 		return VersionStateApplied
 	case rollout.Waiting == rollout.Total && v.State == VersionStatePending:
 		return VersionStatePending

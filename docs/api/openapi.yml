@@ -3032,6 +3032,31 @@ components:
         toYaml:
           type: string
       type: object
+    CollectorfleettypesClusterHealth:
+      properties:
+        destinationState:
+          type: string
+        dropRatePercent:
+          format: double
+          type: number
+        queuePeakPercent:
+          format: double
+          type: number
+        reasons:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesHealthReason'
+          nullable: true
+          type: array
+        state:
+          type: string
+      type: object
+    CollectorfleettypesClusterOptionsPayload:
+      properties:
+        healthOptions:
+          $ref: '#/components/schemas/CollectorfleettypesHealthOptions'
+        rolloutOptions:
+          $ref: '#/components/schemas/CollectorfleettypesRolloutOptions'
+      type: object
     CollectorfleettypesCollectorDetails:
       properties:
         address:
@@ -3087,6 +3112,8 @@ components:
       type: object
     CollectorfleettypesCollectorUsage:
       properties:
+        clusterId:
+          type: string
         cpu:
           format: double
           type: number
@@ -3138,6 +3165,10 @@ components:
           type: string
         dataEndpoint:
           type: string
+        health:
+          $ref: '#/components/schemas/CollectorfleettypesClusterHealth'
+        healthOptions:
+          $ref: '#/components/schemas/CollectorfleettypesHealthOptions'
         id:
           type: string
         labels:
@@ -3153,8 +3184,14 @@ components:
           type: string
         orgId:
           type: string
+        prevTokenExpiresAt:
+          format: date-time
+          nullable: true
+          type: string
         rollout:
           $ref: '#/components/schemas/CollectorfleettypesRollout'
+        rolloutOptions:
+          $ref: '#/components/schemas/CollectorfleettypesRolloutOptions'
         state:
           type: string
         unappliedChanges:
@@ -3182,6 +3219,10 @@ components:
           type: string
         dataEndpoint:
           type: string
+        health:
+          $ref: '#/components/schemas/CollectorfleettypesClusterHealth'
+        healthOptions:
+          $ref: '#/components/schemas/CollectorfleettypesHealthOptions'
         id:
           type: string
         labels:
@@ -3197,8 +3238,14 @@ components:
           type: string
         orgId:
           type: string
+        prevTokenExpiresAt:
+          format: date-time
+          nullable: true
+          type: string
         rollout:
           $ref: '#/components/schemas/CollectorfleettypesRollout'
+        rolloutOptions:
+          $ref: '#/components/schemas/CollectorfleettypesRolloutOptions'
         state:
           type: string
         token:
@@ -3223,20 +3270,34 @@ components:
           type: integer
         details:
           $ref: '#/components/schemas/CollectorfleettypesCollectorDetails'
+        drifted:
+          type: boolean
         effectiveYaml:
           type: string
+        ephemeral:
+          type: boolean
         firstSeenAt:
           format: date-time
           type: string
         id:
           type: string
+        incompatible:
+          type: boolean
         instanceUid:
           type: string
+        labels:
+          additionalProperties:
+            type: string
+          type: object
         lastError:
           type: string
         lastSeenAt:
           format: date-time
           type: string
+        missingComponents:
+          items:
+            type: string
+          type: array
         state:
           type: string
         version:
@@ -3413,6 +3474,22 @@ components:
           format: date-time
           type: string
         yaml:
+          type: string
+      type: object
+    CollectorfleettypesHealthOptions:
+      properties:
+        warnDisconnectedPercent:
+          type: integer
+        warnRolloutPending:
+          type: boolean
+      type: object
+    CollectorfleettypesHealthReason:
+      properties:
+        component:
+          type: string
+        message:
+          type: string
+        state:
           type: string
       type: object
     CollectorfleettypesKubernetesPodDiscovery:
@@ -3932,6 +4009,18 @@ components:
           nullable: true
           type: number
       type: object
+    CollectorfleettypesRestorePreflightResponse:
+      properties:
+        missingSecrets:
+          items:
+            type: string
+          nullable: true
+          type: array
+        ok:
+          type: boolean
+        version:
+          type: integer
+      type: object
     CollectorfleettypesRestoreVersionRequest:
       properties:
         version:
@@ -3939,15 +4028,51 @@ components:
       type: object
     CollectorfleettypesRollout:
       properties:
+        aborted:
+          type: boolean
         applied:
+          type: integer
+        currentStage:
           type: integer
         failed:
           type: integer
+        maxErrors:
+          type: integer
+        paused:
+          type: boolean
+        stages:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesStageStatus'
+          type: array
         stopped:
           type: boolean
         total:
           type: integer
         waiting:
+          type: integer
+      type: object
+    CollectorfleettypesRolloutOptions:
+      properties:
+        maxErrors:
+          type: integer
+        stages:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesRolloutStage'
+          type: array
+      type: object
+    CollectorfleettypesRolloutStage:
+      properties:
+        labels:
+          additionalProperties:
+            type: string
+          nullable: true
+          type: object
+        name:
+          type: string
+      type: object
+    CollectorfleettypesRotateTokenRequest:
+      properties:
+        graceHours:
           type: integer
       type: object
     CollectorfleettypesSampleMetricPoint:
@@ -4179,6 +4304,23 @@ components:
           type: string
         sourceId:
           type: string
+      type: object
+    CollectorfleettypesStageStatus:
+      properties:
+        active:
+          type: boolean
+        applied:
+          type: integer
+        completed:
+          type: boolean
+        failed:
+          type: integer
+        name:
+          type: string
+        total:
+          type: integer
+        waiting:
+          type: integer
       type: object
     CollectorfleettypesStepField:
       properties:
@@ -17701,11 +17843,382 @@ paths:
       tags:
       - collectors
       x-signoz-stability: alpha
+  /api/v1/collectors/clusters/{id}/collectors/{uid}/restart:
+    post:
+      deprecated: false
+      description: Sends an OpAMP Restart command to a collector connected over WebSocket.
+      operationId: RestartCollectorInstance
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: uid
+        required: true
+        schema:
+          type: string
+      responses:
+        "202":
+          description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Request remote restart of a connected collector
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/clusters/{id}/options:
+    put:
+      deprecated: false
+      description: Configures opt-in health checks, max error tolerance, and optional
+        progressive rollout label stages.
+      operationId: UpdateCollectorClusterOptions
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CollectorfleettypesClusterOptionsPayload'
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesGettableCluster'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Update cluster health and rollout options
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/clusters/{id}/rollout/abort:
+    post:
+      deprecated: false
+      description: Cancels delivery of the latest version to remaining waiting collectors.
+      operationId: AbortCollectorRollout
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesGettableCluster'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Abort active rollout
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/clusters/{id}/rollout/continue:
+    post:
+      deprecated: false
+      description: Moves the active progressive rollout to the next label stage.
+      operationId: ContinueCollectorRolloutStage
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesGettableCluster'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Advance progressive rollout stage
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/clusters/{id}/rollout/pause:
+    post:
+      deprecated: false
+      description: Stops delivering the latest version to additional waiting collectors.
+      operationId: PauseCollectorRollout
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesGettableCluster'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Pause active rollout
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/clusters/{id}/rollout/resume:
+    post:
+      deprecated: false
+      description: Continues delivering the latest version to waiting collectors.
+      operationId: ResumeCollectorRollout
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesGettableCluster'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Resume paused rollout
+      tags:
+      - collectors
+      x-signoz-stability: alpha
   /api/v1/collectors/clusters/{id}/token:
     post:
       deprecated: false
-      description: Replaces the cluster's OpAMP token, disconnects active collectors,
-        and returns the new token once.
+      description: Replaces the cluster's OpAMP token, optionally keeping the previous
+        token valid during a grace period, and returns the new token once.
       operationId: RotateCollectorClusterToken
       parameters:
       - in: path
@@ -17713,6 +18226,11 @@ paths:
         required: true
         schema:
           type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CollectorfleettypesRotateTokenRequest'
       responses:
         "200":
           content:
@@ -17894,6 +18412,74 @@ paths:
       security:
       - tokenizer: []
       summary: Apply new config version or restore an earlier one
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/clusters/{id}/versions/{version}/preflight:
+    get:
+      deprecated: false
+      description: Verifies every secret file referenced by the config version exists
+        before restoring it.
+      operationId: CheckCollectorRestorePreflight
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: version
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesRestorePreflightResponse'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Check if secrets referenced by a historical version still exist
       tags:
       - collectors
       x-signoz-stability: alpha

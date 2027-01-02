@@ -316,3 +316,123 @@ func addUsage(out *collectorfleettypes.CollectorTelemetry, values map[string][]t
 		out.Collectors = append(out.Collectors, usage)
 	}
 }
+
+// clusterHealthTelemetry fetches last-hour exporter delivery and queue peak metrics per cluster
+// so ComputeClusterHealth reflects real destination drops and queue saturation.
+func (s *service) clusterHealthTelemetry(
+	ctx context.Context,
+	orgID valuer.UUID,
+	instances []collectorfleettypes.CollectorInstance,
+) map[string]*collectorfleettypes.HealthTelemetryInput {
+	s.mu.RLock()
+	q := s.querier
+	s.mu.RUnlock()
+	if q == nil || len(instances) == 0 {
+		return nil
+	}
+	now := s.now()
+	since := now.Add(-time.Hour)
+	var uids []string
+	clusterByUID := make(map[string]string, len(instances))
+	for _, inst := range instances {
+		if len(uids) >= maxTelemetryCollectors || !inst.LastSeenAt.After(since) {
+			continue
+		}
+		uids = append(uids, inst.InstanceUID)
+		clusterByUID[inst.InstanceUID] = inst.ClusterID.StringValue()
+	}
+	if len(uids) == 0 {
+		return nil
+	}
+
+	// Guard against runaway cluster list latency: bound health telemetry lookup tightly.
+	hCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	selector := strconv.Quote(instanceLabel) + "=~" + strconv.Quote(strings.Join(uids, "|"))
+	by := strconv.Quote(instanceLabel)
+	values := map[string][]telemetryValue{}
+	var mu sync.Mutex
+	group, groupCtx := errgroup.WithContext(hCtx)
+	group.SetLimit(telemetryQueries)
+	read := func(key, expr, part string) {
+		group.Go(func() error {
+			start := now.Add(-2 * time.Minute)
+			series, err := runPromQuery(groupCtx, q, orgID, uint64(start.UnixMilli()), uint64(now.UnixMilli()), expr)
+			if err != nil {
+				return err
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			values[key] = append(values[key], telemetryValues(series, part, false)...)
+			return nil
+		})
+	}
+	for _, signal := range telemetrySignals {
+		unit := telemetryUnits[signal]
+		read("sent "+signal, fmt.Sprintf("sum by (%s, exporter) (increase(otelcol_exporter_sent_%s{%s}[1h]))", by, unit, selector), "exporter")
+		read("failed "+signal, fmt.Sprintf("sum by (%s, exporter) (increase(otelcol_exporter_send_failed_%s{%s}[1h]))", by, unit, selector), "exporter")
+	}
+	read("queue", fmt.Sprintf("sum by (%s) (otelcol_exporter_queue_size{%s})", by, selector), "")
+	read("capacity", fmt.Sprintf("sum by (%s) (otelcol_exporter_queue_capacity{%s})", by, selector), "")
+	if err := group.Wait(); err != nil {
+		s.logger.Errorf(ctx, "failed to load cluster health telemetry: %v", err)
+		return nil
+	}
+
+	queueByUID := map[string]float64{}
+	capByUID := map[string]float64{}
+	hasDataByUID := map[string]bool{}
+	for _, v := range values["queue"] {
+		queueByUID[v.collector] += v.value
+		hasDataByUID[v.collector] = true
+	}
+	for _, v := range values["capacity"] {
+		capByUID[v.collector] += v.value
+		hasDataByUID[v.collector] = true
+	}
+
+	out := map[string]*collectorfleettypes.HealthTelemetryInput{}
+	ensure := func(cid string) *collectorfleettypes.HealthTelemetryInput {
+		entry := out[cid]
+		if entry == nil {
+			entry = &collectorfleettypes.HealthTelemetryInput{}
+			out[cid] = entry
+		}
+		return entry
+	}
+	for _, uid := range uids {
+		cid := clusterByUID[uid]
+		if hasDataByUID[uid] {
+			entry := ensure(cid)
+			entry.HasData = true
+			if capByUID[uid] > 0 {
+				pct := (queueByUID[uid] / capByUID[uid]) * 100
+				if pct > entry.QueuePeakPercent {
+					entry.QueuePeakPercent = pct
+				}
+			}
+		}
+	}
+	for _, signal := range telemetrySignals {
+		for _, v := range values["sent "+signal] {
+			if isFinalExporter(v.part) {
+				if cid := clusterByUID[v.collector]; cid != "" {
+					entry := ensure(cid)
+					entry.HasData = true
+					entry.Sent += v.value
+				}
+			}
+		}
+		for _, v := range values["failed "+signal] {
+			if isFinalExporter(v.part) {
+				if cid := clusterByUID[v.collector]; cid != "" {
+					entry := ensure(cid)
+					entry.HasData = true
+					entry.Failed += v.value
+				}
+			}
+		}
+	}
+	return out
+}
