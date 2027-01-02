@@ -133,6 +133,9 @@ export interface CollectorsDriver {
 		submitNewCluster(): Promise<void>;
 		tokenWarning(): Locator;
 		tokenField(): Locator;
+		installWaits(): Locator;
+		rotatedTokenCode(): Locator;
+		rotateInstallLink(): Locator;
 		editDialog(): Locator;
 		renameWarning(): Locator;
 		fillEditName(name: string): Promise<void>;
@@ -310,7 +313,7 @@ export function collectorsDriver(page: Page): CollectorsDriver {
 		}) => {
 			const res = await http.post<Envelope<CreatedPipeline>>(
 				'/api/v1/collectors/pipelines',
-				{ name, signal, clusterIds, spec, enabled },
+				{ name, signal, clusterIds, ...spec, enabled },
 			);
 			owned.pipelineIds.add(res.data.id);
 			return res.data;
@@ -423,6 +426,10 @@ export function collectorsDriver(page: Page): CollectorsDriver {
 			},
 			tokenWarning: () => page.getByTestId('install-token-warning'),
 			tokenField: () => page.getByTestId('cluster-token'),
+			installWaits: () => page.getByTestId('install-waits'),
+			rotatedTokenCode: () =>
+				page.getByTestId('rotate-token-dialog').locator('pre, code').first(),
+			rotateInstallLink: () => page.getByTestId('rotate-token-install-link'),
 			editDialog: () => page.getByTestId('cluster-form'),
 			renameWarning: () => page.getByTestId('cluster-rename-warning'),
 			fillEditName: async (name) => {

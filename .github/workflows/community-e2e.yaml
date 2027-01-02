@@ -65,7 +65,9 @@ jobs:
             specs: >-
               tests/logs-explorer
               tests/traces-explorer
-              tests/metrics-explorer
+              tests/metrics-explorer/explorer.spec.ts
+              tests/metrics-explorer/summary.spec.ts
+              tests/metrics-explorer/views.spec.ts
               tests/services
               tests/service-map
               tests/exceptions

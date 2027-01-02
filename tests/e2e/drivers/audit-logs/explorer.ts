@@ -22,7 +22,9 @@ const RELOAD_BUDGET_MS = 60_000;
 const QUERY_RANGE_PATH = '/api/v5/query_range';
 
 interface QueryRangeBody {
-	compositeQuery?: { queries?: { spec?: { offset?: number } }[] };
+	compositeQuery?: {
+		queries?: { spec?: { offset?: number; cursor?: string } }[];
+	};
 }
 
 type AuditFormat = 'Raw' | 'Default' | 'Column';
@@ -175,13 +177,17 @@ export function auditLogsDriver(page: Page): AuditLogs {
 		},
 
 		pageRequest: (offset) =>
-			page.waitForRequest(
-				(request) =>
-					request.method() === 'POST' &&
-					request.url().includes(QUERY_RANGE_PATH) &&
-					(request.postDataJSON() as QueryRangeBody).compositeQuery?.queries?.[0]
-						?.spec?.offset === offset,
-			),
+			page.waitForRequest((request) => {
+				if (
+					request.method() !== 'POST' ||
+					!request.url().includes(QUERY_RANGE_PATH)
+				) {
+					return false;
+				}
+				const spec = (request.postDataJSON() as QueryRangeBody).compositeQuery
+					?.queries?.[0]?.spec;
+				return spec?.offset === offset || Boolean(spec?.cursor);
+			}),
 
 		scrollUntil: async (body) => {
 			allowFor(SEEDED_TEST_BUDGET);

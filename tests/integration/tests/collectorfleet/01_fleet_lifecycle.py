@@ -222,9 +222,9 @@ def test_secrets_sources_pipelines_review_apply_and_restore(
 
         # 4. Create Logs, Metrics, and Traces pipelines, switch & reorder.
         for signal, step in (
-            ("logs", {"type": "set", "fields": [{"to": "attributes.env", "value": "ci"}]}),
-            ("metrics", {"type": "set", "fields": [{"to": "attributes.team", "value": "platform"}]}),
-            ("traces", {"type": "remove", "fields": [{"from": "attributes.debug_token"}]}),
+            ("logs", {"type": "set", "fields": [{"to": "env", "value": "ci"}]}),
+            ("metrics", {"type": "set", "fields": [{"to": "team", "value": "platform"}]}),
+            ("traces", {"type": "remove", "fields": [{"from": "debug_token"}]}),
         ):
             p_resp = requests.post(
                 base.get(PIPELINES_BASE),
@@ -233,7 +233,7 @@ def test_secrets_sources_pipelines_review_apply_and_restore(
                     "signal": signal,
                     "enabled": True,
                     "clusterIds": [cluster_id],
-                    "spec": {"steps": [step]},
+                    "steps": [step],
                 },
                 headers=_headers(token),
                 timeout=10,

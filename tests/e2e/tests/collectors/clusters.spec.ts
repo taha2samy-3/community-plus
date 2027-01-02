@@ -20,7 +20,7 @@ test.describe('Collectors — clusters', () => {
 			await collectors.clusters.submitNewCluster();
 
 			await expect(collectors.clusters.tokenWarning()).toBeVisible();
-			await expect(collectors.clusters.tokenField()).toBeVisible();
+			await expect(collectors.clusters.installWaits()).toBeVisible();
 
 			await collectors.goto('clusters');
 			await expect(collectors.clusters.row(name)).toBeVisible();
@@ -68,7 +68,8 @@ test.describe('Collectors — clusters', () => {
 		await expect(collectors.clusters.rotateDialog()).toBeVisible();
 
 		await collectors.clusters.confirmRotate();
-		await expect(collectors.clusters.tokenField()).toBeVisible();
+		await expect(collectors.clusters.rotatedTokenCode()).toBeVisible();
+		await expect(collectors.clusters.rotateInstallLink()).toBeVisible();
 
 		await collectors.clusters.closeRotate();
 		await expect(collectors.clusters.rotateDialog()).toBeHidden();

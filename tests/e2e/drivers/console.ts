@@ -14,6 +14,9 @@ const HARNESS_FAILING_REQUESTS = [
 	// Zeus is the cloud control plane, not part of the binary this stack runs, so
 	// the app shell's workspace-URL lookup 404s on every page load.
 	'/api/v2/zeus/',
+	// Community builds have no enterprise license module, so the active-license
+	// check returns 501 Not Implemented on every page load.
+	'/api/v4/licenses/active',
 	// The app shell polls GitHub for the latest release; unauthenticated calls
 	// from CI get rate-limited.
 	'api.github.com',
@@ -22,6 +25,8 @@ const HARNESS_FAILING_REQUESTS = [
 const HARNESS_CONSOLE_NOISE = [
 	'Failed to load resource: the server responded with a status of 404 (Not Found)',
 	'Failed to load resource: the server responded with a status of 403',
+	'Failed to load resource: the server responded with a status of 501 (Not Implemented)',
+	'fetching active license is not supported',
 	'Request failed with status code 404',
 	// `ErrorResponseHandler` logs these for any axios failure, including the
 	// requests the app cancels itself when a component unmounts.

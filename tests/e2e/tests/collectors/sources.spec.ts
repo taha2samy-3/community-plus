@@ -140,13 +140,14 @@ test.describe('Collectors — sources', () => {
 				.fill('kind:postgresql does-not-exist-9999');
 			await expect(collectors.sources.filterEmpty()).toBeVisible();
 
-			// Clear search, duplicate Prometheus source, then delete the duplicate.
+			// Clear search, duplicate Prometheus source, verify spec copied, then delete the duplicate.
 			await collectors.sources.searchInput().fill(promName);
 			await collectors.sources.duplicateButton(promName).click();
 			await expect(collectors.sources.formDialog()).toBeVisible();
-			await expect(collectors.sources.fieldValue('source-name')).toHaveValue(
-				dupName,
+			await expect(collectors.sources.fieldValue('source-targets')).toHaveValue(
+				'metrics.internal:9090',
 			);
+			await collectors.sources.fillField('source-name', dupName);
 			await collectors.sources.submitForm();
 			await expect(collectors.sources.rowToggle(dupName)).toBeVisible();
 
