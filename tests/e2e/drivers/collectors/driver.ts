@@ -134,6 +134,7 @@ export interface CollectorsDriver {
 		tokenWarning(): Locator;
 		tokenField(): Locator;
 		installWaits(): Locator;
+		installDoneLink(): Locator;
 		rotatedTokenCode(): Locator;
 		rotateInstallLink(): Locator;
 		editDialog(): Locator;
@@ -427,6 +428,7 @@ export function collectorsDriver(page: Page): CollectorsDriver {
 			tokenWarning: () => page.getByTestId('install-token-warning'),
 			tokenField: () => page.getByTestId('cluster-token'),
 			installWaits: () => page.getByTestId('install-waits'),
+			installDoneLink: () => page.getByTestId('install-done'),
 			rotatedTokenCode: () =>
 				page.getByTestId('rotate-token-dialog').locator('pre, code').first(),
 			rotateInstallLink: () => page.getByTestId('rotate-token-install-link'),

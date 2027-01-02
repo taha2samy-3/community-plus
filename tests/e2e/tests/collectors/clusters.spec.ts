@@ -12,6 +12,7 @@ test.describe('Collectors — clusters', () => {
 		try {
 			await collectors.goto('clusters');
 			await collectors.clusters.addButton().click();
+			await expect(collectors.clusters.installWaits()).toBeVisible();
 			await collectors.clusters.fillNewCluster({
 				name,
 				dataEndpoint: 'https://ingest.e2e.test:4318',
@@ -20,9 +21,9 @@ test.describe('Collectors — clusters', () => {
 			await collectors.clusters.submitNewCluster();
 
 			await expect(collectors.clusters.tokenWarning()).toBeVisible();
-			await expect(collectors.clusters.installWaits()).toBeVisible();
+			await expect(collectors.clusters.installDoneLink()).toBeVisible();
 
-			await collectors.goto('clusters');
+			await collectors.clusters.installDoneLink().click();
 			await expect(collectors.clusters.row(name)).toBeVisible();
 
 			await collectors.reload();
