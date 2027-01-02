@@ -142,7 +142,10 @@ func (server *Server) BatchCheck(ctx context.Context, tupleReq map[string]*openf
 	return response, nil
 }
 
-func (server *Server) CheckWithTupleCreation(ctx context.Context, claims authtypes.Claims, orgID valuer.UUID, _ authtypes.Relation, _ coretypes.Resource, _ []coretypes.Selector, roleSelectors []coretypes.Selector) error {
+func (server *Server) CheckWithTupleCreation(ctx context.Context, claims authtypes.Claims, orgID valuer.UUID, _ authtypes.Relation, resource coretypes.Resource, _ []coretypes.Selector, roleSelectors []coretypes.Selector) error {
+	if resource == coretypes.ResourceTelemetryResourceAuditLogs {
+		roleSelectors = []coretypes.Selector{coretypes.TypeRole.MustSelector(authtypes.SigNozAdminRoleName)}
+	}
 	subject := ""
 	switch claims.Principal {
 	case authtypes.PrincipalUser:
@@ -183,7 +186,10 @@ func (server *Server) CheckWithTupleCreation(ctx context.Context, claims authtyp
 	return errors.Newf(errors.TypeForbidden, authtypes.ErrCodeAuthZForbidden, "subjects are not authorized for requested access")
 }
 
-func (server *Server) CheckWithTupleCreationWithoutClaims(ctx context.Context, orgID valuer.UUID, _ authtypes.Relation, _ coretypes.Resource, _ []coretypes.Selector, roleSelectors []coretypes.Selector) error {
+func (server *Server) CheckWithTupleCreationWithoutClaims(ctx context.Context, orgID valuer.UUID, _ authtypes.Relation, resource coretypes.Resource, _ []coretypes.Selector, roleSelectors []coretypes.Selector) error {
+	if resource == coretypes.ResourceTelemetryResourceAuditLogs {
+		return errors.Newf(errors.TypeForbidden, authtypes.ErrCodeAuthZForbidden, "anonymous subjects are not authorized to access audit logs")
+	}
 	subject, err := authtypes.NewSubject(coretypes.NewResourceAnonymous(), coretypes.AnonymousUser.String(), orgID, nil)
 	if err != nil {
 		return err

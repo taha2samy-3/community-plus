@@ -1,6 +1,9 @@
+import time
+
 import docker
 import docker.errors
 import pytest
+import requests
 from testcontainers.core.container import Network
 from testcontainers.keycloak import KeycloakContainer
 
@@ -14,6 +17,27 @@ IDP_ROOT_USERNAME = "admin"
 IDP_ROOT_PASSWORD = "password"
 
 
+class _ResilientKeycloakContainer(KeycloakContainer):
+    """Tolerate transient HTTP 404/5xx on /health/ready while Keycloak 26 boots."""
+
+    def _connect(self) -> None:
+        host = self.get_container_host_ip()
+        mgmt_port = self.get_exposed_port(self.management_port)
+        url = f"http://{host}:{mgmt_port}/health/ready"
+        deadline = time.monotonic() + 120
+        last_err: Exception | None = None
+        while time.monotonic() < deadline:
+            try:
+                response = requests.get(url, timeout=3)
+                if response.status_code == 200:
+                    return
+                last_err = RuntimeError(f"Keycloak /health/ready returned {response.status_code}")
+            except requests.RequestException as exc:
+                last_err = exc
+            time.sleep(1)
+        raise TimeoutError(f"Keycloak did not become ready at {url}: {last_err}")
+
+
 @pytest.fixture(name="idp", scope="package")
 def idp(
     network: Network,
@@ -22,7 +46,7 @@ def idp(
 ) -> types.TestContainerIDP:
 
     def create() -> types.TestContainerIDP:
-        container = KeycloakContainer(
+        container = _ResilientKeycloakContainer(
             image="quay.io/keycloak/keycloak:26.3.0",
             username=IDP_ROOT_USERNAME,
             password=IDP_ROOT_PASSWORD,

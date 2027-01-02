@@ -13,7 +13,7 @@ from fixtures.serviceaccount import SERVICE_ACCOUNT_BASE, create_service_account
 
 def test_create_saved_view_writes_create_event(
     signoz: types.SigNoz,
-    apply_license: types.Operation,  # pylint: disable=unused-argument
+    create_user_admin: types.Operation,  # pylint: disable=unused-argument
     get_token: Callable[[str, str], str],
 ) -> None:
     token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
@@ -38,7 +38,7 @@ def test_create_saved_view_writes_create_event(
 
 def test_update_service_account_writes_update_event(
     signoz: types.SigNoz,
-    apply_license: types.Operation,  # pylint: disable=unused-argument
+    create_user_admin: types.Operation,  # pylint: disable=unused-argument
     get_token: Callable[[str, str], str],
 ) -> None:
     token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
@@ -62,7 +62,7 @@ def test_update_service_account_writes_update_event(
 
 def test_delete_service_account_writes_delete_event(
     signoz: types.SigNoz,
-    apply_license: types.Operation,  # pylint: disable=unused-argument
+    create_user_admin: types.Operation,  # pylint: disable=unused-argument
     get_token: Callable[[str, str], str],
 ) -> None:
     token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
@@ -80,7 +80,7 @@ def test_delete_service_account_writes_delete_event(
 
 def test_create_service_account_key_writes_attach_event(
     signoz: types.SigNoz,
-    apply_license: types.Operation,  # pylint: disable=unused-argument
+    create_user_admin: types.Operation,  # pylint: disable=unused-argument
     get_token: Callable[[str, str], str],
 ) -> None:
     token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
@@ -106,7 +106,7 @@ def test_create_service_account_key_writes_attach_event(
 
 def test_revoke_service_account_key_writes_detach_event(
     signoz: types.SigNoz,
-    apply_license: types.Operation,  # pylint: disable=unused-argument
+    create_user_admin: types.Operation,  # pylint: disable=unused-argument
     get_token: Callable[[str, str], str],
 ) -> None:
     token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)
@@ -131,7 +131,7 @@ def test_revoke_service_account_key_writes_detach_event(
 
 def test_delete_missing_saved_view_writes_failure_event(
     signoz: types.SigNoz,
-    apply_license: types.Operation,  # pylint: disable=unused-argument
+    create_user_admin: types.Operation,  # pylint: disable=unused-argument
     get_token: Callable[[str, str], str],
 ) -> None:
     token = get_token(USER_ADMIN_EMAIL, USER_ADMIN_PASSWORD)

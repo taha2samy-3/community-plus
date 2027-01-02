@@ -1,0 +1,148 @@
+# Runs Playwright end-to-end tests against a live Community Plus stack built from cmd/community.
+# Needs no secrets.
+name: community-e2e
+
+on:
+  pull_request:
+    branches:
+      - community-plus
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: community-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "22"
+  PNPM_VERSION: "10"
+
+jobs:
+  e2e-check:
+    name: e2e-lint-and-typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: tests/e2e
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: tests/e2e/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm fmt:check
+
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: collectors-and-audit
+            specs: tests/collectors tests/audit-logs
+          - suite: auth-and-shell
+            specs: >-
+              tests/auth
+              tests/routing/guards.spec.ts
+              tests/routing/mount.spec.ts
+              tests/routing/url-state.spec.ts
+              tests/app-shell/shortcuts.spec.ts
+              tests/app-shell/time-picker.spec.ts
+          - suite: dashboards-and-views
+            specs: tests/dashboards/list tests/saved-views tests/quick-filters
+          - suite: explorers-and-apm
+            specs: >-
+              tests/logs-explorer
+              tests/traces-explorer
+              tests/metrics-explorer
+              tests/services
+              tests/service-map
+              tests/exceptions
+          - suite: alerts-and-pipelines
+            specs: tests/alerts tests/logs-pipelines
+    name: e2e-${{ matrix.suite }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@v7
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: tests/e2e/pnpm-lock.yaml
+
+      - name: install python test dependencies
+        working-directory: tests
+        run: uv sync --frozen
+
+      - name: install e2e node dependencies and chromium
+        working-directory: tests/e2e
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+
+      - name: download container images
+        working-directory: tests
+        run: |
+          version() { grep -A3 -- "\"--$1-version\"" conftest.py | sed -n 's/.*default="\(.*\)".*/\1/p'; }
+          for image in \
+            "clickhouse/clickhouse-server:$(version clickhouse)" \
+            "clickhouse/clickhouse-keeper:$(version clickhouse)" \
+            "signoz/signoz-otel-collector:$(version signoz-otel-collector)" \
+            wiremock/wiremock:2.35.1-1; do
+            for attempt in 1 2 3 4 5; do
+              docker pull -q "$image" && break
+              sleep $((attempt * 10))
+            done
+          done
+
+      - name: start community plus stack
+        working-directory: tests
+        run: >-
+          uv run --frozen pytest
+          --basetemp="$RUNNER_TEMP/pytest"
+          -vv --reuse --with-web --sqlstore-provider sqlite
+          e2e/bootstrap/community/setup.py::test_setup
+
+      - name: run playwright e2e (${{ matrix.suite }})
+        working-directory: tests/e2e
+        env:
+          CI: "true"
+          SPECS: ${{ matrix.specs }}
+        run: |
+          # shellcheck disable=SC2086
+          pnpm exec playwright test --project=chromium $SPECS
+
+      - name: teardown community plus stack
+        if: always()
+        working-directory: tests
+        run: >-
+          uv run --frozen pytest
+          --basetemp="$RUNNER_TEMP/pytest"
+          -vv --teardown --sqlstore-provider sqlite
+          e2e/bootstrap/community/setup.py::test_teardown || true
+
+      - name: upload playwright artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-artifacts-${{ matrix.suite }}
+          path: tests/e2e/artifacts
+          if-no-files-found: ignore
+          retention-days: 14
