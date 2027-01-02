@@ -93,7 +93,7 @@ function ClusterRows({
 		} catch (err) {
 			toast.danger(
 				getErrorMessage(err, 'Could not download the support bundle.'),
-				{ duration: 6000 },
+				{ action: { label: 'Dismiss' } },
 			);
 		}
 	}, [id, name]);

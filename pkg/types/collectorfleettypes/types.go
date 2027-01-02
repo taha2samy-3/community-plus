@@ -91,6 +91,7 @@ type CollectorInstance struct {
 // CollectorDetails is where a collector runs, and what it does there.
 type CollectorDetails struct {
 	Role         string `json:"role,omitempty"`
+	Runtime      string `json:"runtime,omitempty"`
 	Host         string `json:"host,omitempty"`
 	OS           string `json:"os,omitempty"`
 	OSDetails    string `json:"osDetails,omitempty"`
@@ -110,10 +111,7 @@ func (i CollectorInstance) IsReadOnly() bool {
 
 // RoleVariant is the name of the config that the collector gets.
 func (i CollectorInstance) RoleVariant() string {
-	if i.Details == nil {
-		return RoleStandalone
-	}
-	return RoleVariant(i.Details.Role, i.Details.OS)
+	return RoleVariantForDetails(i.Details)
 }
 
 type CollectorSource struct {

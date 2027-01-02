@@ -129,6 +129,7 @@ func allSources() []ClusterConfigSource {
 		}},
 		{Name: "host", Kind: SourceKindHostMetrics, Spec: SourceSpec{ScrapeInterval: "60s"}},
 		{Name: "files", Kind: SourceKindLogFiles, Spec: SourceSpec{Paths: []string{"/var/log/*.log", `C:\logs\*.log`}, ExcludePaths: []string{"/var/log/x.log"}, LineStart: `^\d+$`}},
+		{Name: "sysjournal", Kind: SourceKindJournald, Spec: SourceSpec{Units: []string{"sshd.service"}, Priority: "info"}},
 		{Name: "events", Kind: SourceKindWindowsEvents, Spec: SourceSpec{Channels: []string{"System", "My App/Operational"}}},
 		{Name: "pods", Kind: SourceKindKubernetesLogs, Spec: SourceSpec{ExcludeNamespaces: []string{"kube-system"}}},
 		{Name: "kubelet", Kind: SourceKindKubernetesMetrics, Spec: SourceSpec{ScrapeInterval: "60s"}},
@@ -206,13 +207,15 @@ func TestBuildClusterConfigs_EachSourceRunsWhereItBelongs(t *testing.T) {
 	once := append([]string{"http_check/web", "otlp", "prometheus"}, databases...)
 	windows := []string{"file_log/files", "host_metrics/host", "windows_event_log/events/My%20App/Operational", "windows_event_log/events/System"}
 	assert.Equal(t, map[string][]string{
-		"standalone":         sorted(append([]string{"file_log/files", "host_metrics/host"}, once...)...),
-		"machine":            {"file_log/files", "host_metrics/host", "otlp"},
-		"node":               {"file_log/files", "file_log/pods", "host_metrics/host", "kubelet_stats/kubelet", "otlp"},
-		"gateway":            {"otlp", "otlp/traces"},
-		"cluster":            sorted(append([]string{"k8s_cluster/objects", "k8s_events/k8s-events"}, once...)...),
-		"standalone/windows": sorted(append(slices.Clone(windows), once...)...),
-		"machine/windows":    sorted(append([]string{"otlp"}, windows...)...),
+		"standalone":           sorted(append([]string{"file_log/files", "host_metrics/host", "journald/sysjournal"}, once...)...),
+		"machine":              {"file_log/files", "host_metrics/host", "journald/sysjournal", "otlp"},
+		"standalone/container": sorted(append([]string{"file_log/files", "host_metrics/host"}, once...)...),
+		"machine/container":    {"file_log/files", "host_metrics/host", "otlp"},
+		"node":                 {"file_log/files", "file_log/pods", "host_metrics/host", "kubelet_stats/kubelet", "otlp"},
+		"gateway":              {"otlp", "otlp/traces"},
+		"cluster":              sorted(append([]string{"k8s_cluster/objects", "k8s_events/k8s-events"}, once...)...),
+		"standalone/windows":   sorted(append(slices.Clone(windows), once...)...),
+		"machine/windows":      sorted(append([]string{"otlp"}, windows...)...),
 	}, receivers)
 
 	traces := pipelines["standalone"]["traces"].(map[string]any)

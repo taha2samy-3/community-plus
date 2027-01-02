@@ -32,6 +32,7 @@ const (
 
 	platformKubernetes = "kubernetes"
 	platformWindows    = "windows"
+	platformContainer  = "container"
 
 	storageExtension = "file_storage"
 )
@@ -641,8 +642,8 @@ func (s ClusterConfigSource) receivers(secretFilePath, platform string) ([]Named
 			"allocatable_types_to_report": []string{"cpu", "memory", "ephemeral-storage"},
 		}))
 	case SourceKindJournald:
-		// journald invokes the host's journalctl binary; skip Windows and Alpine Kubernetes node containers.
-		if platform == platformWindows || platform == platformKubernetes {
+		// journald invokes the host's journalctl binary; skip Windows, Kubernetes, and Docker/Alpine container roles.
+		if platform == platformWindows || platform == platformKubernetes || platform == platformContainer {
 			return nil, nil
 		}
 		cfg := map[string]any{

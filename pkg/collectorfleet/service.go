@@ -659,7 +659,7 @@ func (s *service) addConfigStatusWithTelemetry(ctx context.Context, cluster coll
 			col.Incompatible = true
 			col.MissingComponents = missing
 		}
-		variant := collectorfleettypes.RoleVariant(col.Details.Role, col.Details.OS)
+		variant := collectorfleettypes.RoleVariantForDetails(&col.Details)
 		if col.State != collectorfleettypes.StateDisconnected && !col.Details.ReadOnly && !col.Incompatible &&
 			col.ConfigHash != "" && col.ConfigHash != latest.DeliveryHash(variant) {
 			switch {

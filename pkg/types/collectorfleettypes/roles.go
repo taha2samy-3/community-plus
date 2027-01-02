@@ -24,7 +24,8 @@ const (
 	RoleGateway = "gateway"
 	RoleCluster = "cluster"
 
-	windowsSuffix = "/windows"
+	windowsSuffix   = "/windows"
+	containerSuffix = "/container"
 
 	// A test or an own folder can move the queue. The default is the volume of the installers.
 	storageDirectory = "${env:SIGNOZ_STORAGE_DIR:-/var/lib/otelcol/supervisor/queue}"
@@ -48,6 +49,8 @@ type collectorRole struct {
 var collectorRoles = []collectorRole{
 	{name: RoleStandalone, runs: []string{runsOnMachine, runsOnce}},
 	{name: RoleMachine, runs: []string{runsOnMachine}},
+	{name: RoleStandalone + containerSuffix, platform: platformContainer, runs: []string{runsOnMachine, runsOnce}},
+	{name: RoleMachine + containerSuffix, platform: platformContainer, runs: []string{runsOnMachine}},
 	{name: RoleNode, platform: platformKubernetes, runs: []string{runsOnMachine}},
 	{name: RoleGateway, platform: platformKubernetes},
 	{name: RoleCluster, platform: platformKubernetes, runs: []string{runsOnce}},
@@ -64,6 +67,24 @@ func RoleVariant(role, os string) string {
 		return role
 	}
 	return RoleStandalone
+}
+
+// RoleVariantForDetails picks the config variant for a collector, gating container
+// deployments (Docker/Alpine image) separately from native Linux systemd hosts.
+func RoleVariantForDetails(d *CollectorDetails) string {
+	if d == nil {
+		return RoleStandalone
+	}
+	if strings.EqualFold(d.OS, platformWindows) {
+		return RoleVariant(d.Role, d.OS)
+	}
+	base := cmp.Or(d.Role, RoleStandalone)
+	isContainer := strings.EqualFold(d.Runtime, platformContainer) ||
+		strings.Contains(strings.ToLower(d.OSDetails), "alpine")
+	if isContainer && (base == RoleStandalone || base == RoleMachine) {
+		return base + containerSuffix
+	}
+	return RoleVariant(d.Role, d.OS)
 }
 
 func (r collectorRole) reads(definition receiverKind) bool {

@@ -399,9 +399,13 @@ func TestExtraSourcesAndPrometheusEnhancements(t *testing.T) {
 	assert.Contains(t, ver.YAML, "kafka_metrics/redpanda-metrics:")
 	assert.Contains(t, ver.YAML, "docker_stats/docker-containers:")
 	assert.Contains(t, ver.YAML, "haproxy/edge-haproxy:")
-	// Windows and Kubernetes node roles skip Linux-host-only journald cleanly.
+	// Windows, Kubernetes node, and Docker/Alpine container roles skip native-host-only journald cleanly.
 	assert.NotContains(t, ver.RoleYAML[collectorfleettypes.RoleStandalone+"/windows"], "journald/systemd-core:")
+	assert.NotContains(t, ver.RoleYAML[collectorfleettypes.RoleStandalone+"/container"], "journald/systemd-core:")
 	assert.NotContains(t, ver.RoleYAML[collectorfleettypes.RoleNode], "journald/systemd-core:")
+	assert.Equal(t, collectorfleettypes.RoleStandalone+"/container", collectorfleettypes.RoleVariantForDetails(&collectorfleettypes.CollectorDetails{Role: collectorfleettypes.RoleStandalone, OS: "linux", Runtime: "container"}))
+	assert.Equal(t, collectorfleettypes.RoleStandalone+"/container", collectorfleettypes.RoleVariantForDetails(&collectorfleettypes.CollectorDetails{Role: collectorfleettypes.RoleStandalone, OS: "linux", OSDetails: "Alpine Linux 3.25"}))
+	assert.Equal(t, collectorfleettypes.RoleStandalone, collectorfleettypes.RoleVariantForDetails(&collectorfleettypes.CollectorDetails{Role: collectorfleettypes.RoleStandalone, OS: "linux", OSDetails: "Ubuntu 24.04"}))
 
 	// Secret referenced by syslog cert must NOT be deletable.
 	require.Error(t, svc.DeleteSecret(ctx, org, certSecret.ID))

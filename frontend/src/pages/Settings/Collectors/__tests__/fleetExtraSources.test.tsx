@@ -4,6 +4,7 @@ import {
 	screen,
 	userEvent,
 	waitFor,
+	within,
 } from 'tests/test-utils';
 import * as collectorsApi from 'api/collectors';
 import { USER_ROLES } from 'types/roles';
@@ -278,9 +279,9 @@ describe('PR F extra sources, Prometheus enhancements, and cluster support bundl
 				secrets={[]}
 			/>,
 		);
-		const attrInput = screen
-			.getByTestId('sql-query-attrs-0')
-			.querySelector('input') as HTMLInputElement;
+		const attrInput = within(screen.getByTestId('sql-query-attrs-0')).getByRole(
+			'textbox',
+		) as HTMLInputElement;
 		await user.type(attrInput, 'status, region');
 		expect(attrInput.value).toBe('status, region');
 
@@ -303,9 +304,9 @@ describe('PR F extra sources, Prometheus enhancements, and cluster support bundl
 				secrets={[]}
 			/>,
 		);
-		const freshInput = screen
-			.getByTestId('sql-query-attrs-0')
-			.querySelector('input') as HTMLInputElement;
+		const freshInput = within(screen.getByTestId('sql-query-attrs-0')).getByRole(
+			'textbox',
+		) as HTMLInputElement;
 		expect(freshInput.value).toBe('');
 	});
 

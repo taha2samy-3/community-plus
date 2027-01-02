@@ -171,7 +171,7 @@ function SourceLocalFields({
 					<div className={styles.formRow}>
 						<InputField
 							label="Listen address"
-							description="Host and port the collector binds to. In Docker/Kubernetes, expose this port explicitly on the standalone or cluster collector."
+							description="Host and port the collector binds to. Pass &syslogPort=<port>&syslogProtocol=udp|tcp to the Docker or Kubernetes installer to publish this port explicitly."
 							required
 							value={values.listenAddress}
 							placeholder="0.0.0.0:54526"

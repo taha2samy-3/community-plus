@@ -56,6 +56,9 @@ type installValues struct {
 	// Access is who can send data to the collector: machine, network or containers.
 	Access             string
 	GRPCPort, HTTPPort int
+	SyslogPort         int
+	SyslogProtocol     string
+	SyslogK8sProtocol  string
 	ReadsHost          bool
 	Replicas           int
 	// Checksum changes with the address and the token, so that running pods take new ones.
@@ -115,6 +118,23 @@ func renderInstall(cluster *collectorfleettypes.CollectorCluster, token string, 
 	}
 	if values.Replicas, err = installNumber(query, "replicas", 2, 100); err != nil {
 		return nil, err
+	}
+	if rawSyslogPort := query.Get("syslogPort"); rawSyslogPort != "" {
+		if values.SyslogPort, err = installNumber(query, "syslogPort", 0, 65535); err != nil {
+			return nil, err
+		}
+		proto := strings.ToLower(strings.TrimSpace(query.Get("syslogProtocol")))
+		if proto == "" {
+			proto = "udp"
+		}
+		if proto != "udp" && proto != "tcp" {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "syslogProtocol must be udp or tcp")
+		}
+		if proto == "tcp" && (values.SyslogPort == values.GRPCPort || values.SyslogPort == values.HTTPPort || values.SyslogPort == 4317 || values.SyslogPort == 4318) {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "syslogPort cannot collide with OTLP TCP ports")
+		}
+		values.SyslogProtocol = proto
+		values.SyslogK8sProtocol = strings.ToUpper(proto)
 	}
 	var out bytes.Buffer
 	if err := installTemplates.ExecuteTemplate(&out, platform.file, values); err != nil {
