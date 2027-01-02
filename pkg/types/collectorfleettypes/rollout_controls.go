@@ -224,23 +224,17 @@ func MissingComponents(required, available []string) []string {
 		singular := strings.TrimSuffix(sec, "s")
 		found := false
 		for entry := range have {
-			// Require section-scoped match so e.g. receivers:otlp never satisfies exporters:otlp.
+			// Require section-scoped, whole-segment matching so e.g. receivers:otlp never satisfies
+			// exporters:otlp and exporters:otlp never matches .../exporter/otlphttp.
 			if strings.HasPrefix(entry, sec+":") {
 				rest := strings.TrimPrefix(entry, sec+":")
-				if rest == bare || rest == compact || strings.HasPrefix(rest, bare+"/") || strings.HasPrefix(rest, compact+"/") ||
-					strings.Contains(rest, "/"+singular+"/"+bare) || strings.Contains(rest, "/"+singular+"/"+compact) {
+				if componentMatchesSegment(rest, singular, bare, compact) {
 					found = true
 					break
 				}
 				continue
 			}
-			if strings.Contains(entry, "/"+singular+"/") &&
-				(strings.HasSuffix(entry, "/"+compact) || strings.HasSuffix(entry, "/"+bare) ||
-					strings.HasSuffix(entry, "/"+compact+singular) || strings.HasSuffix(entry, "/"+bare+singular) ||
-					strings.Contains(entry, "/"+compact+"/") || strings.Contains(entry, "/"+bare+"/") ||
-					strings.Contains(entry, "/"+compact+singular+"/") || strings.Contains(entry, "/"+bare+singular+"/") ||
-					strings.Contains(entry, "/"+compact+"@") || strings.Contains(entry, "/"+bare+"@") ||
-					strings.Contains(entry, "/"+compact+singular+"@") || strings.Contains(entry, "/"+bare+singular+"@")) {
+			if componentMatchesSegment(entry, singular, bare, compact) {
 				found = true
 				break
 			}
@@ -250,4 +244,27 @@ func MissingComponents(required, available []string) []string {
 		}
 	}
 	return missing
+}
+
+func componentMatchesSegment(raw, singular, bare, compact string) bool {
+	cleaned, _, _ := strings.Cut(raw, "@")
+	cleaned = strings.Trim(cleaned, "/")
+	if cleaned == "" {
+		return false
+	}
+	matchesName := func(seg string) bool {
+		return seg == bare || seg == compact || seg == bare+singular || seg == compact+singular
+	}
+	parts := strings.Split(cleaned, "/")
+	if len(parts) == 1 {
+		return matchesName(parts[0])
+	}
+	// Require the parent section segment (receiver/processor/exporter/connector/extension)
+	// immediately preceding the component segment, or matching right before a sub-version like v2.
+	for i := 0; i < len(parts)-1; i++ {
+		if parts[i] == singular && matchesName(parts[i+1]) {
+			return true
+		}
+	}
+	return false
 }

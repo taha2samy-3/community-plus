@@ -44,9 +44,24 @@ type opampSession struct {
 	// offeredHash is the version last sent on this connection, whatever the collector reports later.
 	offeredHash string
 	// variant is the role that the collector told, which it does only once.
-	variant           string
-	componentsChecked bool
-	componentsHash    string
+	variant             string
+	componentsChecked   bool
+	componentsRequested bool
+	componentsHash      string
+}
+
+func (s *opampSession) takeComponentsRequested() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	was := s.componentsRequested
+	s.componentsRequested = false
+	return was
+}
+
+func (s *opampSession) markComponentsRequested() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.componentsRequested = true
 }
 
 func (s *opampSession) hasCheckedComponents() bool {
@@ -194,19 +209,22 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 
 	if !session.isHTTP {
 		if session.tokenHash != "" {
-			// Revalidate session token on every WebSocket message so expired grace tokens are cut off.
-			if current, err := s.store.GetClusterByID(ctx, session.cluster.ID); err == nil {
-				now := s.now()
-				valid := session.tokenHash == current.TokenHash ||
-					(current.PrevTokenHash != "" && current.PrevTokenExpiresAt != nil && now.Before(*current.PrevTokenExpiresAt) && session.tokenHash == current.PrevTokenHash)
-				if !valid {
-					_ = conn.Disconnect()
-					return &protobufs.ServerToAgent{
-						ErrorResponse: &protobufs.ServerErrorResponse{
-							Type:         protobufs.ServerErrorResponseType_ServerErrorResponseType_BadRequest,
-							ErrorMessage: "cluster token expired",
-						},
-					}
+			// Revalidate session token on every WebSocket message and fail closed on lookup error.
+			current, err := s.store.GetClusterByID(ctx, session.cluster.ID)
+			now := s.now()
+			valid := err == nil && (session.tokenHash == current.TokenHash ||
+				(current.PrevTokenHash != "" && current.PrevTokenExpiresAt != nil && now.Before(*current.PrevTokenExpiresAt) && session.tokenHash == current.PrevTokenHash))
+			if !valid {
+				_ = conn.Disconnect()
+				msgText := "cluster token expired"
+				if err != nil {
+					msgText = "unable to validate cluster token"
+				}
+				return &protobufs.ServerToAgent{
+					ErrorResponse: &protobufs.ServerErrorResponse{
+						Type:         protobufs.ServerErrorResponseType_ServerErrorResponseType_BadRequest,
+						ErrorMessage: msgText,
+					},
 				}
 			}
 		}
@@ -224,9 +242,11 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 
 	details := collectorDetails(msg, session.address)
 	labels := collectorLabels(msg)
-	available := extractAvailableComponents(msg.GetAvailableComponents())
+	ac := msg.GetAvailableComponents()
+	available := extractAvailableComponents(ac)
+	hasAvailableComponents := len(available) > 0 || (ac != nil && session.takeComponentsRequested())
 	reportedComponentsHash := ""
-	if ac := msg.GetAvailableComponents(); ac != nil && len(ac.GetHash()) > 0 {
+	if ac != nil && len(ac.GetHash()) > 0 {
 		reportedComponentsHash = hex.EncodeToString(ac.GetHash())
 	}
 	if details != nil {
@@ -243,6 +263,7 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 		Details:                 details,
 		Labels:                  labels,
 		AvailableComponents:     available,
+		HasAvailableComponents:  hasAvailableComponents,
 		AvailableComponentsHash: reportedComponentsHash,
 		SeenAt:                  s.now(),
 	}
@@ -329,7 +350,7 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 	}
 	// Request AvailableComponents only when missing or when the collector's reported hash changed.
 	if msg.GetCapabilities()&uint64(protobufs.AgentCapabilities_AgentCapabilities_ReportsAvailableComponents) != 0 {
-		if len(available) > 0 {
+		if hasAvailableComponents {
 			session.markComponentsChecked(reportedComponentsHash)
 		} else {
 			needCheck := !session.hasCheckedComponents() ||
@@ -338,6 +359,7 @@ func (s *service) onMessage(ctx context.Context, session *opampSession, conn opa
 				if err := loadStored(); err == nil {
 					if len(stored.AvailableComponents) == 0 ||
 						(reportedComponentsHash != "" && reportedComponentsHash != stored.AvailableComponentsHash) {
+						session.markComponentsRequested()
 						resp.Flags |= uint64(protobufs.ServerToAgentFlags_ServerToAgentFlags_ReportAvailableComponents)
 					} else {
 						session.markComponentsChecked(cmp.Or(reportedComponentsHash, stored.AvailableComponentsHash))

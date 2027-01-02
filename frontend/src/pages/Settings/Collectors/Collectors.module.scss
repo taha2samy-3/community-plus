@@ -421,9 +421,13 @@
 }
 
 .queryInput {
-	min-width: 260px;
-	flex: 1 1 260px;
-	max-width: 440px;
+	min-width: 340px;
+	flex: 1 1 340px;
+	max-width: 480px;
+
+	@media (max-width: 640px) {
+		min-width: 220px;
+	}
 }
 
 .tag {

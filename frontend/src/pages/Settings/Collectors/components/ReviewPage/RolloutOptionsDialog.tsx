@@ -140,6 +140,12 @@ function RolloutOptionsDialog({
 					setLocalError('Every stage label needs both a key and a value.');
 					return;
 				}
+				if (Object.prototype.hasOwnProperty.call(labels, key)) {
+					setLocalError(
+						`Stage "${name}" has duplicate label key "${key}". Remove or rename the duplicate.`,
+					);
+					return;
+				}
 				labels[key] = value;
 			}
 			if (Object.keys(labels).length === 0) {

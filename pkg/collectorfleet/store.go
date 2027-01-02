@@ -97,6 +97,7 @@ type InstanceHeartbeat struct {
 	Details                 *collectorfleettypes.CollectorDetails
 	Labels                  map[string]string
 	AvailableComponents     []string
+	HasAvailableComponents  bool
 	AvailableComponentsHash string
 	SeenAt                  time.Time
 }
@@ -349,7 +350,10 @@ func (s *sqlStore) UpsertInstance(ctx context.Context, update InstanceHeartbeat)
 			existing.Labels = update.Labels
 			existing.Ephemeral = collectorfleettypes.IsEphemeralLabel(update.Labels)
 		}
-		if len(update.AvailableComponents) > 0 {
+		if update.HasAvailableComponents {
+			existing.AvailableComponents = update.AvailableComponents
+			existing.AvailableComponentsHash = update.AvailableComponentsHash
+		} else if len(update.AvailableComponents) > 0 {
 			existing.AvailableComponents = update.AvailableComponents
 			existing.AvailableComponentsHash = update.AvailableComponentsHash
 		} else if update.AvailableComponentsHash != "" && len(existing.AvailableComponents) > 0 && existing.AvailableComponentsHash == "" {

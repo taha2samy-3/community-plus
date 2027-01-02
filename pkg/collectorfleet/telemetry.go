@@ -317,11 +317,12 @@ func addUsage(out *collectorfleettypes.CollectorTelemetry, values map[string][]t
 	}
 }
 
-// clusterHealthTelemetry fetches last-hour exporter delivery and queue peak metrics per cluster
-// so ComputeClusterHealth reflects real destination drops and queue saturation.
+// clusterHealthTelemetry fetches last-hour exporter delivery and per-exporter peak queue
+// utilization per cluster so ComputeClusterHealth reflects real destination drops and saturation.
 func (s *service) clusterHealthTelemetry(
 	ctx context.Context,
 	orgID valuer.UUID,
+	clusters []collectorfleettypes.CollectorCluster,
 	instances []collectorfleettypes.CollectorInstance,
 ) map[string]*collectorfleettypes.HealthTelemetryInput {
 	s.mu.RLock()
@@ -333,63 +334,102 @@ func (s *service) clusterHealthTelemetry(
 	now := s.now()
 	since := now.Add(-time.Hour)
 	var uids []string
-	clusterByUID := make(map[string]string, len(instances))
+	uidSeen := map[string]bool{}
+	clustersByUID := map[string][]string{}
+	clusterIDByName := map[string]string{}
+	for _, c := range clusters {
+		clusterIDByName[c.Name] = c.ID.StringValue()
+	}
 	for _, inst := range instances {
-		if len(uids) >= maxTelemetryCollectors || !inst.LastSeenAt.After(since) {
+		if !inst.LastSeenAt.After(since) {
 			continue
 		}
-		uids = append(uids, inst.InstanceUID)
-		clusterByUID[inst.InstanceUID] = inst.ClusterID.StringValue()
+		cid := inst.ClusterID.StringValue()
+		if !uidSeen[inst.InstanceUID] {
+			if len(uids) >= maxTelemetryCollectors {
+				continue
+			}
+			uidSeen[inst.InstanceUID] = true
+			uids = append(uids, inst.InstanceUID)
+		}
+		clustersByUID[inst.InstanceUID] = append(clustersByUID[inst.InstanceUID], cid)
 	}
 	if len(uids) == 0 {
 		return nil
 	}
 
-	// Guard against runaway cluster list latency: bound health telemetry lookup tightly.
 	hCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
 	selector := strconv.Quote(instanceLabel) + "=~" + strconv.Quote(strings.Join(uids, "|"))
-	by := strconv.Quote(instanceLabel)
-	values := map[string][]telemetryValue{}
+	by := strconv.Quote(instanceLabel) + `, "k8s.cluster.name", exporter`
+	type scopedValue struct {
+		uid      string
+		cluster  string
+		exporter string
+		value    float64
+		points   []collectorfleettypes.UsagePoint
+	}
+	values := map[string][]scopedValue{}
 	var mu sync.Mutex
 	group, groupCtx := errgroup.WithContext(hCtx)
 	group.SetLimit(telemetryQueries)
-	read := func(key, expr, part string) {
+	read := func(key, expr string, start time.Time, withPoints bool) {
 		group.Go(func() error {
-			start := now.Add(-2 * time.Minute)
 			series, err := runPromQuery(groupCtx, q, orgID, uint64(start.UnixMilli()), uint64(now.UnixMilli()), expr)
 			if err != nil {
 				return err
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			values[key] = append(values[key], telemetryValues(series, part, false)...)
+			for _, ts := range series {
+				uid := labelValue(ts.Labels, instanceLabel)
+				cname := labelValue(ts.Labels, "k8s.cluster.name")
+				exp := labelValue(ts.Labels, "exporter")
+				val, _, ok := latestValidPoint(ts)
+				if !ok && !withPoints {
+					continue
+				}
+				var pts []collectorfleettypes.UsagePoint
+				if withPoints {
+					for _, p := range ts.Values {
+						if p != nil && !math.IsNaN(p.Value) {
+							pts = append(pts, collectorfleettypes.UsagePoint{At: time.UnixMilli(p.Timestamp).UTC(), Value: p.Value})
+						}
+					}
+					if len(pts) == 0 {
+						continue
+					}
+				}
+				values[key] = append(values[key], scopedValue{uid: uid, cluster: cname, exporter: exp, value: val, points: pts})
+			}
 			return nil
 		})
 	}
+	recent := now.Add(-2 * time.Minute)
 	for _, signal := range telemetrySignals {
 		unit := telemetryUnits[signal]
-		read("sent "+signal, fmt.Sprintf("sum by (%s, exporter) (increase(otelcol_exporter_sent_%s{%s}[1h]))", by, unit, selector), "exporter")
-		read("failed "+signal, fmt.Sprintf("sum by (%s, exporter) (increase(otelcol_exporter_send_failed_%s{%s}[1h]))", by, unit, selector), "exporter")
+		read("sent "+signal, fmt.Sprintf("sum by (%s) (increase(otelcol_exporter_sent_%s{%s}[1h]))", by, unit, selector), recent, false)
+		read("failed "+signal, fmt.Sprintf("sum by (%s) (increase(otelcol_exporter_send_failed_%s{%s}[1h]))", by, unit, selector), recent, false)
 	}
-	read("queue", fmt.Sprintf("sum by (%s) (otelcol_exporter_queue_size{%s})", by, selector), "")
-	read("capacity", fmt.Sprintf("sum by (%s) (otelcol_exporter_queue_capacity{%s})", by, selector), "")
+	// Read full 1h window per exporter so a single saturated exporter or earlier peak is never diluted.
+	read("queue", fmt.Sprintf("sum by (%s) (otelcol_exporter_queue_size{%s})", by, selector), since, true)
+	read("capacity", fmt.Sprintf("sum by (%s) (otelcol_exporter_queue_capacity{%s})", by, selector), since, true)
 	if err := group.Wait(); err != nil {
 		s.logger.Errorf(ctx, "failed to load cluster health telemetry: %v", err)
 		return nil
 	}
 
-	queueByUID := map[string]float64{}
-	capByUID := map[string]float64{}
-	hasDataByUID := map[string]bool{}
-	for _, v := range values["queue"] {
-		queueByUID[v.collector] += v.value
-		hasDataByUID[v.collector] = true
-	}
-	for _, v := range values["capacity"] {
-		capByUID[v.collector] += v.value
-		hasDataByUID[v.collector] = true
+	resolveCluster := func(uid, clusterName string) string {
+		if clusterName != "" {
+			if cid, ok := clusterIDByName[clusterName]; ok && slices.Contains(clustersByUID[uid], cid) {
+				return cid
+			}
+		}
+		if list := clustersByUID[uid]; len(list) == 1 {
+			return list[0]
+		}
+		return ""
 	}
 
 	out := map[string]*collectorfleettypes.HealthTelemetryInput{}
@@ -401,14 +441,42 @@ func (s *service) clusterHealthTelemetry(
 		}
 		return entry
 	}
-	for _, uid := range uids {
-		cid := clusterByUID[uid]
-		if hasDataByUID[uid] {
-			entry := ensure(cid)
-			entry.HasData = true
-			if capByUID[uid] > 0 {
-				pct := (queueByUID[uid] / capByUID[uid]) * 100
-				if pct > entry.QueuePeakPercent {
+
+	type expKey struct{ cid, uid, exporter string }
+	queueSeries := map[expKey][]collectorfleettypes.UsagePoint{}
+	capSeries := map[expKey]map[time.Time]float64{}
+	for _, v := range values["queue"] {
+		cid := resolveCluster(v.uid, v.cluster)
+		if cid == "" {
+			continue
+		}
+		ensure(cid).HasData = true
+		k := expKey{cid, v.uid, v.exporter}
+		queueSeries[k] = append(queueSeries[k], v.points...)
+	}
+	for _, v := range values["capacity"] {
+		cid := resolveCluster(v.uid, v.cluster)
+		if cid == "" {
+			continue
+		}
+		ensure(cid).HasData = true
+		k := expKey{cid, v.uid, v.exporter}
+		if capSeries[k] == nil {
+			capSeries[k] = map[time.Time]float64{}
+		}
+		for _, p := range v.points {
+			capSeries[k][p.At] = p.Value
+		}
+	}
+	for k, pts := range queueSeries {
+		caps := capSeries[k]
+		if len(caps) == 0 {
+			continue
+		}
+		entry := ensure(k.cid)
+		for _, p := range pts {
+			if c := caps[p.At]; c > 0 {
+				if pct := (p.Value / c) * 100; pct > entry.QueuePeakPercent {
 					entry.QueuePeakPercent = pct
 				}
 			}
@@ -416,8 +484,8 @@ func (s *service) clusterHealthTelemetry(
 	}
 	for _, signal := range telemetrySignals {
 		for _, v := range values["sent "+signal] {
-			if isFinalExporter(v.part) {
-				if cid := clusterByUID[v.collector]; cid != "" {
+			if isFinalExporter(v.exporter) {
+				if cid := resolveCluster(v.uid, v.cluster); cid != "" {
 					entry := ensure(cid)
 					entry.HasData = true
 					entry.Sent += v.value
@@ -425,8 +493,8 @@ func (s *service) clusterHealthTelemetry(
 			}
 		}
 		for _, v := range values["failed "+signal] {
-			if isFinalExporter(v.part) {
-				if cid := clusterByUID[v.collector]; cid != "" {
+			if isFinalExporter(v.exporter) {
+				if cid := resolveCluster(v.uid, v.cluster); cid != "" {
 					entry := ensure(cid)
 					entry.HasData = true
 					entry.Failed += v.value

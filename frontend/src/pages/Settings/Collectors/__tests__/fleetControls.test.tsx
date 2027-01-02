@@ -432,4 +432,29 @@ describe('PR D fleet health, rollouts, query syntax, and OpAMP controls', () => 
 		expect(screen.queryByTestId('rollout-controls')).not.toBeInTheDocument();
 		expect(screen.queryByTestId('rollout-stages')).not.toBeInTheDocument();
 	});
+
+	it('rejects duplicate label keys within the same rollout stage', async () => {
+		api.updateClusterOptions.mockResolvedValue(cluster);
+		render(
+			<RolloutOptionsDialog
+				cluster={{
+					...cluster,
+					rolloutOptions: {
+						maxErrors: 0,
+						stages: [{ name: 'canary', labels: { env: 'prod' } }],
+					},
+				}}
+				clusters={[cluster]}
+				onClose={jest.fn()}
+			/>,
+		);
+		await user.click(screen.getByTestId('rollout-stage-add-label-0'));
+		await user.type(screen.getByTestId('rollout-stage-key-0-1-field'), 'env');
+		await user.type(screen.getByTestId('rollout-stage-value-0-1-field'), 'stage');
+		await user.click(screen.getByRole('button', { name: 'Save' }));
+		expect(await screen.findByTestId('rollout-options-error')).toHaveTextContent(
+			'duplicate label key "env"',
+		);
+		expect(api.updateClusterOptions).not.toHaveBeenCalled();
+	});
 });

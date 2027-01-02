@@ -212,7 +212,7 @@ func (s *service) ListClusters(ctx context.Context, orgID valuer.UUID) ([]collec
 	if err != nil {
 		return nil, err
 	}
-	healthTelemetry := s.clusterHealthTelemetry(ctx, orgID, instances)
+	healthTelemetry := s.clusterHealthTelemetry(ctx, orgID, clusters, instances)
 	byCluster := make(map[string][]collectorfleettypes.CollectorInstance, len(clusters))
 	for _, inst := range instances {
 		key := inst.ClusterID.StringValue()
@@ -238,7 +238,7 @@ func (s *service) GetCluster(ctx context.Context, orgID, id valuer.UUID) (*colle
 	if err != nil {
 		return nil, err
 	}
-	healthTelemetry := s.clusterHealthTelemetry(ctx, orgID, instances)
+	healthTelemetry := s.clusterHealthTelemetry(ctx, orgID, []collectorfleettypes.CollectorCluster{*cluster}, instances)
 	view := s.buildClusterView(*cluster, instances, true)
 	if err := s.addConfigStatusWithTelemetry(ctx, *cluster, instances, &view, healthTelemetry[id.StringValue()]); err != nil {
 		return nil, err
@@ -324,6 +324,7 @@ func (s *service) RotateClusterTokenWithGrace(ctx context.Context, orgID, id val
 		return nil, err
 	}
 	updatedAt := s.now()
+	newTokenHash := collectorfleettypes.HashClusterToken(token)
 	var prevHash string
 	var prevExpiresAt *time.Time
 	if grace > 0 {
@@ -331,7 +332,7 @@ func (s *service) RotateClusterTokenWithGrace(ctx context.Context, orgID, id val
 		exp := updatedAt.Add(grace)
 		prevExpiresAt = &exp
 	}
-	if err := s.store.UpdateClusterTokenHashWithGrace(ctx, orgID, id, collectorfleettypes.HashClusterToken(token), prevHash, prevExpiresAt, updatedAt); err != nil {
+	if err := s.store.UpdateClusterTokenHashWithGrace(ctx, orgID, id, newTokenHash, prevHash, prevExpiresAt, updatedAt); err != nil {
 		return nil, err
 	}
 	cluster.UpdatedAt = updatedAt
@@ -341,6 +342,8 @@ func (s *service) RotateClusterTokenWithGrace(ctx context.Context, orgID, id val
 		s.cancelGraceTimer(id)
 		s.disconnectCluster(id, true)
 	} else {
+		// Immediately revoke any older-generation sessions that match neither the new nor permitted previous token.
+		s.disconnectDisallowedSessions(id, newTokenHash, prevHash)
 		s.scheduleGraceDisconnect(id, prevHash, grace)
 	}
 	instances, err := s.store.ListInstancesByCluster(ctx, id)
@@ -980,6 +983,56 @@ func (s *service) cancelGraceTimer(clusterID valuer.UUID) {
 	}
 }
 
+func (s *service) disconnectMatchingSessions(clusterID valuer.UUID, shouldClose func(*liveOpAMPConn) bool) {
+	key := clusterID.StringValue()
+	var toClose []*liveOpAMPConn
+	var markGone []string
+	s.mu.Lock()
+	bucket := s.connections[key]
+	for conn, entry := range bucket {
+		if shouldClose(entry) {
+			delete(bucket, conn)
+			toClose = append(toClose, entry)
+		}
+	}
+	if len(bucket) == 0 {
+		delete(s.connections, key)
+	}
+	for _, entry := range toClose {
+		if entry.instanceUID == "" {
+			continue
+		}
+		stillConnected := false
+		for _, other := range bucket {
+			if other.instanceUID == entry.instanceUID {
+				stillConnected = true
+				break
+			}
+		}
+		if !stillConnected {
+			markGone = append(markGone, entry.instanceUID)
+		}
+	}
+	s.mu.Unlock()
+
+	now := s.now()
+	for _, entry := range toClose {
+		_ = entry.conn.Disconnect()
+	}
+	for _, uid := range markGone {
+		_ = s.store.MarkInstanceDisconnected(context.Background(), clusterID, uid, now)
+	}
+}
+
+func (s *service) disconnectDisallowedSessions(clusterID valuer.UUID, currentHash, prevHash string) {
+	s.disconnectMatchingSessions(clusterID, func(entry *liveOpAMPConn) bool {
+		if entry.session == nil {
+			return true
+		}
+		return entry.session.tokenHash != currentHash && (prevHash == "" || entry.session.tokenHash != prevHash)
+	})
+}
+
 func (s *service) scheduleGraceDisconnect(clusterID valuer.UUID, prevHash string, grace time.Duration) {
 	key := clusterID.StringValue()
 	s.mu.Lock()
@@ -989,20 +1042,10 @@ func (s *service) scheduleGraceDisconnect(clusterID valuer.UUID, prevHash string
 	s.graceTimers[key] = time.AfterFunc(grace, func() {
 		s.mu.Lock()
 		delete(s.graceTimers, key)
-		var toClose []*liveOpAMPConn
-		for _, entry := range s.connections[key] {
-			if entry.session != nil && entry.session.tokenHash == prevHash {
-				toClose = append(toClose, entry)
-			}
-		}
 		s.mu.Unlock()
-		now := s.now()
-		for _, entry := range toClose {
-			_ = entry.conn.Disconnect()
-			if entry.instanceUID != "" {
-				_ = s.store.MarkInstanceDisconnected(context.Background(), clusterID, entry.instanceUID, now)
-			}
-		}
+		s.disconnectMatchingSessions(clusterID, func(entry *liveOpAMPConn) bool {
+			return entry.session != nil && entry.session.tokenHash == prevHash
+		})
 	})
 	s.mu.Unlock()
 }

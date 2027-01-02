@@ -332,4 +332,65 @@ func TestPRD_QodoRegressions(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, paused.Collectors, 1)
 	assert.False(t, paused.Collectors[0].Drifted, "waiting collector on last applied version must not be flagged as drifted after pause")
+
+	// Qodo round 2 #6: exporters:otlp must NOT match .../exporter/otlphttp.
+	otlpMismatch := collectorfleettypes.MissingComponents(
+		[]string{"exporters:otlp"},
+		[]string{"github.com/open-telemetry/opentelemetry-collector-contrib/exporter/otlphttp"},
+	)
+	assert.Equal(t, []string{"exporters/otlp"}, otlpMismatch)
+
+	// Qodo round 2 #5: explicit empty AvailableComponents report clears stored list and hash.
+	require.NoError(t, raw.store.UpsertInstance(ctx, InstanceHeartbeat{
+		ClusterID:               c2.ID,
+		InstanceUID:             "waiter",
+		State:                   collectorfleettypes.StateConnected,
+		AvailableComponents:     []string{"exporters:otlp_http"},
+		HasAvailableComponents:  true,
+		AvailableComponentsHash: "h1",
+		SeenAt:                  base,
+	}))
+	require.NoError(t, raw.store.UpsertInstance(ctx, InstanceHeartbeat{
+		ClusterID:               c2.ID,
+		InstanceUID:             "waiter",
+		State:                   collectorfleettypes.StateConnected,
+		AvailableComponents:     nil,
+		HasAvailableComponents:  true,
+		AvailableComponentsHash: "h2",
+		SeenAt:                  base.Add(time.Second),
+	}))
+	insts, err := raw.store.ListInstancesByCluster(ctx, c2.ID)
+	require.NoError(t, err)
+	require.Len(t, insts, 1)
+	assert.Empty(t, insts[0].AvailableComponents)
+	assert.Equal(t, "h2", insts[0].AvailableComponentsHash)
+
+	// Qodo round 2 #2 & #3: rotating twice revokes first-gen session immediately without disconnecting reconnected UID.
+	c3, err := svc.CreateCluster(ctx, org, &collectorfleettypes.PostableCluster{Name: "rot2"})
+	require.NoError(t, err)
+	rot1, err := svc.RotateClusterTokenWithGrace(ctx, org, c3.ID, 1)
+	require.NoError(t, err)
+	oldConn := &trackingConn{}
+	newConn := &trackingConn{}
+	raw.trackConnection(&opampSession{cluster: &collectorfleettypes.CollectorCluster{ID: c3.ID}, tokenHash: collectorfleettypes.HashClusterToken(c3.Token)}, oldConn, "same-uid", []byte("same-uid"))
+	raw.trackConnection(&opampSession{cluster: &collectorfleettypes.CollectorCluster{ID: c3.ID}, tokenHash: collectorfleettypes.HashClusterToken(rot1.Token)}, newConn, "same-uid", []byte("same-uid"))
+	require.NoError(t, raw.store.UpsertInstance(ctx, InstanceHeartbeat{ClusterID: c3.ID, InstanceUID: "same-uid", State: collectorfleettypes.StateConnected, SeenAt: base}))
+	_, err = svc.RotateClusterTokenWithGrace(ctx, org, c3.ID, 1)
+	require.NoError(t, err)
+	assert.True(t, oldConn.disconnected, "first-generation token session must be closed immediately on second rotation")
+	assert.False(t, newConn.disconnected, "previous-generation token session must remain open during new grace window")
+	reloaded, err := raw.store.ListInstancesByCluster(ctx, c3.ID)
+	require.NoError(t, err)
+	require.Len(t, reloaded, 1)
+	assert.Equal(t, collectorfleettypes.StateConnected, reloaded[0].State, "replacement connection must keep instance connected")
+}
+
+type trackingConn struct {
+	fakeAgent
+	disconnected bool
+}
+
+func (c *trackingConn) Disconnect() error {
+	c.disconnected = true
+	return nil
 }
