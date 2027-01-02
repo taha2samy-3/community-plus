@@ -335,25 +335,23 @@ export const TEMPLATES: Record<PipelineSignal, PipelineTemplate[]> = {
 		{
 			name: 'Kubernetes Events Hygiene',
 			description:
-				'Drop routine Normal events, strip object UIDs, map event types to severity and deduplicate warnings (60s).',
+				'Drop routine Normal events, strip event and object UIDs, map Normal/Warning to severity and deduplicate warnings (60s).',
 			steps: [
 				{
 					type: 'drop',
 					where:
-						"severity_text = 'INFO' AND k8s.event.reason IN ['ScalingReplicaSet', 'SuccessfulCreate', 'SuccessfulDelete', 'Scheduled', 'Started', 'Created', 'Pulled', 'Killing', 'SuccessfulRescale']",
+						"severity_text = 'Normal' AND k8s.event.reason IN ['ScalingReplicaSet', 'SuccessfulCreate', 'SuccessfulDelete', 'Scheduled', 'Started', 'Created', 'Pulled', 'Killing', 'SuccessfulRescale']",
 				},
 				{
 					type: 'remove',
 					fields: [
-						{ from: 'attribute.k8s.pod.uid' },
-						{ from: 'attribute.k8s.deployment.uid' },
-						{ from: 'attribute.k8s.replicaset.uid' },
-						{ from: 'attribute.k8s.node.uid' },
+						{ from: 'attribute.k8s.event.uid' },
+						{ from: 'resource.k8s.object.uid' },
 					],
 				},
 				{
 					type: 'severity',
-					from: 'k8s.event.type',
+					from: 'severity_text',
 					values: [
 						{ to: 'INFO', from: ['Normal'] },
 						{ to: 'WARN', from: ['Warning'] },

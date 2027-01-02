@@ -138,6 +138,10 @@ describe('SignalPipelines', () => {
 			createdBy: 'admin@example.com',
 			createdAt: '2027-01-01T00:00:00Z',
 		};
+		api.previewPipeline.mockImplementation(async (_signal, req) => ({
+			...preview,
+			sampleSource: req.snapshotId ? 'snapshot' : 'live',
+		}));
 		api.createSnapshot.mockResolvedValue(savedSnapshot);
 		api.listSnapshots
 			.mockResolvedValueOnce([])
@@ -158,9 +162,12 @@ describe('SignalPipelines', () => {
 				samples: preview.samples.map((item) => item.before),
 			}),
 		);
-		expect(await screen.findByTestId('snapshot-active-note')).toHaveTextContent(
-			'Replaying saved snapshot "baseline-logs"',
+		await waitFor(() =>
+			expect(screen.getByTestId('snapshot-active-note')).toHaveTextContent(
+				'Replaying saved snapshot "baseline-logs"',
+			),
 		);
+		expect(screen.queryByTestId('snapshot-save')).not.toBeInTheDocument();
 		await waitFor(() =>
 			expect(
 				api.previewPipeline.mock.calls.some(

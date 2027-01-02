@@ -598,7 +598,7 @@ func compileStep(signal string, step PipelineStep, filter *Filter) (*compiledSte
 				lower = append(lower, name)
 			}
 		}
-		belowExpr := fmt.Sprintf("severity_number < %d OR (NOT severity_number >= 1 AND severity_text REGEXP '(?i)^(%s)$')", minNum, strings.Join(lower, "|"))
+		belowExpr := fmt.Sprintf("severity_number < %d OR (NOT severity_number >= 1 AND (NOT severity_text EXISTS OR severity_text REGEXP '(?i)^(%s)$'))", minNum, strings.Join(lower, "|"))
 		belowFilter, parseErr := ParseFilter(signal, belowExpr)
 		if parseErr != nil {
 			return nil, parseErr
@@ -615,6 +615,15 @@ func compileStep(signal string, step PipelineStep, filter *Filter) (*compiledSte
 		}
 		out.dropWhere = joinFilters(opAnd, out.where, belowFilter)
 	case StepDeleteEmpty:
+		if step.OnlyListed {
+			return nil, invalid("onlyListed is not supported for delete_empty")
+		}
+		if step.Pattern != "" {
+			return nil, invalid("pattern is not supported for delete_empty")
+		}
+		if step.Combine != "" {
+			return nil, invalid("combine is not supported for delete_empty")
+		}
 		for _, row := range step.Fields {
 			field := compiledField{StepField: row, erase: true}
 			if field.from, err = erase(row.From); err != nil {

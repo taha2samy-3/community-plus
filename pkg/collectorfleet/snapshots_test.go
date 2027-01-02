@@ -102,6 +102,20 @@ func TestSnapshots_EncryptedCRUDAndReplay(t *testing.T) {
 	h.PreviewPipeline(collectorfleettypes.PipelineSignalLogs, rw, req)
 	assert.Equal(t, http.StatusForbidden, rw.Code)
 
+	// Caller without admin context flag must be denied (fail-closed).
+	noFlagReq := httptest.NewRequest(http.MethodPost, "/api/v1/collectors/preview/logs", bytes.NewReader(body))
+	noFlagReq = noFlagReq.WithContext(authtypes.NewContextWithClaims(noFlagReq.Context(), claims))
+	noFlagRW := httptest.NewRecorder()
+	h.PreviewPipeline(collectorfleettypes.PipelineSignalLogs, noFlagRW, noFlagReq)
+	assert.Equal(t, http.StatusForbidden, noFlagRW.Code)
+
+	// Explicit admin context flag allows previewing a saved snapshot.
+	adminReq := httptest.NewRequest(http.MethodPost, "/api/v1/collectors/preview/logs", bytes.NewReader(body))
+	adminReq = adminReq.WithContext(ContextWithIsAdmin(authtypes.NewContextWithClaims(adminReq.Context(), claims), true))
+	adminRW := httptest.NewRecorder()
+	h.PreviewPipeline(collectorfleettypes.PipelineSignalLogs, adminRW, adminReq)
+	assert.Equal(t, http.StatusOK, adminRW.Code)
+
 	// Admin HTTP delete emits audit event without leaking payload.
 	delReq := httptest.NewRequest(http.MethodDelete, "/api/v1/collectors/snapshots/"+created.ID.StringValue(), nil)
 	delReq = mux.SetURLVars(delReq, map[string]string{"id": created.ID.StringValue()})

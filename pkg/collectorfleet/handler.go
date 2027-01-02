@@ -41,9 +41,7 @@ func ContextWithIsAdmin(ctx context.Context, isAdmin bool) context.Context {
 
 func isAdminInContext(ctx context.Context) bool {
 	allowed, ok := ctx.Value(adminAccessKey{}).(bool)
-	// When unset (e.g. direct unit-test handler calls without authz middleware), default to true;
-	// HTTP routes wrap with ContextWithIsAdmin explicitly.
-	return !ok || allowed
+	return ok && allowed
 }
 
 type Handler interface {

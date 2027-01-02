@@ -6,6 +6,7 @@ import { ToggleGroup } from '@signozhq/ui/toggle-group';
 import type {
 	CollectorSnapshot,
 	PipelineSignal,
+	PreviewRecord,
 	SourceStatusWindow,
 } from 'api/collectors';
 import cx from 'classnames';
@@ -77,7 +78,9 @@ function DataPane({
 }: DataPaneProps): JSX.Element {
 	const [view, setView] = useState<SampleView>('all');
 	const [openIndex, setOpenIndex] = useState<number | null | undefined>();
-	const [isSavingSnapshot, setIsSavingSnapshot] = useState(false);
+	const [snapshotDraft, setSnapshotDraft] = useState<PreviewRecord[] | null>(
+		null,
+	);
 	const [isDeletingSnapshot, setIsDeletingSnapshot] = useState(false);
 	const samples = (result?.samples ?? []).filter((sample) =>
 		isShown(sample, view),
@@ -85,6 +88,19 @@ function DataPane({
 	const activeSnapshot = snapshotId
 		? snapshots.find(({ id }) => id === snapshotId)
 		: undefined;
+	const sourceMismatch = snapshotId
+		? result?.sampleSource !== 'snapshot'
+		: result?.sampleSource === 'snapshot' ||
+			result?.sampleSource === 'provided';
+	const canSaveSnapshot =
+		isAdmin &&
+		!snapshotId &&
+		!isRunning &&
+		!isOutdated &&
+		!error &&
+		!sourceMismatch &&
+		Boolean(result && result.samples.length > 0);
+	const isShownFromDifferentSource = Boolean(result) && sourceMismatch;
 	const sourceItems = [
 		{ value: LIVE_SOURCE, label: 'Live data' },
 		...snapshots.map((snap) => ({
@@ -154,14 +170,16 @@ function DataPane({
 						/>
 					</div>
 				)}
-				{isAdmin && !snapshotId && (result?.samples.length ?? 0) > 0 && (
+				{canSaveSnapshot && result && (
 					<Button
 						variant="ghost"
 						color="secondary"
 						size="sm"
 						icon
 						aria-label="Save snapshot"
-						onClick={(): void => setIsSavingSnapshot(true)}
+						onClick={(): void =>
+							setSnapshotDraft(result.samples.map((sample) => sample.before))
+						}
 						testId="snapshot-save"
 					>
 						<Bookmark size={14} />
@@ -203,7 +221,14 @@ function DataPane({
 					)}
 					{activeSnapshot && (
 						<Text testId="snapshot-active-note">
-							{`Replaying saved snapshot "${activeSnapshot.name}" (${activeSnapshot.sampleCount} ${activeSnapshot.sampleCount === 1 ? 'record' : 'records'}).`}
+							{!sourceMismatch && !isOutdated
+								? `Replaying saved snapshot "${activeSnapshot.name}" (${activeSnapshot.sampleCount} ${activeSnapshot.sampleCount === 1 ? 'record' : 'records'}).`
+								: `Loading saved snapshot "${activeSnapshot.name}"…`}
+						</Text>
+					)}
+					{!activeSnapshot && isShownFromDifferentSource && (
+						<Text testId="snapshot-switching-note">
+							Loading live data… Below is the last result from the previous source.
 						</Text>
 					)}
 					{result?.notes?.map((note) => (
@@ -259,12 +284,12 @@ function DataPane({
 					</div>
 				))}
 			</div>
-			{isSavingSnapshot && result && (
+			{snapshotDraft && (
 				<SaveSnapshotDialog
 					signal={signal}
-					samples={result.samples.map((sample) => sample.before)}
+					samples={snapshotDraft}
 					onSaved={onSnapshotSaved}
-					onClose={(): void => setIsSavingSnapshot(false)}
+					onClose={(): void => setSnapshotDraft(null)}
 				/>
 			)}
 			{isDeletingSnapshot && activeSnapshot && (
