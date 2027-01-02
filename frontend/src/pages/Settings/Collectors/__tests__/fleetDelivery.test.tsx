@@ -123,8 +123,8 @@ describe('PR E label selector scope, custom processor bundles, and delivery/rout
 				description: 'Masks email addresses',
 				steps: savedBundle.steps,
 			});
+			expect(onSaved).toHaveBeenCalledWith(savedBundle);
 		});
-		expect(onSaved).toHaveBeenCalledWith(savedBundle);
 
 		const onUse = jest.fn();
 		const onDelete = jest.fn().mockResolvedValue(undefined);
@@ -216,8 +216,8 @@ describe('PR E label selector scope, custom processor bundles, and delivery/rout
 					],
 				}),
 			);
+			expect(onClose).toHaveBeenCalled();
 		});
-		expect(onClose).toHaveBeenCalled();
 	});
 
 	it('hides label scope mode when ClusterPicker omits labelSelector, validates memory/batch/headers, and keeps routing refs aligned across ID edits', async () => {

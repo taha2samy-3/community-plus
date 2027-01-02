@@ -133,7 +133,7 @@ function ClusterPicker({
 	};
 
 	let title = 'Choose clusters';
-	if (allClusters) {
+	if (mode === 'all') {
 		title =
 			clusters.length > 0 ? `All clusters (${clusters.length})` : 'All clusters';
 	} else if (mode === 'label' || labelEntries.length > 0) {
@@ -151,7 +151,7 @@ function ClusterPicker({
 	}
 
 	let summary: string;
-	if (allClusters) {
+	if (mode === 'all') {
 		summary = `Targets: ${clusters.length} ${clusters.length === 1 ? 'cluster' : 'clusters'} · auto-includes new`;
 	} else if (mode === 'label') {
 		if (labelEntries.length === 0) {

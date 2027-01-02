@@ -62,11 +62,17 @@ export function useSourceForm({
 					cleanOverrides[cid] = ov;
 				}
 			}
+			const hadOverrides =
+				Boolean(source?.clusterOverrides) &&
+				Object.keys(source?.clusterOverrides ?? {}).length > 0;
+			const hasOverrides = Object.keys(cleanOverrides).length > 0;
 			const input = {
 				name: form.name,
 				spec: toSourceSpec(form, source?.spec),
 				clusterIds: form.clusterIds,
-				clusterOverrides: cleanOverrides,
+				...(hasOverrides || hadOverrides
+					? { clusterOverrides: cleanOverrides }
+					: {}),
 			};
 			return source
 				? changeSource(source.id, () => input)
