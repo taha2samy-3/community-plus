@@ -69,6 +69,10 @@ func (s *service) planPreview(ctx context.Context, orgID valuer.UUID, signal str
 	// Data keeps the name that its cluster had.
 	ids := make(map[string][]string, len(clusters))
 	names := make(map[string][]string, len(clusters))
+	clusterByID := make(map[string]collectorfleettypes.CollectorCluster, len(clusters))
+	for _, cluster := range clusters {
+		clusterByID[cluster.ID.StringValue()] = cluster
+	}
 	for _, cluster := range slices.Concat(clusters, delivered) {
 		if id := cluster.ID.StringValue(); !slices.Contains(ids[cluster.Name], id) {
 			ids[cluster.Name] = append(ids[cluster.Name], id)
@@ -148,7 +152,15 @@ func (s *service) planPreview(ctx context.Context, orgID valuer.UUID, signal str
 			PreviewTarget: collectorfleettypes.PreviewTarget{ID: pipelineID, Name: pipeline.Name},
 			Spec:          spec,
 			RunsIn: func(cluster string) bool {
-				return pipeline.AllClusters || slices.ContainsFunc(ids[cluster], func(id string) bool { return slices.Contains(pipeline.ClusterIDs, id) })
+				if pipeline.AllClusters {
+					return true
+				}
+				return slices.ContainsFunc(ids[cluster], func(id string) bool {
+					if c, ok := clusterByID[id]; ok {
+						return pipeline.RunsInCluster(c)
+					}
+					return slices.Contains(pipeline.ClusterIDs, id)
+				})
 			},
 			Done: done,
 		})

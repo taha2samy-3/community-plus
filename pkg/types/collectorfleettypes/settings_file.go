@@ -41,9 +41,12 @@ type SettingsFile struct {
 }
 
 type SettingsCluster struct {
-	Name         string            `json:"name"`
-	DataEndpoint string            `json:"dataEndpoint"`
-	Labels       map[string]string `json:"labels,omitempty"`
+	Name              string              `json:"name"`
+	DataEndpoint      string              `json:"dataEndpoint"`
+	Labels            map[string]string   `json:"labels,omitempty"`
+	DestinationConfig *DestinationConfig  `json:"destinationConfig,omitempty"`
+	ExtraDestinations *[]ExtraDestination `json:"extraDestinations,omitempty"`
+	RoutingRules      *[]RoutingRule      `json:"routingRules,omitempty"`
 }
 
 type SettingsSecret struct {
@@ -56,9 +59,10 @@ type SettingsSource struct {
 	Name string `json:"name"`
 	Kind string `json:"kind"`
 	// Enabled is true when it is left out, as for a source that is created.
-	Enabled  *bool      `json:"enabled,omitempty"`
-	Clusters []string   `json:"clusters,omitempty"`
-	Spec     SourceSpec `json:"spec"`
+	Enabled          *bool                            `json:"enabled,omitempty"`
+	Clusters         []string                         `json:"clusters,omitempty"`
+	ClusterOverrides map[string]SourceClusterOverride `json:"clusterOverrides,omitempty"`
+	Spec             SourceSpec                       `json:"spec"`
 }
 
 type SettingsPipeline struct {
@@ -66,9 +70,10 @@ type SettingsPipeline struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	// Enabled is true when it is left out.
-	Enabled     *bool    `json:"enabled,omitempty"`
-	AllClusters bool     `json:"allClusters"`
-	Clusters    []string `json:"clusters,omitempty"`
+	Enabled       *bool             `json:"enabled,omitempty"`
+	AllClusters   bool              `json:"allClusters"`
+	Clusters      []string          `json:"clusters,omitempty"`
+	LabelSelector map[string]string `json:"labelSelector,omitempty"`
 	PipelineSpec
 
 	// The rules of files from before pipelines had steps.
@@ -189,6 +194,13 @@ func (f SettingsFile) Validate() error {
 	for _, cluster := range f.Clusters {
 		if hasCredentials(cluster.DataEndpoint) {
 			return errors.NewInvalidInputf(errors.CodeInvalidInput, "the data endpoint of cluster %q has a username or password in its URL, so it cannot be exported", cluster.Name)
+		}
+		if cluster.ExtraDestinations != nil {
+			for _, extra := range *cluster.ExtraDestinations {
+				if hasCredentials(extra.Endpoint) {
+					return errors.NewInvalidInputf(errors.CodeInvalidInput, "extra destination %q of cluster %q has credentials in its URL, so it cannot be exported", extra.Name, cluster.Name)
+				}
+			}
 		}
 	}
 	for _, source := range f.Sources {

@@ -50,11 +50,14 @@ type CollectorCluster struct {
 	TokenHash    string      `bun:"token_hash,type:text,notnull"`
 	DataEndpoint string      `bun:"data_endpoint,type:text,notnull"`
 	// Added as resource attributes to the metrics, logs and traces of the cluster.
-	Labels             map[string]string `bun:"labels,type:text,notnull"`
-	PrevTokenHash      string            `bun:"prev_token_hash,type:text"`
-	PrevTokenExpiresAt *time.Time        `bun:"prev_token_expires_at"`
-	HealthOptions      *HealthOptions    `bun:"health_options,type:text"`
-	RolloutOptions     *RolloutOptions   `bun:"rollout_options,type:text"`
+	Labels             map[string]string  `bun:"labels,type:text,notnull"`
+	PrevTokenHash      string             `bun:"prev_token_hash,type:text"`
+	PrevTokenExpiresAt *time.Time         `bun:"prev_token_expires_at"`
+	HealthOptions      *HealthOptions     `bun:"health_options,type:text"`
+	RolloutOptions     *RolloutOptions    `bun:"rollout_options,type:text"`
+	DestinationConfig  *DestinationConfig `bun:"destination_config,type:text"`
+	ExtraDestinations  []ExtraDestination `bun:"extra_destinations,type:text"`
+	RoutingRules       []RoutingRule      `bun:"routing_rules,type:text"`
 }
 
 type CollectorInstance struct {
@@ -113,11 +116,12 @@ type CollectorSource struct {
 
 	types.Identifiable
 	types.TimeAuditable
-	OrgID   valuer.UUID `bun:"org_id,type:text,notnull"`
-	Kind    string      `bun:"kind,type:text,notnull"`
-	Name    string      `bun:"name,type:text,notnull"`
-	Spec    string      `bun:"spec,type:text,notnull"`
-	Enabled bool        `bun:"enabled,notnull"`
+	OrgID            valuer.UUID                      `bun:"org_id,type:text,notnull"`
+	Kind             string                           `bun:"kind,type:text,notnull"`
+	Name             string                           `bun:"name,type:text,notnull"`
+	Spec             string                           `bun:"spec,type:text,notnull"`
+	Enabled          bool                             `bun:"enabled,notnull"`
+	ClusterOverrides map[string]SourceClusterOverride `bun:"cluster_overrides,type:text"`
 }
 
 type CollectorSourceCluster struct {
@@ -366,13 +370,16 @@ type GettableCluster struct {
 	ConfigState   string   `json:"configState"`
 	Rollout       *Rollout `json:"rollout,omitempty"`
 	// UnappliedChanges tells that the sources or the cluster changed after ConfigVersion.
-	UnappliedChanges   bool           `json:"unappliedChanges"`
-	Health             *ClusterHealth `json:"health,omitempty"`
-	HealthOptions      HealthOptions  `json:"healthOptions"`
-	RolloutOptions     RolloutOptions `json:"rolloutOptions"`
-	PrevTokenExpiresAt *time.Time     `json:"prevTokenExpiresAt,omitempty"`
-	CreatedAt          time.Time      `json:"createdAt"`
-	UpdatedAt          time.Time      `json:"updatedAt"`
+	UnappliedChanges   bool               `json:"unappliedChanges"`
+	Health             *ClusterHealth     `json:"health,omitempty"`
+	HealthOptions      HealthOptions      `json:"healthOptions"`
+	RolloutOptions     RolloutOptions     `json:"rolloutOptions"`
+	DestinationConfig  DestinationConfig  `json:"destinationConfig"`
+	ExtraDestinations  []ExtraDestination `json:"extraDestinations"`
+	RoutingRules       []RoutingRule      `json:"routingRules"`
+	PrevTokenExpiresAt *time.Time         `json:"prevTokenExpiresAt,omitempty"`
+	CreatedAt          time.Time          `json:"createdAt"`
+	UpdatedAt          time.Time          `json:"updatedAt"`
 }
 
 type GettableClusterWithToken struct {

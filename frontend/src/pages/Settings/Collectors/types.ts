@@ -3,6 +3,7 @@ import type {
 	CollectorSource,
 	ImportSettingsResult,
 	PrometheusAuthKind,
+	SourceClusterOverride,
 	SourceKind,
 	SourceSpec,
 } from 'api/collectors';
@@ -58,6 +59,7 @@ export interface SourceFormValues {
 	excludeNamespaces: string;
 	channels: string;
 	clusterIds: string[];
+	clusterOverrides: Record<string, SourceClusterOverride>;
 }
 
 export type SourceFormChange = (patch: Partial<SourceFormValues>) => void;
@@ -87,6 +89,7 @@ export interface PipelineFormValues {
 	filter: string;
 	allClusters: boolean;
 	clusterIds: string[];
+	labelSelector: Record<string, string>;
 }
 
 export interface UseSettingsImportReturn {

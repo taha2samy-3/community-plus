@@ -15,6 +15,7 @@ import RolloutOptionsDialog from '../ReviewPage/RolloutOptionsDialog';
 import Text from '../Text';
 import ClusterFormDialog from './ClusterFormDialog';
 import ClusterRows from './ClusterRows';
+import DeliveryOptionsDialog from './DeliveryOptionsDialog';
 import HealthOptionsDialog from './HealthOptionsDialog';
 import RotateTokenDialog from './RotateTokenDialog';
 
@@ -38,6 +39,9 @@ function ClustersTab({ clusters, isAdmin }: ClustersTabProps): JSX.Element {
 	const { safeNavigate } = useSafeNavigate();
 	const [search, setSearch] = useState('');
 	const [editing, setEditing] = useState<CollectorCluster | null>(null);
+	const [deliveryTarget, setDeliveryTarget] = useState<CollectorCluster | null>(
+		null,
+	);
 	const [healthTarget, setHealthTarget] = useState<CollectorCluster | null>(
 		null,
 	);
@@ -160,6 +164,7 @@ function ClustersTab({ clusters, isAdmin }: ClustersTabProps): JSX.Element {
 										query={parsedQuery}
 										isAdmin={isAdmin}
 										onEdit={setEditing}
+										onDeliveryOptions={setDeliveryTarget}
 										onHealthOptions={setHealthTarget}
 										onRolloutOptions={setRolloutTarget}
 										onRotate={handleRotate}
@@ -176,6 +181,12 @@ function ClustersTab({ clusters, isAdmin }: ClustersTabProps): JSX.Element {
 				<ClusterFormDialog
 					cluster={editing}
 					onClose={(): void => setEditing(null)}
+				/>
+			)}
+			{deliveryTarget && (
+				<DeliveryOptionsDialog
+					cluster={deliveryTarget}
+					onClose={(): void => setDeliveryTarget(null)}
 				/>
 			)}
 			{healthTarget && (

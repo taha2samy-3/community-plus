@@ -42,6 +42,7 @@ describe('SignalPipelines', () => {
 		api.listClusters.mockResolvedValue([cluster]);
 		api.listPipelines.mockResolvedValue([pipeline]);
 		api.listSnapshots.mockResolvedValue([]);
+		api.listBundles.mockResolvedValue([]);
 		api.getTelemetry.mockResolvedValue(telemetry);
 		api.previewPipeline.mockResolvedValue(preview);
 	});

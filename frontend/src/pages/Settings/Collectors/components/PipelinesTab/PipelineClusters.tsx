@@ -1,6 +1,6 @@
 import type { CollectorPipeline } from 'api/collectors';
 
-import { describePipelineState } from '../../utils';
+import { describePipelineState, formatLabels } from '../../utils';
 import StatusBadge from '../StatusBadge';
 import Text from '../Text';
 
@@ -11,11 +11,45 @@ interface PipelineClustersProps {
 }
 
 function PipelineClusters({ pipeline }: PipelineClustersProps): JSX.Element {
+	const hasSelector =
+		!pipeline.allClusters &&
+		Boolean(pipeline.labelSelector) &&
+		Object.keys(pipeline.labelSelector ?? {}).length > 0;
+	const selectorText = hasSelector
+		? formatLabels(pipeline.labelSelector ?? {})
+		: '';
+
 	if (pipeline.clusters.length === 0) {
-		return <Text>{pipeline.enabled ? 'No clusters' : 'Off'}</Text>;
+		return (
+			<div className={styles.lines}>
+				{selectorText && (
+					<span
+						className={styles.code}
+						data-testid={`pipeline-selector-${pipeline.name}`}
+					>
+						{selectorText}
+					</span>
+				)}
+				<Text>
+					{pipeline.enabled
+						? hasSelector
+							? 'No matching clusters'
+							: 'No clusters'
+						: 'Off'}
+				</Text>
+			</div>
+		);
 	}
 	return (
 		<div className={styles.lines}>
+			{selectorText && (
+				<span
+					className={styles.code}
+					data-testid={`pipeline-selector-${pipeline.name}`}
+				>
+					{selectorText}
+				</span>
+			)}
 			{pipeline.clusters.map(({ clusterId, clusterName, state, error }) => (
 				<div key={clusterId} className={styles.lines}>
 					<div className={styles.actions}>

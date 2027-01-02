@@ -48,7 +48,22 @@ function toValues(pipeline: CollectorPipeline | null): PipelineFormValues {
 		filter: pipeline?.filter ?? '',
 		allClusters: pipeline?.allClusters ?? true,
 		clusterIds: pipeline?.clusterIds ?? [],
+		labelSelector: pipeline?.labelSelector ? { ...pipeline.labelSelector } : {},
 	};
+}
+
+function cleanLabelSelector(
+	raw: Record<string, string>,
+): Record<string, string> {
+	const out: Record<string, string> = {};
+	for (const [k, v] of Object.entries(raw)) {
+		const key = k.trim();
+		const val = v.trim();
+		if (key && val) {
+			out[key] = val;
+		}
+	}
+	return out;
 }
 
 /** The pipeline that is edited. It starts from the saved one, and then only the user changes it. */
@@ -80,14 +95,20 @@ export function usePipelineDraft({
 	const unfinished = drafts.findIndex(
 		({ step }) => !step.disabled && missingIn(step, values.filter),
 	);
+	const validLabels = cleanLabelSelector(values.labelSelector);
+	const hasLabels = Object.keys(validLabels).length > 0;
 	if (!values.name.trim()) {
 		missing = 'Enter a name';
 	} else if (drafts.length === 0) {
 		missing = 'Add a step';
 	} else if (unfinished >= 0) {
 		missing = `Step ${unfinished + 1}: ${missingIn(drafts[unfinished].step, values.filter) ?? ''}`;
-	} else if (!values.allClusters && values.clusterIds.length === 0) {
-		missing = 'Choose a cluster';
+	} else if (
+		!values.allClusters &&
+		values.clusterIds.length === 0 &&
+		!hasLabels
+	) {
+		missing = 'Choose a cluster or label selector';
 	}
 
 	return {
@@ -126,9 +147,15 @@ export function usePipelineDraft({
 		save: async (): Promise<boolean> => {
 			setError(null);
 			try {
+				const selector = cleanLabelSelector(values.labelSelector);
+				const useLabels = !values.allClusters && Object.keys(selector).length > 0;
 				await persist({
-					...values,
+					name: values.name,
+					description: values.description,
 					filter: values.filter.trim(),
+					allClusters: values.allClusters,
+					clusterIds: values.allClusters || useLabels ? [] : values.clusterIds,
+					labelSelector: useLabels ? selector : undefined,
 					enabled: pipeline?.enabled ?? true,
 					steps: drafts.map(({ step }) => cleanStep(step)),
 				});

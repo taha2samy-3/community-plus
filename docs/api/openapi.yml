@@ -3032,6 +3032,21 @@ components:
         toYaml:
           type: string
       type: object
+    CollectorfleettypesClusterDeliveryPayload:
+      properties:
+        destinationConfig:
+          $ref: '#/components/schemas/CollectorfleettypesDestinationConfig'
+        extraDestinations:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesExtraDestination'
+          nullable: true
+          type: array
+        routingRules:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesRoutingRule'
+          nullable: true
+          type: array
+      type: object
     CollectorfleettypesClusterHealth:
       properties:
         destinationState:
@@ -3146,6 +3161,131 @@ components:
           format: double
           type: number
       type: object
+    CollectorfleettypesDestinationConfig:
+      properties:
+        batchMaxSize:
+          type: integer
+        batchSize:
+          type: integer
+        batchTimeout:
+          type: string
+        caFile:
+          type: string
+        certFile:
+          type: string
+        compression:
+          type: string
+        headers:
+          additionalProperties:
+            type: string
+          type: object
+        keyFile:
+          type: string
+        memoryLimitMib:
+          type: integer
+        memorySpikeMib:
+          type: integer
+        numConsumers:
+          type: integer
+        paused:
+          type: boolean
+        persistentQueue:
+          nullable: true
+          type: boolean
+        protocol:
+          type: string
+        queueEnabled:
+          nullable: true
+          type: boolean
+        queueSizeMb:
+          type: integer
+        secretHeader:
+          type: string
+        secretName:
+          type: string
+        secretPrefix:
+          type: string
+        tlsInsecure:
+          type: boolean
+        tlsInsecureSkipVerify:
+          type: boolean
+      type: object
+    CollectorfleettypesExtraDestination:
+      properties:
+        brokers:
+          items:
+            type: string
+          type: array
+        caFile:
+          type: string
+        certFile:
+          type: string
+        compression:
+          type: string
+        endpoint:
+          type: string
+        filePath:
+          type: string
+        headers:
+          additionalProperties:
+            type: string
+          type: object
+        id:
+          type: string
+        keyFile:
+          type: string
+        kind:
+          type: string
+        name:
+          type: string
+        paused:
+          type: boolean
+        secretHeader:
+          type: string
+        secretName:
+          type: string
+        secretPrefix:
+          type: string
+        signals:
+          items:
+            type: string
+          nullable: true
+          type: array
+        tlsInsecure:
+          type: boolean
+        tlsInsecureSkipVerify:
+          type: boolean
+        topic:
+          type: string
+      type: object
+    CollectorfleettypesGettableBundle:
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        createdBy:
+          type: string
+        description:
+          type: string
+        id:
+          type: string
+        name:
+          type: string
+        signal:
+          enum:
+          - logs
+          - metrics
+          - traces
+          type: string
+        steps:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesPipelineStep'
+          nullable: true
+          type: array
+        updatedAt:
+          format: date-time
+          type: string
+      type: object
     CollectorfleettypesGettableCluster:
       properties:
         collectorCount:
@@ -3165,6 +3305,13 @@ components:
           type: string
         dataEndpoint:
           type: string
+        destinationConfig:
+          $ref: '#/components/schemas/CollectorfleettypesDestinationConfig'
+        extraDestinations:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesExtraDestination'
+          nullable: true
+          type: array
         health:
           $ref: '#/components/schemas/CollectorfleettypesClusterHealth'
         healthOptions:
@@ -3192,6 +3339,11 @@ components:
           $ref: '#/components/schemas/CollectorfleettypesRollout'
         rolloutOptions:
           $ref: '#/components/schemas/CollectorfleettypesRolloutOptions'
+        routingRules:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesRoutingRule'
+          nullable: true
+          type: array
         state:
           type: string
         unappliedChanges:
@@ -3219,6 +3371,13 @@ components:
           type: string
         dataEndpoint:
           type: string
+        destinationConfig:
+          $ref: '#/components/schemas/CollectorfleettypesDestinationConfig'
+        extraDestinations:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesExtraDestination'
+          nullable: true
+          type: array
         health:
           $ref: '#/components/schemas/CollectorfleettypesClusterHealth'
         healthOptions:
@@ -3246,6 +3405,11 @@ components:
           $ref: '#/components/schemas/CollectorfleettypesRollout'
         rolloutOptions:
           $ref: '#/components/schemas/CollectorfleettypesRolloutOptions'
+        routingRules:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesRoutingRule'
+          nullable: true
+          type: array
         state:
           type: string
         token:
@@ -3356,6 +3520,10 @@ components:
           type: string
         id:
           type: string
+        labelSelector:
+          additionalProperties:
+            type: string
+          type: object
         name:
           type: string
         signal:
@@ -3455,6 +3623,10 @@ components:
             type: string
           nullable: true
           type: array
+        clusterOverrides:
+          additionalProperties:
+            $ref: '#/components/schemas/CollectorfleettypesSourceClusterOverride'
+          type: object
         createdAt:
           format: date-time
           type: string
@@ -3737,6 +3909,28 @@ components:
           nullable: true
           type: array
       type: object
+    CollectorfleettypesPostableBundle:
+      properties:
+        description:
+          type: string
+        name:
+          type: string
+        signal:
+          enum:
+          - logs
+          - metrics
+          - traces
+          type: string
+        steps:
+          items:
+            $ref: '#/components/schemas/CollectorfleettypesPipelineStep'
+          nullable: true
+          type: array
+      required:
+      - signal
+      - name
+      - steps
+      type: object
     CollectorfleettypesPostableCluster:
       properties:
         dataEndpoint:
@@ -3762,6 +3956,10 @@ components:
           type: boolean
         filter:
           type: string
+        labelSelector:
+          additionalProperties:
+            type: string
+          type: object
         name:
           type: string
         signal:
@@ -3810,6 +4008,10 @@ components:
             type: string
           nullable: true
           type: array
+        clusterOverrides:
+          additionalProperties:
+            $ref: '#/components/schemas/CollectorfleettypesSourceClusterOverride'
+          type: object
         enabled:
           nullable: true
           type: boolean
@@ -4075,6 +4277,24 @@ components:
         graceHours:
           type: integer
       type: object
+    CollectorfleettypesRoutingRule:
+      properties:
+        condition:
+          type: string
+        destinationIds:
+          items:
+            type: string
+          nullable: true
+          type: array
+        dropFromPrimary:
+          type: boolean
+        id:
+          type: string
+        name:
+          type: string
+        signal:
+          type: string
+      type: object
     CollectorfleettypesSampleMetricPoint:
       properties:
         cluster:
@@ -4175,6 +4395,23 @@ components:
           type: number
         signal:
           type: string
+      type: object
+    CollectorfleettypesSourceClusterOverride:
+      properties:
+        labels:
+          additionalProperties:
+            type: string
+          type: object
+        paused:
+          type: boolean
+        scrapeInterval:
+          type: string
+        scrapeTimeout:
+          type: string
+        targets:
+          items:
+            type: string
+          type: array
       type: object
     CollectorfleettypesSourceSpec:
       properties:
@@ -4408,6 +4645,10 @@ components:
           type: boolean
         filter:
           type: string
+        labelSelector:
+          additionalProperties:
+            type: string
+          type: object
         name:
           type: string
         steps:
@@ -4428,6 +4669,10 @@ components:
             type: string
           nullable: true
           type: array
+        clusterOverrides:
+          additionalProperties:
+            $ref: '#/components/schemas/CollectorfleettypesSourceClusterOverride'
+          type: object
         enabled:
           nullable: true
           type: boolean
@@ -17346,6 +17591,184 @@ paths:
       tags:
       - cloudintegration
       x-signoz-stability: alpha
+  /api/v1/collectors/bundles:
+    get:
+      deprecated: false
+      description: Returns reusable user-created processor bundles, optionally filtered
+        by signal.
+      operationId: ListCollectorBundles
+      parameters:
+      - description: Optional signal filter.
+        in: query
+        name: signal
+        required: false
+        schema:
+          description: Optional signal filter.
+          enum:
+          - logs
+          - metrics
+          - traces
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    items:
+                      $ref: '#/components/schemas/CollectorfleettypesGettableBundle'
+                    nullable: true
+                    type: array
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: List saved processor bundles
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+    post:
+      deprecated: false
+      description: Validates and stores a named group of pipeline steps that can be
+        inserted into any pipeline of the same signal.
+      operationId: CreateCollectorBundle
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CollectorfleettypesPostableBundle'
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesGettableBundle'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Create a reusable processor bundle
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/bundles/{id}:
+    delete:
+      deprecated: false
+      description: Deletes a saved processor bundle without affecting pipelines that
+        already inserted its steps.
+      operationId: DeleteCollectorBundle
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Delete a processor bundle
+      tags:
+      - collectors
+      x-signoz-stability: alpha
   /api/v1/collectors/clusters:
     get:
       deprecated: false
@@ -17895,6 +18318,74 @@ paths:
       security:
       - tokenizer: []
       summary: Request remote restart of a connected collector
+      tags:
+      - collectors
+      x-signoz-stability: alpha
+  /api/v1/collectors/clusters/{id}/delivery:
+    put:
+      deprecated: false
+      description: Configures primary OTLP protocol/compression/TLS/queue/memory/batch
+        tuning, pause toggle, extra destinations, and conditional routing rules.
+      operationId: UpdateCollectorClusterDelivery
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CollectorfleettypesClusterDeliveryPayload'
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CollectorfleettypesGettableCluster'
+                  status:
+                    type: string
+                required:
+                - status
+                - data
+                type: object
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RenderErrorResponse'
+          description: Internal Server Error
+      security:
+      - tokenizer: []
+      summary: Update cluster destinations, queue tuning, and routing rules
       tags:
       - collectors
       x-signoz-stability: alpha

@@ -105,7 +105,35 @@ function SourceRow({
 				</td>
 				<td>
 					{sourceClusters.length > 0 ? (
-						sourceClusters.map((cluster) => cluster.name).join(', ')
+						<div className={styles.tagRow}>
+							<span>{sourceClusters.map((cluster) => cluster.name).join(', ')}</span>
+							{(() => {
+								const overrides = Object.values(source.clusterOverrides ?? {});
+								const pausedCount = overrides.filter((ov) => ov.paused).length;
+								const tunedCount = overrides.filter((ov) => !ov.paused).length;
+								return (
+									<>
+										{pausedCount > 0 && (
+											<span
+												className={styles.tag}
+												data-tone="warning"
+												data-testid={`source-paused-tag-${source.name}`}
+											>
+												{`${pausedCount} paused`}
+											</span>
+										)}
+										{tunedCount > 0 && (
+											<span
+												className={styles.tag}
+												data-testid={`source-override-tag-${source.name}`}
+											>
+												{`${tunedCount} ${tunedCount === 1 ? 'override' : 'overrides'}`}
+											</span>
+										)}
+									</>
+								);
+							})()}
+						</div>
 					) : (
 						<span className={styles.danger}>No cluster</span>
 					)}

@@ -14,6 +14,13 @@ export async function changeSource(
 	if (!saved) {
 		throw new Error('This source was deleted.');
 	}
-	const { name, enabled, spec, clusterIds } = saved;
-	return updateSource(id, { name, enabled, spec, clusterIds, ...patch(saved) });
+	const { name, enabled, spec, clusterIds, clusterOverrides } = saved;
+	return updateSource(id, {
+		name,
+		enabled,
+		spec,
+		clusterIds,
+		clusterOverrides,
+		...patch(saved),
+	});
 }

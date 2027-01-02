@@ -14,8 +14,11 @@ import {
 	sortableKeyboardCoordinates,
 	verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
+import { Layers } from '@signozhq/icons';
 import { Button } from '@signozhq/ui/button';
+import { Popover } from '@signozhq/ui/popover';
 import type {
+	CollectorBundle,
 	PipelineSignal,
 	PipelineStep,
 	SourceStatusWindow,
@@ -46,6 +49,7 @@ interface StepListProps {
 	window: SourceStatusWindow;
 	known: KnownField[];
 	isSnapshot?: boolean;
+	bundles?: CollectorBundle[];
 }
 
 /** The steps from top to bottom, with the data that is left after each. */
@@ -56,6 +60,7 @@ function StepList({
 	window,
 	known,
 	isSnapshot = false,
+	bundles = [],
 }: StepListProps): JSX.Element {
 	const { values, drafts, openId, open, add, changeStep, remove, move } = draft;
 	const ids = useMemo(() => drafts.map(({ id }) => id), [drafts]);
@@ -88,6 +93,43 @@ function StepList({
 		(step: PipelineStep): void => add([step]),
 		[add],
 	);
+
+	const insertBundleTrigger =
+		bundles.length > 0 ? (
+			<Popover
+				align="start"
+				side="bottom"
+				nativeButton
+				trigger={
+					<Button
+						variant="ghost"
+						color="secondary"
+						size="sm"
+						prefix={<Layers size={14} />}
+						testId="insert-bundle"
+					>
+						Insert bundle
+					</Button>
+				}
+			>
+				<div className={styles.bundleMenu} data-testid="insert-bundle-menu">
+					{bundles.map((bundle) => (
+						<button
+							key={bundle.id}
+							type="button"
+							className={styles.bundleMenuItem}
+							onClick={(): void => add(bundle.steps)}
+							data-testid={`insert-bundle-${bundle.name}`}
+						>
+							<span className={styles.bundleMenuTitle}>{bundle.name}</span>
+							<span className={styles.bundleMenuMeta}>
+								{`${bundle.steps.length} ${bundle.steps.length === 1 ? 'step' : 'steps'}`}
+							</span>
+						</button>
+					))}
+				</div>
+			</Popover>
+		) : null;
 
 	const total = result?.arrived ?? 0;
 	const counts = result?.steps ?? [];
@@ -192,7 +234,10 @@ function StepList({
 					</DndContext>
 					<div className={styles.stepRow}>
 						<span className={styles.edge}>
-							<AddStep signal={signal} onAdd={handleAdd} />
+							<div className={styles.addRow}>
+								<AddStep signal={signal} onAdd={handleAdd} />
+								{insertBundleTrigger}
+							</div>
 						</span>
 						<FlowBar total={total} left={left} />
 						<span />

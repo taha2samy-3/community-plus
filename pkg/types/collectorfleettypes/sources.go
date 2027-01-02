@@ -2,6 +2,7 @@ package collectorfleettypes
 
 import (
 	"fmt"
+	"maps"
 	"net/url"
 	"path"
 	"regexp"
@@ -90,32 +91,152 @@ type SourceSpec struct {
 	Channels []string `json:"channels,omitempty"`
 }
 
+// SourceClusterOverride adjusts or pauses a source for one specific cluster without duplicating the source.
+type SourceClusterOverride struct {
+	Paused         bool              `json:"paused,omitempty"`
+	ScrapeInterval string            `json:"scrapeInterval,omitempty"`
+	ScrapeTimeout  string            `json:"scrapeTimeout,omitempty"`
+	Targets        []string          `json:"targets,omitempty"`
+	Labels         map[string]string `json:"labels,omitempty"`
+}
+
+func (o SourceClusterOverride) IsEmpty() bool {
+	return !o.Paused &&
+		strings.TrimSpace(o.ScrapeInterval) == "" &&
+		strings.TrimSpace(o.ScrapeTimeout) == "" &&
+		len(o.Targets) == 0 &&
+		len(o.Labels) == 0
+}
+
+// ApplyClusterOverride merges a per-cluster override onto a cloned base SourceSpec.
+func ApplyClusterOverride(base SourceSpec, override SourceClusterOverride) SourceSpec {
+	out := base
+	out.Targets = slices.Clone(base.Targets)
+	out.Labels = maps.Clone(base.Labels)
+	if len(base.TargetLabels) > 0 {
+		out.TargetLabels = make(map[string]map[string]string, len(base.TargetLabels))
+		for t, lbls := range base.TargetLabels {
+			out.TargetLabels[t] = maps.Clone(lbls)
+		}
+	}
+	if v := strings.TrimSpace(override.ScrapeInterval); v != "" {
+		out.ScrapeInterval = v
+	}
+	if v := strings.TrimSpace(override.ScrapeTimeout); v != "" {
+		out.ScrapeTimeout = v
+	}
+	if len(override.Targets) > 0 {
+		out.Targets = slices.Clone(override.Targets)
+		if len(out.TargetLabels) > 0 {
+			kept := make(map[string]map[string]string, len(out.TargetLabels))
+			for _, t := range out.Targets {
+				trimmed := strings.TrimSpace(t)
+				if lbls, ok := out.TargetLabels[trimmed]; ok {
+					kept[trimmed] = lbls
+				}
+			}
+			if len(kept) == 0 {
+				out.TargetLabels = nil
+			} else {
+				out.TargetLabels = kept
+			}
+		}
+	}
+	if len(override.Labels) > 0 {
+		if out.Labels == nil {
+			out.Labels = make(map[string]string, len(override.Labels))
+		}
+		for k, v := range override.Labels {
+			out.Labels[k] = v
+		}
+	}
+	return out
+}
+
+// ValidateSourceClusterOverrides validates each per-cluster override against the assigned clusters and base source spec.
+func ValidateSourceClusterOverrides(kind, name string, baseSpec SourceSpec, raw map[string]SourceClusterOverride, assignedClusterIDs []string) (map[string]SourceClusterOverride, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	assigned := make(map[string]struct{}, len(assignedClusterIDs))
+	for _, cid := range assignedClusterIDs {
+		assigned[cid] = struct{}{}
+	}
+	clean := make(map[string]SourceClusterOverride, len(raw))
+	for rawCID, ov := range raw {
+		cid := strings.TrimSpace(rawCID)
+		if _, ok := assigned[cid]; !ok {
+			return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "cluster override %q must reference one of the source's assigned clusters", rawCID)
+		}
+		norm := SourceClusterOverride{
+			Paused:         ov.Paused,
+			ScrapeInterval: strings.TrimSpace(ov.ScrapeInterval),
+			ScrapeTimeout:  strings.TrimSpace(ov.ScrapeTimeout),
+		}
+		if len(ov.Targets) > 0 {
+			targets := make([]string, 0, len(ov.Targets))
+			for _, t := range ov.Targets {
+				trimmed := strings.TrimSpace(t)
+				if trimmed != "" && !slices.Contains(targets, trimmed) {
+					targets = append(targets, trimmed)
+				}
+			}
+			norm.Targets = targets
+		}
+		if len(ov.Labels) > 0 {
+			lbls, err := validateLabelsMap(ov.Labels)
+			if err != nil {
+				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "cluster override %q: %v", cid, err)
+			}
+			norm.Labels = lbls
+		}
+		if norm.IsEmpty() {
+			continue
+		}
+		// Validate merged spec (even when paused, so unpausing never produces invalid config).
+		if norm.ScrapeInterval != "" || norm.ScrapeTimeout != "" || len(norm.Targets) > 0 || len(norm.Labels) > 0 {
+			merged := ApplyClusterOverride(baseSpec, norm)
+			if _, _, err := ValidateAndNormalizeSource(kind, name, merged); err != nil {
+				return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "cluster override %q: %v", cid, err)
+			}
+		}
+		clean[cid] = norm
+	}
+	if len(clean) == 0 {
+		return nil, nil
+	}
+	return clean, nil
+}
+
 type PostableSource struct {
-	Kind       string     `json:"kind"`
-	Name       string     `json:"name"`
-	Enabled    *bool      `json:"enabled,omitempty"`
-	Spec       SourceSpec `json:"spec"`
-	ClusterIDs []string   `json:"clusterIds"`
+	Kind             string                           `json:"kind"`
+	Name             string                           `json:"name"`
+	Enabled          *bool                            `json:"enabled,omitempty"`
+	Spec             SourceSpec                       `json:"spec"`
+	ClusterIDs       []string                         `json:"clusterIds"`
+	ClusterOverrides map[string]SourceClusterOverride `json:"clusterOverrides,omitempty"`
 }
 
 type UpdatableSource struct {
-	Name       string     `json:"name"`
-	Enabled    *bool      `json:"enabled,omitempty"`
-	Spec       SourceSpec `json:"spec"`
-	ClusterIDs []string   `json:"clusterIds"`
+	Name             string                           `json:"name"`
+	Enabled          *bool                            `json:"enabled,omitempty"`
+	Spec             SourceSpec                       `json:"spec"`
+	ClusterIDs       []string                         `json:"clusterIds"`
+	ClusterOverrides map[string]SourceClusterOverride `json:"clusterOverrides,omitempty"`
 }
 
 type GettableSource struct {
-	ID         valuer.UUID `json:"id"`
-	OrgID      valuer.UUID `json:"orgId"`
-	Kind       string      `json:"kind"`
-	Name       string      `json:"name"`
-	Enabled    bool        `json:"enabled"`
-	Spec       SourceSpec  `json:"spec"`
-	ClusterIDs []string    `json:"clusterIds"`
-	YAML       string      `json:"yaml"`
-	CreatedAt  time.Time   `json:"createdAt"`
-	UpdatedAt  time.Time   `json:"updatedAt"`
+	ID               valuer.UUID                      `json:"id"`
+	OrgID            valuer.UUID                      `json:"orgId"`
+	Kind             string                           `json:"kind"`
+	Name             string                           `json:"name"`
+	Enabled          bool                             `json:"enabled"`
+	Spec             SourceSpec                       `json:"spec"`
+	ClusterIDs       []string                         `json:"clusterIds"`
+	ClusterOverrides map[string]SourceClusterOverride `json:"clusterOverrides,omitempty"`
+	YAML             string                           `json:"yaml"`
+	CreatedAt        time.Time                        `json:"createdAt"`
+	UpdatedAt        time.Time                        `json:"updatedAt"`
 }
 
 type PreviewSourceRequest struct {

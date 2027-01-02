@@ -50,6 +50,7 @@ type Handler interface {
 	GetCluster(http.ResponseWriter, *http.Request)
 	UpdateCluster(http.ResponseWriter, *http.Request)
 	UpdateClusterOptions(http.ResponseWriter, *http.Request)
+	UpdateClusterDelivery(http.ResponseWriter, *http.Request)
 	DeleteCluster(http.ResponseWriter, *http.Request)
 	DeleteCollectorInstance(http.ResponseWriter, *http.Request)
 	RestartCollector(http.ResponseWriter, *http.Request)
@@ -96,6 +97,10 @@ type Handler interface {
 	GetSnapshot(http.ResponseWriter, *http.Request)
 	CreateSnapshot(http.ResponseWriter, *http.Request)
 	DeleteSnapshot(http.ResponseWriter, *http.Request)
+
+	ListBundles(http.ResponseWriter, *http.Request)
+	CreateBundle(http.ResponseWriter, *http.Request)
+	DeleteBundle(http.ResponseWriter, *http.Request)
 }
 
 type handler struct {
@@ -124,6 +129,11 @@ func (h *handler) ListClusters(rw http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		render.Error(rw, err)
 		return
+	}
+	if !canViewYAML(ctx) {
+		for i := range clusters {
+			collectorfleettypes.RedactDeliveryHeaders(&clusters[i])
+		}
 	}
 	render.Success(rw, http.StatusOK, clusters)
 }
@@ -167,6 +177,7 @@ func (h *handler) GetCluster(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !canViewYAML(ctx) {
+		collectorfleettypes.RedactDeliveryHeaders(cluster)
 		for i := range cluster.Collectors {
 			cluster.Collectors[i].EffectiveYAML = ""
 		}
@@ -277,6 +288,29 @@ func (h *handler) UpdateClusterOptions(rw http.ResponseWriter, r *http.Request) 
 		return
 	}
 	updated, err := h.service.UpdateClusterOptions(ctx, orgID, clusterID, req)
+	if err != nil {
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, clusterID.StringValue(), err)
+		return
+	}
+	h.auditHTTP(r, http.StatusOK, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, clusterID.StringValue(), nil)
+	render.Success(rw, http.StatusOK, updated)
+}
+
+func (h *handler) UpdateClusterDelivery(rw http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	orgID, clusterID, err := orgAndClusterID(ctx, r)
+	if err != nil {
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, mux.Vars(r)["id"], err)
+		return
+	}
+	req := new(collectorfleettypes.ClusterDeliveryPayload)
+	if err := binding.JSON.BindBody(r.Body, req); err != nil {
+		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, clusterID.StringValue(), err)
+		return
+	}
+	updated, err := h.service.UpdateClusterDelivery(ctx, orgID, clusterID, req)
 	if err != nil {
 		h.renderErrorAndAudit(rw, r, coretypes.VerbUpdate, coretypes.ActionCategoryConfigurationChange, resourceCollectorCluster, clusterID.StringValue(), err)
 		return

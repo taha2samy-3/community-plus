@@ -257,7 +257,10 @@ func addVolumes(out *collectorfleettypes.CollectorTelemetry, values map[string][
 
 // isFinalExporter is false for spans that go to another copy of the gateway.
 func isFinalExporter(name string) bool {
-	return strings.HasPrefix(name, "otlp_http")
+	return strings.HasPrefix(name, "otlp_http") ||
+		strings.HasPrefix(name, "otlp_grpc") ||
+		strings.HasPrefix(name, "file/") ||
+		strings.HasPrefix(name, "kafka/")
 }
 
 func addPipelineVolumes(out *collectorfleettypes.CollectorTelemetry, values map[string][]telemetryValue, pipelines []collectorfleettypes.CollectorPipeline) {

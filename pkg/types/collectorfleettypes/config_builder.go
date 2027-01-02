@@ -71,6 +71,20 @@ func ConfigSecretFiles(configs ...string) (credentials, certificates []string, e
 	for _, config := range configs {
 		var doc struct {
 			Receivers map[string]any `yaml:"receivers"`
+			Exporters map[string]any `yaml:"exporters"`
+			Service   struct {
+				Telemetry struct {
+					Metrics struct {
+						Readers []struct {
+							Periodic struct {
+								Exporter struct {
+									OTLP map[string]any `yaml:"otlp"`
+								} `yaml:"exporter"`
+							} `yaml:"periodic"`
+						} `yaml:"readers"`
+					} `yaml:"metrics"`
+				} `yaml:"telemetry"`
+			} `yaml:"service"`
 		}
 		if err := yaml.Unmarshal([]byte(config), &doc); err != nil {
 			return nil, nil, errors.WrapInternalf(err, errors.CodeInternal, "failed to read the collector config")
@@ -114,6 +128,26 @@ func ConfigSecretFiles(configs ...string) (credentials, certificates []string, e
 					if f, ok := tlsCfg[key].(string); ok {
 						certificates = append(certificates, f)
 					}
+				}
+			}
+		}
+		for _, raw := range doc.Exporters {
+			exp, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			if tlsCfg, ok := exp["tls"].(map[string]any); ok {
+				for _, key := range []string{"ca_file", "cert_file", "key_file"} {
+					if f, ok := tlsCfg[key].(string); ok {
+						certificates = append(certificates, f)
+					}
+				}
+			}
+		}
+		for _, reader := range doc.Service.Telemetry.Metrics.Readers {
+			for _, key := range []string{"certificate", "client_certificate", "client_key"} {
+				if f, ok := reader.Periodic.Exporter.OTLP[key].(string); ok {
+					certificates = append(certificates, f)
 				}
 			}
 		}

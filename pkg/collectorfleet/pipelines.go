@@ -47,7 +47,12 @@ func (s *service) UpdatePipeline(ctx context.Context, orgID, id valuer.UUID, use
 	if err != nil {
 		return nil, err
 	}
-	if err := s.setPipeline(ctx, pipeline, *req); err != nil {
+	update := *req
+	// Preserve an existing label selector when legacy clients (e.g. MCP tools) omit labelSelector in PUT requests.
+	if !update.AllClusters && len(update.ClusterIDs) == 0 && update.LabelSelector == nil && len(pipeline.LabelSelector) > 0 {
+		update.LabelSelector = pipeline.LabelSelector
+	}
+	if err := s.setPipeline(ctx, pipeline, update); err != nil {
 		return nil, err
 	}
 	pipeline.UpdatedBy = user
@@ -63,7 +68,7 @@ func (s *service) SwitchPipeline(ctx context.Context, orgID, id valuer.UUID, use
 	if err != nil {
 		return nil, err
 	}
-	if enabled && !pipeline.AllClusters {
+	if enabled && !pipeline.AllClusters && len(pipeline.LabelSelector) == 0 {
 		clusters, err := s.store.ListClusters(ctx, orgID)
 		if err != nil {
 			return nil, err
@@ -107,13 +112,21 @@ func (s *service) setPipeline(ctx context.Context, pipeline *collectorfleettypes
 	if err != nil {
 		return err
 	}
-	if !req.AllClusters && len(clusterIDs) == 0 {
-		return errors.NewInvalidInputf(errors.CodeInvalidInput, "choose at least one cluster, or all clusters")
+	selector, err := collectorfleettypes.ValidatePipelineLabelSelector(req.LabelSelector)
+	if err != nil {
+		return err
+	}
+	if !req.AllClusters && len(clusterIDs) == 0 && len(selector) == 0 {
+		return errors.NewInvalidInputf(errors.CodeInvalidInput, "choose at least one cluster, a label selector, or all clusters")
+	}
+	if !req.AllClusters && len(clusterIDs) > 0 && len(selector) > 0 {
+		return errors.NewInvalidInputf(errors.CodeInvalidInput, "choose either specific clusters or a label selector, not both")
 	}
 	req.ClusterIDs = make([]string, len(clusterIDs))
 	for i, id := range clusterIDs {
 		req.ClusterIDs[i] = id.StringValue()
 	}
+	req.LabelSelector = selector
 	return pipeline.Set(req)
 }
 

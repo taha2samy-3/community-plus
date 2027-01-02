@@ -27,6 +27,7 @@ type Store interface {
 	UpdateClusterTokenHash(ctx context.Context, orgID, id valuer.UUID, tokenHash string, updatedAt time.Time) error
 	UpdateClusterTokenHashWithGrace(ctx context.Context, orgID, id valuer.UUID, tokenHash, prevTokenHash string, prevExpiresAt *time.Time, updatedAt time.Time) error
 	UpdateClusterOptions(ctx context.Context, orgID, id valuer.UUID, healthOpts *collectorfleettypes.HealthOptions, rolloutOpts *collectorfleettypes.RolloutOptions, updatedAt time.Time) error
+	UpdateClusterDelivery(ctx context.Context, orgID, id valuer.UUID, destCfg *collectorfleettypes.DestinationConfig, extras []collectorfleettypes.ExtraDestination, rules []collectorfleettypes.RoutingRule, updatedAt time.Time) error
 	DeleteCluster(ctx context.Context, orgID, id valuer.UUID) error
 
 	ListInstancesByCluster(ctx context.Context, clusterID valuer.UUID) ([]collectorfleettypes.CollectorInstance, error)
@@ -65,6 +66,12 @@ type Store interface {
 	ListSnapshots(ctx context.Context, orgID valuer.UUID, signal string) ([]collectorfleettypes.CollectorSnapshot, error)
 	CountSnapshots(ctx context.Context, orgID valuer.UUID, signal string) (int, error)
 	DeleteSnapshot(ctx context.Context, orgID, id valuer.UUID) error
+
+	CreateBundle(ctx context.Context, bundle *collectorfleettypes.CollectorBundle) error
+	GetBundle(ctx context.Context, orgID, id valuer.UUID) (*collectorfleettypes.CollectorBundle, error)
+	ListBundles(ctx context.Context, orgID valuer.UUID, signal string) ([]collectorfleettypes.CollectorBundle, error)
+	CountBundles(ctx context.Context, orgID valuer.UUID, signal string) (int, error)
+	DeleteBundle(ctx context.Context, orgID, id valuer.UUID) error
 
 	// CreateNextConfigVersion gives the version its ID and number.
 	CreateNextConfigVersion(ctx context.Context, ver *collectorfleettypes.CollectorConfigVersion) error
@@ -226,6 +233,25 @@ func (s *sqlStore) UpdateClusterOptions(ctx context.Context, orgID, id valuer.UU
 		Model((*collectorfleettypes.CollectorCluster)(nil)).
 		Set("health_options = ?", healthOpts).
 		Set("rollout_options = ?", rolloutOpts).
+		Set("updated_at = ?", updatedAt).
+		Where("org_id = ?", orgID).
+		Where("id = ?", id).
+		Exec(ctx)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return errors.NewNotFoundf(errors.CodeNotFound, "collector cluster %q not found", id.StringValue())
+	}
+	return nil
+}
+
+func (s *sqlStore) UpdateClusterDelivery(ctx context.Context, orgID, id valuer.UUID, destCfg *collectorfleettypes.DestinationConfig, extras []collectorfleettypes.ExtraDestination, rules []collectorfleettypes.RoutingRule, updatedAt time.Time) error {
+	res, err := s.sqlstore.BunDBCtx(ctx).NewUpdate().
+		Model((*collectorfleettypes.CollectorCluster)(nil)).
+		Set("destination_config = ?", destCfg).
+		Set("extra_destinations = ?", extras).
+		Set("routing_rules = ?", rules).
 		Set("updated_at = ?", updatedAt).
 		Where("org_id = ?", orgID).
 		Where("id = ?", id).
@@ -490,7 +516,7 @@ func (s *sqlStore) UpdateSource(ctx context.Context, source *collectorfleettypes
 		db := s.sqlstore.BunDBCtx(txCtx)
 		res, err := db.NewUpdate().
 			Model(source).
-			Column("name", "spec", "enabled", "updated_at").
+			Column("name", "spec", "enabled", "cluster_overrides", "updated_at").
 			Where("org_id = ?", source.OrgID).
 			Where("id = ?", source.ID).
 			Exec(txCtx)

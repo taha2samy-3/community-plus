@@ -46,6 +46,7 @@ describe('Collectors', () => {
 		api.getCluster.mockResolvedValue(cluster);
 		api.getTelemetry.mockResolvedValue(telemetry);
 		api.listPipelines.mockResolvedValue([]);
+		api.listBundles.mockResolvedValue([]);
 		api.listClusterVersions.mockResolvedValue([version]);
 	});
 
