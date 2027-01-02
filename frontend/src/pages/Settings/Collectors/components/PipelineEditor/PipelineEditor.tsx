@@ -1,7 +1,11 @@
 import { useCallback, useMemo, useState } from 'react';
-import type {
+import { useQuery, useQueryClient } from 'react-query';
+import {
 	CollectorCluster,
 	CollectorPipeline,
+	CollectorSnapshot,
+	deleteSnapshot,
+	listSnapshots,
 	PipelineSignal,
 	PreviewRequest,
 	SourceStatusWindow,
@@ -55,6 +59,14 @@ function PipelineEditor({
 		useNavigationBlocker(isAdmin && isChanged);
 	const [window, setWindow] = useState<SourceStatusWindow>('1h');
 	const [search, setSearch] = useState('');
+	const [snapshotId, setSnapshotId] = useState('');
+	const queryClient = useQueryClient();
+	const snapshotsQuery = useQuery(
+		['collectors', 'snapshots', signal],
+		() => listSnapshots(signal),
+		{ enabled: isAdmin, retry: false, staleTime: 30_000 },
+	);
+	const snapshots = snapshotsQuery.data ?? [];
 	const openStep = drafts.findIndex(({ id }) => id === openId) + 1;
 
 	const request = (until?: number): PreviewRequest => ({
@@ -64,6 +76,7 @@ function PipelineEditor({
 		limit: PREVIEW_SAMPLES,
 		search: search.trim() || undefined,
 		clusterIds: values.allClusters ? undefined : values.clusterIds,
+		snapshotId: snapshotId || undefined,
 	});
 	const stepIds = drafts.map(({ id }) => id);
 	const whole = usePipelinePreview(signal, request(), { stepIds });
@@ -102,6 +115,21 @@ function PipelineEditor({
 			onClose();
 		}
 	};
+	const handleSnapshotSaved = useCallback(
+		(snapshot: CollectorSnapshot): void => {
+			setSnapshotId(snapshot.id);
+			void queryClient.invalidateQueries(['collectors', 'snapshots', signal]);
+		},
+		[queryClient, signal],
+	);
+	const handleSnapshotDelete = useCallback(
+		async (id: string): Promise<void> => {
+			await deleteSnapshot(id);
+			setSnapshotId((current) => (current === id ? '' : current));
+			await queryClient.invalidateQueries(['collectors', 'snapshots', signal]);
+		},
+		[queryClient, signal],
+	);
 	const handleFilter = useCallback(
 		(filter: string): void => change({ filter }),
 		// oxlint-disable-next-line react-hooks/exhaustive-deps -- only calls setters
@@ -163,6 +191,12 @@ function PipelineEditor({
 					onSearchChange={setSearch}
 					suggestions={suggestions}
 					onAction={handleAction}
+					isAdmin={isAdmin}
+					snapshots={snapshots}
+					snapshotId={snapshotId}
+					onSnapshotChange={setSnapshotId}
+					onSnapshotSaved={handleSnapshotSaved}
+					onSnapshotDelete={handleSnapshotDelete}
 				/>
 			</div>
 		</div>

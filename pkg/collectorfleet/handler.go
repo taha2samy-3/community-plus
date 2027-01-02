@@ -21,6 +21,7 @@ import (
 )
 
 type yamlVisibilityKey struct{}
+type adminAccessKey struct{}
 
 // ContextWithCanViewYAML marks whether the caller may view rendered collector YAML.
 // Viewers cannot see YAML; Editors and Admins can.
@@ -31,6 +32,18 @@ func ContextWithCanViewYAML(ctx context.Context, allowed bool) context.Context {
 func canViewYAML(ctx context.Context) bool {
 	allowed, ok := ctx.Value(yamlVisibilityKey{}).(bool)
 	return ok && allowed
+}
+
+// ContextWithIsAdmin marks whether the caller holds the signoz-admin role.
+func ContextWithIsAdmin(ctx context.Context, isAdmin bool) context.Context {
+	return context.WithValue(ctx, adminAccessKey{}, isAdmin)
+}
+
+func isAdminInContext(ctx context.Context) bool {
+	allowed, ok := ctx.Value(adminAccessKey{}).(bool)
+	// When unset (e.g. direct unit-test handler calls without authz middleware), default to true;
+	// HTTP routes wrap with ContextWithIsAdmin explicitly.
+	return !ok || allowed
 }
 
 type Handler interface {
@@ -73,6 +86,11 @@ type Handler interface {
 	ReplaceSecret(http.ResponseWriter, *http.Request)
 	DeleteSecret(http.ResponseWriter, *http.Request)
 	FetchClusterSecrets(http.ResponseWriter, *http.Request)
+
+	ListSnapshots(http.ResponseWriter, *http.Request)
+	GetSnapshot(http.ResponseWriter, *http.Request)
+	CreateSnapshot(http.ResponseWriter, *http.Request)
+	DeleteSnapshot(http.ResponseWriter, *http.Request)
 }
 
 type handler struct {
@@ -502,6 +520,10 @@ func (h *handler) PreviewPipeline(signal string, rw http.ResponseWriter, r *http
 	req := new(collectorfleettypes.PreviewRequest)
 	if err := binding.JSON.BindBody(r.Body, req); err != nil {
 		render.Error(rw, err)
+		return
+	}
+	if req.SnapshotID != "" && !isAdminInContext(ctx) {
+		render.Error(rw, errors.NewForbiddenf(errors.CodeForbidden, "only admins can preview saved snapshot recordings"))
 		return
 	}
 	resp, err := h.service.PreviewPipeline(ctx, orgID, signal, req)

@@ -55,6 +55,12 @@ type Store interface {
 	UpdateSecretCiphertext(ctx context.Context, orgID, id valuer.UUID, ciphertext string, updatedAt time.Time) error
 	DeleteSecret(ctx context.Context, orgID, id valuer.UUID) error
 
+	CreateSnapshot(ctx context.Context, snapshot *collectorfleettypes.CollectorSnapshot) error
+	GetSnapshot(ctx context.Context, orgID, id valuer.UUID) (*collectorfleettypes.CollectorSnapshot, error)
+	ListSnapshots(ctx context.Context, orgID valuer.UUID, signal string) ([]collectorfleettypes.CollectorSnapshot, error)
+	CountSnapshots(ctx context.Context, orgID valuer.UUID, signal string) (int, error)
+	DeleteSnapshot(ctx context.Context, orgID, id valuer.UUID) error
+
 	// CreateNextConfigVersion gives the version its ID and number.
 	CreateNextConfigVersion(ctx context.Context, ver *collectorfleettypes.CollectorConfigVersion) error
 	GetLatestConfigVersion(ctx context.Context, clusterID valuer.UUID) (*collectorfleettypes.CollectorConfigVersion, error)

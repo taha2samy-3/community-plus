@@ -20,10 +20,10 @@ func (provider *provider) withCollectorYAMLVisibility(next http.HandlerFunc) htt
 	return func(rw http.ResponseWriter, req *http.Request) {
 		ctx := req.Context()
 		allowYAML := false
+		isAdmin := false
 		if claims, err := authtypes.ClaimsFromContext(ctx); err == nil {
-			selectors := []coretypes.Selector{
+			adminSelectors := []coretypes.Selector{
 				coretypes.TypeRole.MustSelector(authtypes.SigNozAdminRoleName),
-				coretypes.TypeRole.MustSelector(authtypes.SigNozEditorRoleName),
 			}
 			if err := provider.authzService.CheckWithTupleCreation(
 				ctx,
@@ -31,13 +31,31 @@ func (provider *provider) withCollectorYAMLVisibility(next http.HandlerFunc) htt
 				valuer.MustNewUUID(claims.OrgID),
 				authtypes.Relation{Verb: coretypes.VerbAssignee},
 				coretypes.NewResourceRole(),
-				selectors,
-				selectors,
+				adminSelectors,
+				adminSelectors,
 			); err == nil {
+				isAdmin = true
 				allowYAML = true
+			} else {
+				editorSelectors := []coretypes.Selector{
+					coretypes.TypeRole.MustSelector(authtypes.SigNozEditorRoleName),
+				}
+				if err := provider.authzService.CheckWithTupleCreation(
+					ctx,
+					claims,
+					valuer.MustNewUUID(claims.OrgID),
+					authtypes.Relation{Verb: coretypes.VerbAssignee},
+					coretypes.NewResourceRole(),
+					editorSelectors,
+					editorSelectors,
+				); err == nil {
+					allowYAML = true
+				}
 			}
 		}
-		next(rw, req.WithContext(collectorfleet.ContextWithCanViewYAML(ctx, allowYAML)))
+		ctx = collectorfleet.ContextWithCanViewYAML(ctx, allowYAML)
+		ctx = collectorfleet.ContextWithIsAdmin(ctx, isAdmin)
+		next(rw, req.WithContext(ctx))
 	}
 }
 
@@ -638,6 +656,75 @@ func (provider *provider) addCollectorFleetRoutes(router *mux.Router) error {
 			Description:       "Deletes a secret that is not referenced by any source.",
 			SuccessStatusCode: http.StatusNoContent,
 			ErrorStatusCodes:  []int{http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusForbidden},
+			SecuritySchemes:   []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+		},
+	)).Methods(http.MethodDelete).GetError(); err != nil {
+		return err
+	}
+
+	if err := router.Handle("/api/v1/collectors/snapshots", handler.New(
+		provider.authzMiddleware.AdminAccess(provider.collectorFleetHandler.ListSnapshots),
+		handler.OpenAPIDef{
+			ID:                  "ListCollectorSnapshots",
+			Tags:                []string{"collectors"},
+			Summary:             "List collector snapshot recordings",
+			Description:         "Returns saved encrypted snapshot recording metadata for pipeline replay.",
+			RequestQuery:        new(collectorfleettypes.SnapshotParams),
+			Response:            new([]collectorfleettypes.GettableSnapshot),
+			ResponseContentType: "application/json",
+			SuccessStatusCode:   http.StatusOK,
+			ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusForbidden},
+			SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+		},
+	)).Methods(http.MethodGet).GetError(); err != nil {
+		return err
+	}
+
+	if err := router.Handle("/api/v1/collectors/snapshots", handler.New(
+		provider.authzMiddleware.AdminAccess(provider.collectorFleetHandler.CreateSnapshot),
+		handler.OpenAPIDef{
+			ID:                  "CreateCollectorSnapshot",
+			Tags:                []string{"collectors"},
+			Summary:             "Save a collector snapshot recording",
+			Description:         "Encrypts and saves telemetry samples so pipeline edits can be tested against a consistent baseline.",
+			Request:             new(collectorfleettypes.PostableSnapshot),
+			RequestContentType:  "application/json",
+			Response:            new(collectorfleettypes.GettableSnapshot),
+			ResponseContentType: "application/json",
+			SuccessStatusCode:   http.StatusCreated,
+			ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusConflict, http.StatusForbidden},
+			SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+		},
+	)).Methods(http.MethodPost).GetError(); err != nil {
+		return err
+	}
+
+	if err := router.Handle("/api/v1/collectors/snapshots/{id}", handler.New(
+		provider.authzMiddleware.AdminAccess(provider.collectorFleetHandler.GetSnapshot),
+		handler.OpenAPIDef{
+			ID:                  "GetCollectorSnapshot",
+			Tags:                []string{"collectors"},
+			Summary:             "Get a collector snapshot recording",
+			Description:         "Decrypts and returns a saved snapshot recording and its telemetry samples.",
+			Response:            new(collectorfleettypes.GettableSnapshotWithSamples),
+			ResponseContentType: "application/json",
+			SuccessStatusCode:   http.StatusOK,
+			ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusNotFound, http.StatusForbidden},
+			SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+		},
+	)).Methods(http.MethodGet).GetError(); err != nil {
+		return err
+	}
+
+	if err := router.Handle("/api/v1/collectors/snapshots/{id}", handler.New(
+		provider.authzMiddleware.AdminAccess(provider.collectorFleetHandler.DeleteSnapshot),
+		handler.OpenAPIDef{
+			ID:                "DeleteCollectorSnapshot",
+			Tags:              []string{"collectors"},
+			Summary:           "Delete a collector snapshot recording",
+			Description:       "Permanently deletes an encrypted snapshot recording.",
+			SuccessStatusCode: http.StatusNoContent,
+			ErrorStatusCodes:  []int{http.StatusBadRequest, http.StatusNotFound, http.StatusForbidden},
 			SecuritySchemes:   []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
 		},
 	)).Methods(http.MethodDelete).GetError(); err != nil {

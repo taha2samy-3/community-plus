@@ -1,9 +1,13 @@
 import { useState } from 'react';
-import { RefreshCw } from '@signozhq/icons';
+import { Bookmark, RefreshCw, Trash2 } from '@signozhq/icons';
 import { Button } from '@signozhq/ui/button';
 import { Skeleton } from '@signozhq/ui/skeleton';
 import { ToggleGroup } from '@signozhq/ui/toggle-group';
-import type { PipelineSignal, SourceStatusWindow } from 'api/collectors';
+import type {
+	CollectorSnapshot,
+	PipelineSignal,
+	SourceStatusWindow,
+} from 'api/collectors';
 import cx from 'classnames';
 
 import { STATUS_WINDOWS } from '../../constants';
@@ -14,12 +18,16 @@ import type { FieldAction, SampleView } from '../../pipelines/types';
 import SuggestInput from '../../suggest/SuggestInput';
 import type { Suggestions } from '../../suggest/types';
 import Choice from '../Choice';
+import ConfirmDialog from '../ConfirmDialog';
 import ErrorCallout from '../ErrorCallout';
 import Text from '../Text';
 import SampleFields from './SampleFields';
 import SampleRow from './SampleRow';
+import SaveSnapshotDialog from './SaveSnapshotDialog';
 
 import styles from './PipelineEditor.module.scss';
+
+const LIVE_SOURCE = '__live__';
 
 const VIEWS: { value: SampleView; label: string }[] = [
 	{ value: 'all', label: 'All' },
@@ -40,9 +48,15 @@ interface DataPaneProps {
 	onSearchChange: (search: string) => void;
 	suggestions: Suggestions;
 	onAction: (action: FieldAction) => void;
+	isAdmin: boolean;
+	snapshots: CollectorSnapshot[];
+	snapshotId: string;
+	onSnapshotChange: (id: string) => void;
+	onSnapshotSaved: (snapshot: CollectorSnapshot) => void;
+	onSnapshotDelete: (id: string) => Promise<void>;
 }
 
-/** Real data before and after the steps. */
+/** Real data (or a saved snapshot recording) before and after the steps. */
 function DataPane({
 	signal,
 	preview: { result, isOutdated, error, isRunning, refresh },
@@ -54,12 +68,30 @@ function DataPane({
 	onSearchChange,
 	suggestions,
 	onAction,
+	isAdmin,
+	snapshots,
+	snapshotId,
+	onSnapshotChange,
+	onSnapshotSaved,
+	onSnapshotDelete,
 }: DataPaneProps): JSX.Element {
 	const [view, setView] = useState<SampleView>('all');
 	const [openIndex, setOpenIndex] = useState<number | null | undefined>();
+	const [isSavingSnapshot, setIsSavingSnapshot] = useState(false);
+	const [isDeletingSnapshot, setIsDeletingSnapshot] = useState(false);
 	const samples = (result?.samples ?? []).filter((sample) =>
 		isShown(sample, view),
 	);
+	const activeSnapshot = snapshotId
+		? snapshots.find(({ id }) => id === snapshotId)
+		: undefined;
+	const sourceItems = [
+		{ value: LIVE_SOURCE, label: 'Live data' },
+		...snapshots.map((snap) => ({
+			value: snap.id,
+			label: `${snap.name} (${snap.sampleCount})`,
+		})),
+	];
 	// Until the user opens one, the first that changed shows what the steps do.
 	const shownIndex =
 		openIndex === undefined
@@ -95,17 +127,59 @@ function DataPane({
 						testId="preview-search"
 					/>
 				</div>
-				<div className={styles.dataRange}>
-					<Choice
-						label="Time range"
-						items={WINDOW_ITEMS}
-						value={window}
-						onChange={(next): void =>
-							onWindowChange(STATUS_WINDOWS.find((item) => item === next) ?? window)
-						}
-						testId="preview-window"
-					/>
-				</div>
+				{isAdmin && (
+					<div className={styles.dataSource}>
+						<Choice
+							label="Preview source"
+							items={sourceItems}
+							value={snapshotId || LIVE_SOURCE}
+							onChange={(next): void => {
+								onSnapshotChange(next === LIVE_SOURCE ? '' : next);
+								setOpenIndex(undefined);
+							}}
+							testId="preview-source"
+						/>
+					</div>
+				)}
+				{!snapshotId && (
+					<div className={styles.dataRange}>
+						<Choice
+							label="Time range"
+							items={WINDOW_ITEMS}
+							value={window}
+							onChange={(next): void =>
+								onWindowChange(STATUS_WINDOWS.find((item) => item === next) ?? window)
+							}
+							testId="preview-window"
+						/>
+					</div>
+				)}
+				{isAdmin && !snapshotId && (result?.samples.length ?? 0) > 0 && (
+					<Button
+						variant="ghost"
+						color="secondary"
+						size="sm"
+						icon
+						aria-label="Save snapshot"
+						onClick={(): void => setIsSavingSnapshot(true)}
+						testId="snapshot-save"
+					>
+						<Bookmark size={14} />
+					</Button>
+				)}
+				{isAdmin && activeSnapshot && (
+					<Button
+						variant="ghost"
+						color="secondary"
+						size="sm"
+						icon
+						aria-label="Delete snapshot"
+						onClick={(): void => setIsDeletingSnapshot(true)}
+						testId="snapshot-delete"
+					>
+						<Trash2 size={14} />
+					</Button>
+				)}
 				<Button
 					variant="ghost"
 					color="secondary"
@@ -119,12 +193,17 @@ function DataPane({
 					<RefreshCw size={14} />
 				</Button>
 			</div>
-			{(error || (result?.notes?.length ?? 0) > 0) && (
+			{(error || activeSnapshot || (result?.notes?.length ?? 0) > 0) && (
 				<div className={styles.notes}>
 					<ErrorCallout message={error} testId="preview-error" />
 					{error && result && (
 						<Text>
 							Below is the last result that worked, without your newest changes.
+						</Text>
+					)}
+					{activeSnapshot && (
+						<Text testId="snapshot-active-note">
+							{`Replaying saved snapshot "${activeSnapshot.name}" (${activeSnapshot.sampleCount} ${activeSnapshot.sampleCount === 1 ? 'record' : 'records'}).`}
 						</Text>
 					)}
 					{result?.notes?.map((note) => (
@@ -180,6 +259,24 @@ function DataPane({
 					</div>
 				))}
 			</div>
+			{isSavingSnapshot && result && (
+				<SaveSnapshotDialog
+					signal={signal}
+					samples={result.samples.map((sample) => sample.before)}
+					onSaved={onSnapshotSaved}
+					onClose={(): void => setIsSavingSnapshot(false)}
+				/>
+			)}
+			{isDeletingSnapshot && activeSnapshot && (
+				<ConfirmDialog
+					title={`Delete snapshot "${activeSnapshot.name}"`}
+					description="This encrypted recording will be permanently deleted."
+					confirmText="Delete snapshot"
+					onConfirm={(): Promise<void> => onSnapshotDelete(activeSnapshot.id)}
+					onClose={(): void => setIsDeletingSnapshot(false)}
+					testId="snapshot-delete-confirm"
+				/>
+			)}
 		</section>
 	);
 }

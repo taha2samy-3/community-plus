@@ -376,17 +376,22 @@ export const previewSource = async (input: {
 export type StepType =
 	| 'parse'
 	| 'severity'
+	| 'severity_filter'
 	| 'time'
 	| 'trace'
 	| 'set'
 	| 'map'
 	| 'rename'
 	| 'remove'
+	| 'delete_empty'
 	| 'mask'
+	| 'dedup'
 	| 'drop'
 	| 'keep'
 	| 'sample'
-	| 'rename_metric';
+	| 'rename_metric'
+	| 'cumulative_to_delta'
+	| 'logs_to_metrics';
 
 /** A row of set (`to` gets `value` or `from`), rename or remove. */
 export interface StepField {
@@ -419,6 +424,10 @@ export interface PipelineStep {
 	pattern?: string;
 	prefix?: string;
 	keepExisting?: boolean;
+	csvHeaders?: string[];
+	csvDelimiter?: string;
+	minSeverity?: string;
+	keepWhere?: string;
 	timezone?: string;
 	traceIdFrom?: string;
 	spanIdFrom?: string;
@@ -435,6 +444,15 @@ export interface PipelineStep {
 	patterns?: string[];
 	skipFields?: string[];
 	maskWith?: 'text' | 'hash';
+	interval?: string;
+	logCountAttribute?: string;
+	excludeFields?: string[];
+	includeMetrics?: string[];
+	excludeMetrics?: string[];
+	maxStaleness?: string;
+	metricName?: string;
+	description?: string;
+	groupBy?: string[];
 	rules?: SampleRule[];
 	percent?: number;
 	maxSpansPerSecond?: number;
@@ -481,6 +499,7 @@ export interface PreviewRequest extends PipelineSpec {
 	limit?: number;
 	search?: string;
 	clusterIds?: string[];
+	snapshotId?: string;
 }
 
 /** What a step of the edited pipeline does. `step` counts from 1. */
@@ -515,6 +534,7 @@ export interface PreviewSample {
 }
 
 export interface PreviewResponse {
+	sampleSource?: 'live' | 'provided' | 'snapshot';
 	unit: 'logs' | 'spans' | 'series';
 	total: number;
 	arrived: number;
@@ -742,3 +762,41 @@ export const importSettings = async (
 	input: ImportSettingsInput,
 ): Promise<ImportSettingsResult> =>
 	unwrap(await axios.post('/collectors/settings', input));
+
+export interface CollectorSnapshot {
+	id: string;
+	signal: PipelineSignal;
+	name: string;
+	sampleCount: number;
+	createdBy: string;
+	createdAt: string;
+}
+
+export interface CollectorSnapshotWithSamples extends CollectorSnapshot {
+	samples: PreviewRecord[];
+}
+
+export interface CreateSnapshotInput {
+	signal: PipelineSignal;
+	name: string;
+	samples: PreviewRecord[];
+}
+
+export const listSnapshots = async (
+	signal: PipelineSignal,
+): Promise<CollectorSnapshot[]> =>
+	unwrap(await axios.get('/collectors/snapshots', { params: { signal } }));
+
+export const getSnapshot = async (
+	id: string,
+): Promise<CollectorSnapshotWithSamples> =>
+	unwrap(await axios.get(`/collectors/snapshots/${id}`));
+
+export const createSnapshot = async (
+	input: CreateSnapshotInput,
+): Promise<CollectorSnapshot> =>
+	unwrap(await axios.post('/collectors/snapshots', input));
+
+export const deleteSnapshot = async (id: string): Promise<void> => {
+	await axios.delete(`/collectors/snapshots/${id}`);
+};

@@ -44,6 +44,29 @@ function describe(step: PipelineStep): string {
 		case 'severity':
 		case 'time':
 			return step.from ? `from ${step.from}` : '';
+		case 'severity_filter':
+			return [
+				step.minSeverity ? `keep ${step.minSeverity}+` : '',
+				step.keepWhere ? `except ${step.keepWhere}` : '',
+			]
+				.filter(Boolean)
+				.join(' ');
+		case 'delete_empty':
+			return list(fields.map(({ from }) => from));
+		case 'dedup':
+			return [
+				`every ${step.interval || '30s'}`,
+				`into ${step.logCountAttribute || 'dedup_count'}`,
+			].join(' ');
+		case 'cumulative_to_delta':
+			return list([
+				...(step.includeMetrics ?? []),
+				step.excludeMetrics?.length
+					? `except ${step.excludeMetrics.length} metrics`
+					: undefined,
+			]);
+		case 'logs_to_metrics':
+			return step.metricName ? `count as ${step.metricName}` : '';
 		case 'trace':
 			return list(linkFields(step));
 		case 'set':
@@ -104,10 +127,19 @@ export function missingIn(step: PipelineStep, filter: string): string | null {
 	const fields = step.fields ?? [];
 	switch (step.type) {
 		case 'parse':
+			if (step.format === 'csv') {
+				return step.csvHeaders?.some(Boolean) ? null : 'Enter the CSV column names';
+			}
 			if (step.pattern || (step.format !== 'regex' && step.format !== 'grok')) {
 				return null;
 			}
 			return step.format === 'regex' ? 'Enter the regex' : 'Enter the pattern';
+		case 'severity_filter':
+			return step.minSeverity ? null : 'Choose the minimum severity';
+		case 'delete_empty':
+			return fields.some(({ from }) => from) ? null : 'Enter a field';
+		case 'logs_to_metrics':
+			return step.metricName?.trim() ? null : 'Enter a metric name';
 		case 'severity':
 			if (!step.from) {
 				return 'Choose the field with the severity';
@@ -162,6 +194,7 @@ export function cleanStep(step: PipelineStep): PipelineStep {
 			case 'set':
 				return Boolean(to);
 			case 'remove':
+			case 'delete_empty':
 				return Boolean(from);
 			default:
 				return Boolean(from && to);
@@ -170,10 +203,16 @@ export function cleanStep(step: PipelineStep): PipelineStep {
 	return {
 		...step,
 		where,
+		keepWhere: step.keepWhere?.trim() || undefined,
 		fields,
 		to: step.type === 'map' ? step.to || step.from : step.to,
 		values: step.values?.filter(({ from }) => from.length > 0),
 		patterns: step.patterns?.filter(Boolean),
+		csvHeaders: step.csvHeaders?.filter(Boolean),
+		excludeFields: step.excludeFields?.filter(Boolean),
+		includeMetrics: step.includeMetrics?.filter(Boolean),
+		excludeMetrics: step.excludeMetrics?.filter(Boolean),
+		groupBy: step.groupBy?.filter(Boolean),
 	};
 }
 
@@ -203,9 +242,19 @@ export function touchedFields({ filter, steps }: PipelineSpec): string[] {
 		.flatMap((step) => [
 			step.from,
 			step.to,
-			step.type === 'severity' ? 'severity_text' : undefined,
+			step.type === 'severity' || step.type === 'severity_filter'
+				? 'severity_text'
+				: undefined,
 			...(step.type === 'trace' ? ['trace_id', ...linkFields(step)] : []),
 			...fieldsOf(step.where ?? ''),
+			...fieldsOf(step.keepWhere ?? ''),
+			...(step.excludeFields ?? []),
+			...(step.groupBy ?? []),
+			...(step.includeMetrics ?? []),
+			...(step.excludeMetrics ?? []),
+			...(step.type === 'logs_to_metrics' && step.metricName
+				? [step.metricName]
+				: []),
 			...(step.rules ?? []).flatMap(({ where }) => fieldsOf(where)),
 			...(step.fields ?? []).flatMap(({ from, to }) => [from, to]),
 		]);

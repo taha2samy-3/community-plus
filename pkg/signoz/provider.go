@@ -306,6 +306,7 @@ func NewSQLMigrationProviderFactories(
 		sqlmigration.NewAddCollectorVersionClusterFactory(sqlschema),
 		sqlmigration.NewAddCollectorVersionRulesFactory(sqlschema),
 		sqlmigration.NewAddCollectorRolesFactory(sqlschema),
+		sqlmigration.NewAddCollectorSnapshotFactory(sqlstore, sqlschema),
 	)
 }
 

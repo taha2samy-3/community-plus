@@ -23,6 +23,8 @@ type NamedProcessor struct {
 	RemovesLabels bool
 	// CountBefore asks for a count of the spans that reach this processor.
 	CountBefore bool
+	// IsConnector tells that Name and Config belong to the connectors section and split logs to metrics.
+	IsConnector bool
 }
 
 // Data that a step cannot handle must still arrive.
@@ -30,6 +32,8 @@ const stepErrorMode = "ignore"
 
 const (
 	dropMarker     = clusterMarkerPrefix + "drop"
+	dedupMarker    = clusterMarkerPrefix + "dedup"
+	countMarker    = clusterMarkerPrefix + "count"
 	maskStash      = "signoz.unmasked"
 	maskCluster    = "signoz.unmasked.cluster"
 	combineStash   = "signoz.labels"
@@ -139,9 +143,13 @@ func (p *compiledPipeline) resourceCondition(step *compiledStep) string {
 
 func (p *compiledPipeline) stepProcessors(step *compiledStep, target ottlTarget, name string) []NamedProcessor {
 	switch step.Type {
-	case StepDrop, StepKeep:
+	case StepDrop, StepKeep, StepSeverityFilter:
+		filterExpr := step.where
+		if step.Type == StepSeverityFilter {
+			filterExpr = step.dropWhere
+		}
 		if step.readsBody() {
-			where := step.where.ottl(p.signal, target.prefix)
+			where := filterExpr.ottl(p.signal, target.prefix)
 			if step.Type == StepKeep {
 				where = notOTTL(where)
 			}
@@ -152,13 +160,15 @@ func (p *compiledPipeline) stepProcessors(step *compiledStep, target ottlTarget,
 			)
 		}
 		// The filter processor names fields without the prefix of their context.
-		where := step.where.ottl(p.signal, "")
+		where := filterExpr.ottl(p.signal, "")
 		if step.Type == StepKeep {
 			where = notOTTL(where)
 		}
 		return target.filter(name, joinOTTL(p.chosen(""), where))
 	case StepMask:
 		return p.maskProcessors(step, target, name)
+	case StepDedup:
+		return p.dedupProcessors(step, target, name)
 	case StepSample:
 		if p.signal == PipelineSignalTraces {
 			return p.traceSampler(step, name)
@@ -171,6 +181,20 @@ func (p *compiledPipeline) stepProcessors(step *compiledStep, target ottlTarget,
 			statements = append(statements, fmt.Sprintf(`set(metric.name, %q) where metric.cache["name"] == %q`, field.To, field.From))
 		}
 		return target.transform(name, statementGroup{"metric", statements})
+	case StepCumulativeToDelta:
+		cfg := map[string]any{}
+		if step.MaxStaleness != "" {
+			cfg["max_staleness"] = step.MaxStaleness
+		}
+		if len(step.IncludeMetrics) > 0 {
+			cfg["include"] = map[string]any{"match_type": "strict", "metrics": escapeSlice(step.IncludeMetrics)}
+		}
+		if len(step.ExcludeMetrics) > 0 {
+			cfg["exclude"] = map[string]any{"match_type": "strict", "metrics": escapeSlice(step.ExcludeMetrics)}
+		}
+		return []NamedProcessor{{Name: "cumulative_to_delta/" + name, Config: cfg}}
+	case StepLogsToMetrics:
+		return p.logsToMetricsProcessors(step, target, name)
 	case StepRemove:
 		if step.Combine != "" {
 			return p.combineSeries(step, target, name)
@@ -216,8 +240,13 @@ func (p *compiledPipeline) edits(step *compiledStep, target ottlTarget, name str
 			}
 		}
 		if !step.OnlyListed {
-			record.change(step, own, moved)
-			resource.change(step, shared, nil)
+			if step.Type == StepDeleteEmpty {
+				record.deleteEmpty(own)
+				resource.deleteEmpty(shared)
+			} else {
+				record.change(step, own, moved)
+				resource.change(step, shared, nil)
+			}
 		}
 	}
 	groups := []statementGroup{}
@@ -346,6 +375,14 @@ func (e *ottlEdit) write(field FieldRef, value string, conditions ...string) {
 
 func (e *ottlEdit) remove(field FieldRef, conditions ...string) {
 	e.add(fmt.Sprintf("delete_key(%sattributes, %q)", e.prefix, field.Name), conditions...)
+}
+
+func (e *ottlEdit) deleteEmpty(fields []compiledField) {
+	for _, field := range fields {
+		path := fmt.Sprintf("%sattributes[%q]", e.prefix, field.from.Name)
+		isEmpty := fmt.Sprintf("(%[1]s != nil and (IsString(%[1]s) or IsList(%[1]s) or IsMap(%[1]s)) and Len(%[1]s) == 0)", path)
+		e.remove(field.from, isEmpty, e.where)
+	}
 }
 
 // change reads all values before it writes one, so that two fields can swap.
@@ -496,6 +533,17 @@ func (e *ottlEdit) parse(step *compiledStep) {
 	case ParseFormatGrok:
 		// Text that does not match gives no fields, and no error.
 		text, pattern = fmt.Sprintf("ExtractGrokPatterns(%s, %q, true)", in, step.Pattern), "."
+	case ParseFormatCSV:
+		delim := string(step.csvDelim)
+		headers := strings.Join(step.CSVHeaders, delim)
+		if delim == "," {
+			text = fmt.Sprintf("ParseCSV(%s, %q)", in, headers)
+		} else {
+			text = fmt.Sprintf("ParseCSV(%s, %q, delimiter=%q)", in, headers, delim)
+		}
+		pattern = "."
+	case ParseFormatXML:
+		text, pattern = fmt.Sprintf("ParseSimplifiedXML(%s)", in), xmlElementPattern
 	default:
 		text, pattern = fmt.Sprintf("ExtractPatterns(%s, %q)", in, step.Pattern), step.Pattern
 	}
@@ -830,17 +878,90 @@ func (p *compiledPipeline) traceSampler(step *compiledStep, name string) []Named
 	}}
 }
 
+func (p *compiledPipeline) dedupProcessors(step *compiledStep, target ottlTarget, name string) []NamedProcessor {
+	cfg := map[string]any{
+		"interval":            step.Interval,
+		"log_count_attribute": EscapeCollectorDollar(step.dedupCountAttr),
+		"timestamp_mode":      "preserved",
+	}
+	if step.Timezone != "" {
+		cfg["timezone"] = step.Timezone
+	}
+	excludes := slices.Clone(step.dedupOTelExclude)
+	var before, after []NamedProcessor
+	if step.readsBody() {
+		marker := dedupMarker + "." + name
+		mark := ruleStatement(fmt.Sprintf("set(log.attributes[%q], true)", marker), p.condition(step, "log."))
+		before = target.transform(name+"_mark", statementGroup{target.context, append(bodyStatements(target.prefix), mark)})
+		after = target.transform(name+"_unmark", statementGroup{target.context, []string{fmt.Sprintf("delete_key(log.attributes, %q)", marker)}})
+		cfg["conditions"] = []string{fmt.Sprintf("log.attributes[%q] == true", marker)}
+		excludes = append(excludes, "attributes."+strings.ReplaceAll(marker, ".", `\.`))
+	} else if cond := p.condition(step, "log."); cond != "" {
+		cfg["conditions"] = []string{EscapeCollectorDollar(cond)}
+	}
+	if len(excludes) > 0 {
+		cfg["exclude_fields"] = escapeSlice(excludes)
+	}
+	return slices.Concat(before, []NamedProcessor{{Name: "log_dedup/" + name, Config: cfg}}, after)
+}
+
+func (p *compiledPipeline) logsToMetricsProcessors(step *compiledStep, target ottlTarget, name string) []NamedProcessor {
+	metricCfg := map[string]any{}
+	if step.Description != "" {
+		metricCfg["description"] = EscapeCollectorDollar(step.Description)
+	}
+	if len(step.groupByFields) > 0 {
+		attrs := make([]any, len(step.groupByFields))
+		for i, key := range step.groupByFields {
+			attrs[i] = map[string]any{"key": EscapeCollectorDollar(key)}
+		}
+		metricCfg["attributes"] = attrs
+	}
+	var before, after []NamedProcessor
+	if step.readsBody() {
+		marker := countMarker + "." + name
+		mark := ruleStatement(fmt.Sprintf("set(log.attributes[%q], true)", marker), p.condition(step, "log."))
+		before = target.transform(name+"_mark", statementGroup{target.context, append(bodyStatements(target.prefix), mark)})
+		after = target.transform(name+"_unmark", statementGroup{target.context, []string{fmt.Sprintf("delete_key(log.attributes, %q)", marker)}})
+		metricCfg["conditions"] = []string{fmt.Sprintf("log.attributes[%q] == true", marker)}
+	} else if cond := p.condition(step, "log."); cond != "" {
+		metricCfg["conditions"] = []string{EscapeCollectorDollar(cond)}
+	}
+	connector := NamedProcessor{
+		Name:        "count/" + name,
+		IsConnector: true,
+		Config: map[string]any{
+			"logs": map[string]any{
+				EscapeCollectorDollar(step.MetricName): metricCfg,
+			},
+		},
+	}
+	return slices.Concat(before, []NamedProcessor{connector}, after)
+}
+
 func processorsYAML(processors []NamedProcessor) (string, error) {
 	byName := make(map[string]any, len(processors))
+	byConnector := map[string]any{}
 	order := make([]string, len(processors))
 	for i, p := range processors {
-		byName[p.Name] = p.Config
+		if p.IsConnector {
+			byConnector[p.Name] = p.Config
+		} else {
+			byName[p.Name] = p.Config
+		}
 		order[i] = p.Name
 	}
 	if len(processors) == 0 {
 		return "", nil
 	}
-	b, err := yaml.Marshal(map[string]any{"processors": byName, "order": order})
+	doc := map[string]any{"order": order}
+	if len(byName) > 0 {
+		doc["processors"] = byName
+	}
+	if len(byConnector) > 0 {
+		doc["connectors"] = byConnector
+	}
+	b, err := yaml.Marshal(doc)
 	if err != nil {
 		return "", errors.WrapInternalf(err, errors.CodeInternal, "failed to marshal the processors")
 	}

@@ -174,7 +174,13 @@ func buildRoleConfig(role collectorRole, cluster CollectorCluster, sources []Clu
 	first = append(first, clusterProcessorName)
 	for _, signal := range []string{PipelineSignalMetrics, PipelineSignalLogs, PipelineSignalTraces} {
 		names, count, labels := slices.Clone(first), -1, false
+		var logConnectors []logConnectorSplit
 		for _, processor := range steps[signal] {
+			if processor.IsConnector && signal == PipelineSignalLogs {
+				c.connectors[processor.Name] = processor.Config
+				logConnectors = append(logConnectors, logConnectorSplit{connector: processor.Name, at: len(names)})
+				continue
+			}
 			if processor.CountBefore && count < 0 {
 				count = len(names)
 			}
@@ -189,6 +195,10 @@ func buildRoleConfig(role collectorRole, cluster CollectorCluster, sources []Clu
 		names = append(names, "batch")
 		if signal == PipelineSignalTraces {
 			c.addTraces(receivers[signal], names, count, exporter)
+			continue
+		}
+		if signal == PipelineSignalLogs && len(logConnectors) > 0 {
+			c.addLogsWithConnectors(receivers[signal], names, logConnectors, exporter)
 			continue
 		}
 		c.pipeline(signal, receivers[signal], names, []string{exporter})
@@ -269,6 +279,30 @@ func (c *roleConfig) addSources(sources []ClusterConfigSource, secretFiles map[s
 		out[signal] = append(out[signal], machinePipelines)
 	}
 	return out, nil
+}
+
+type logConnectorSplit struct {
+	connector string
+	at        int
+}
+
+func (c *roleConfig) addLogsWithConnectors(receivers, processors []string, splits []logConnectorSplit, exporter string) {
+	pipeName := PipelineSignalLogs
+	curReceivers := receivers
+	cursor := 0
+	countReceivers := make([]string, 0, len(splits))
+	for _, split := range splits {
+		suffix := strings.TrimPrefix(split.connector, "count/")
+		forward := "forward/logs_" + suffix
+		c.connectors[forward] = map[string]any{}
+		c.pipeline(pipeName, curReceivers, processors[cursor:split.at], []string{split.connector, forward})
+		pipeName = "logs/after_" + suffix
+		curReceivers = []string{forward}
+		cursor = split.at
+		countReceivers = append(countReceivers, split.connector)
+	}
+	c.pipeline(pipeName, curReceivers, processors[cursor:], []string{exporter})
+	c.pipeline("metrics/logs_count", countReceivers, []string{"memory_limiter", "batch"}, []string{exporter})
 }
 
 // addTraces splits the pipeline where requests are counted, before the sampler. Copies of a
