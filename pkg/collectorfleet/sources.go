@@ -74,6 +74,14 @@ func (s *service) CreateSource(ctx context.Context, orgID valuer.UUID, req *coll
 	if err != nil {
 		return nil, err
 	}
+	idStrings := make([]string, len(clusterIDs))
+	for i, cid := range clusterIDs {
+		idStrings[i] = cid.StringValue()
+	}
+	overrides, err := collectorfleettypes.ValidateSourceClusterOverrides(req.Kind, name, spec, req.ClusterOverrides, idStrings)
+	if err != nil {
+		return nil, err
+	}
 	specJSON, err := json.Marshal(spec)
 	if err != nil {
 		return nil, errors.WrapInternalf(err, errors.CodeInternal, "failed to encode source spec")
@@ -84,13 +92,14 @@ func (s *service) CreateSource(ctx context.Context, orgID valuer.UUID, req *coll
 	}
 	now := s.now()
 	src := &collectorfleettypes.CollectorSource{
-		Identifiable:  types.Identifiable{ID: valuer.GenerateUUID()},
-		TimeAuditable: types.TimeAuditable{CreatedAt: now, UpdatedAt: now},
-		OrgID:         orgID,
-		Kind:          collectorfleettypes.SourceKindOf(req.Kind),
-		Name:          name,
-		Spec:          string(specJSON),
-		Enabled:       enabled,
+		Identifiable:     types.Identifiable{ID: valuer.GenerateUUID()},
+		TimeAuditable:    types.TimeAuditable{CreatedAt: now, UpdatedAt: now},
+		OrgID:            orgID,
+		Kind:             collectorfleettypes.SourceKindOf(req.Kind),
+		Name:             name,
+		Spec:             string(specJSON),
+		Enabled:          enabled,
+		ClusterOverrides: overrides,
 	}
 	if err := s.store.CreateSource(ctx, src, clusterIDs); err != nil {
 		return nil, err
@@ -99,21 +108,18 @@ func (s *service) CreateSource(ctx context.Context, orgID valuer.UUID, req *coll
 	if err != nil {
 		return nil, err
 	}
-	idStrings := make([]string, len(clusterIDs))
-	for i, cid := range clusterIDs {
-		idStrings[i] = cid.StringValue()
-	}
 	return &collectorfleettypes.GettableSource{
-		ID:         src.ID,
-		OrgID:      src.OrgID,
-		Kind:       src.Kind,
-		Name:       src.Name,
-		Enabled:    src.Enabled,
-		Spec:       spec,
-		ClusterIDs: idStrings,
-		YAML:       rendered,
-		CreatedAt:  src.CreatedAt,
-		UpdatedAt:  src.UpdatedAt,
+		ID:               src.ID,
+		OrgID:            src.OrgID,
+		Kind:             src.Kind,
+		Name:             src.Name,
+		Enabled:          src.Enabled,
+		Spec:             spec,
+		ClusterIDs:       idStrings,
+		ClusterOverrides: overrides,
+		YAML:             rendered,
+		CreatedAt:        src.CreatedAt,
+		UpdatedAt:        src.UpdatedAt,
 	}, nil
 }
 
@@ -134,12 +140,21 @@ func (s *service) UpdateSource(ctx context.Context, orgID, id valuer.UUID, req *
 	if err != nil {
 		return nil, err
 	}
+	idStrings := make([]string, len(clusterIDs))
+	for i, cid := range clusterIDs {
+		idStrings[i] = cid.StringValue()
+	}
+	overrides, err := collectorfleettypes.ValidateSourceClusterOverrides(existing.Kind, name, spec, req.ClusterOverrides, idStrings)
+	if err != nil {
+		return nil, err
+	}
 	specJSON, err := json.Marshal(spec)
 	if err != nil {
 		return nil, errors.WrapInternalf(err, errors.CodeInternal, "failed to encode source spec")
 	}
 	existing.Name = name
 	existing.Spec = string(specJSON)
+	existing.ClusterOverrides = overrides
 	if req.Enabled != nil {
 		existing.Enabled = *req.Enabled
 	}
@@ -151,21 +166,18 @@ func (s *service) UpdateSource(ctx context.Context, orgID, id valuer.UUID, req *
 	if err != nil {
 		return nil, err
 	}
-	idStrings := make([]string, len(clusterIDs))
-	for i, cid := range clusterIDs {
-		idStrings[i] = cid.StringValue()
-	}
 	return &collectorfleettypes.GettableSource{
-		ID:         existing.ID,
-		OrgID:      existing.OrgID,
-		Kind:       existing.Kind,
-		Name:       existing.Name,
-		Enabled:    existing.Enabled,
-		Spec:       spec,
-		ClusterIDs: idStrings,
-		YAML:       rendered,
-		CreatedAt:  existing.CreatedAt,
-		UpdatedAt:  existing.UpdatedAt,
+		ID:               existing.ID,
+		OrgID:            existing.OrgID,
+		Kind:             existing.Kind,
+		Name:             existing.Name,
+		Enabled:          existing.Enabled,
+		Spec:             spec,
+		ClusterIDs:       idStrings,
+		ClusterOverrides: overrides,
+		YAML:             rendered,
+		CreatedAt:        existing.CreatedAt,
+		UpdatedAt:        existing.UpdatedAt,
 	}, nil
 }
 
@@ -546,6 +558,23 @@ func secretPaths(secrets []collectorfleettypes.CollectorSecret) map[string]strin
 	return paths
 }
 
+func clustersBySecretFile(clusters []collectorfleettypes.CollectorCluster, secrets []collectorfleettypes.CollectorSecret) map[string][]string {
+	paths := secretPaths(secrets)
+	out := map[string][]string{}
+	for _, c := range clusters {
+		for _, file := range collectorfleettypes.DeliverySecretFiles(c.DestinationConfig, c.ExtraDestinations, paths) {
+			label := "cluster:" + c.Name
+			if !slices.Contains(out[file], label) {
+				out[file] = append(out[file], label)
+			}
+		}
+	}
+	for k := range out {
+		sort.Strings(out[k])
+	}
+	return out
+}
+
 func (s *service) ListSecrets(ctx context.Context, orgID valuer.UUID) ([]collectorfleettypes.GettableSecret, error) {
 	secrets, err := s.store.ListSecrets(ctx, orgID)
 	if err != nil {
@@ -555,7 +584,14 @@ func (s *service) ListSecrets(ctx context.Context, orgID valuer.UUID) ([]collect
 	if err != nil {
 		return nil, err
 	}
+	clusters, err := s.store.ListClusters(ctx, orgID)
+	if err != nil {
+		return nil, err
+	}
 	usedBy := sourcesBySecretFile(sources, secrets)
+	for file, labels := range clustersBySecretFile(clusters, secrets) {
+		usedBy[file] = append(usedBy[file], labels...)
+	}
 	deployedBy := s.deployedClustersBySecretFile(ctx, orgID, secrets)
 	out := make([]collectorfleettypes.GettableSecret, len(secrets))
 	for i, sec := range secrets {
@@ -709,6 +745,9 @@ func (s *service) DeleteSecret(ctx context.Context, orgID, id valuer.UUID) error
 	if err != nil {
 		return err
 	}
+	if destUsers := clustersBySecretFile(clusters, secrets)[sec.FileName]; len(destUsers) > 0 {
+		return errors.Newf(errors.TypeAlreadyExists, errors.CodeAlreadyExists, "secret %q is used by destination settings in: %s", sec.Name, strings.Join(destUsers, ", "))
+	}
 	for _, cluster := range clusters {
 		files, err := s.deployedSecretFiles(ctx, cluster.ID)
 		if err != nil {
@@ -772,17 +811,29 @@ func (s *service) buildSourceView(src collectorfleettypes.CollectorSource, clust
 	if clusterIDs == nil {
 		clusterIDs = []string{}
 	}
+	var overrides map[string]collectorfleettypes.SourceClusterOverride
+	if len(src.ClusterOverrides) > 0 {
+		for cid, ov := range src.ClusterOverrides {
+			if slices.Contains(clusterIDs, cid) && !ov.IsEmpty() {
+				if overrides == nil {
+					overrides = map[string]collectorfleettypes.SourceClusterOverride{}
+				}
+				overrides[cid] = ov
+			}
+		}
+	}
 	return collectorfleettypes.GettableSource{
-		ID:         src.ID,
-		OrgID:      src.OrgID,
-		Kind:       src.Kind,
-		Name:       src.Name,
-		Enabled:    src.Enabled,
-		Spec:       spec,
-		ClusterIDs: clusterIDs,
-		YAML:       rendered,
-		CreatedAt:  src.CreatedAt,
-		UpdatedAt:  src.UpdatedAt,
+		ID:               src.ID,
+		OrgID:            src.OrgID,
+		Kind:             src.Kind,
+		Name:             src.Name,
+		Enabled:          src.Enabled,
+		Spec:             spec,
+		ClusterIDs:       clusterIDs,
+		ClusterOverrides: overrides,
+		YAML:             rendered,
+		CreatedAt:        src.CreatedAt,
+		UpdatedAt:        src.UpdatedAt,
 	}, nil
 }
 

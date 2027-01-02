@@ -17,10 +17,12 @@ const (
 	ChangeEdited  = "changed"
 	ChangeMoved   = "moved"
 
-	ChangeKindPipeline = "pipeline"
-	ChangeKindSource   = "source"
-	ChangeKindAddress  = "address"
-	ChangeKindLabels   = "labels"
+	ChangeKindPipeline    = "pipeline"
+	ChangeKindSource      = "source"
+	ChangeKindAddress     = "address"
+	ChangeKindLabels      = "labels"
+	ChangeKindDestination = "destination"
+	ChangeKindRouting     = "routing"
 	// ChangeKindOther is a difference that only the generated settings show.
 	ChangeKindOther = "other"
 )
@@ -99,6 +101,12 @@ func CompareVersions(from, to CollectorConfigVersion) ([]VersionChange, error) {
 		if !reflect.DeepEqual(before.labels, after.labels) {
 			changes = append(changes, VersionChange{Kind: ChangeKindLabels, Action: ChangeEdited})
 		}
+		if !reflect.DeepEqual(before.delivery, after.delivery) {
+			changes = append(changes, VersionChange{Kind: ChangeKindDestination, Action: ChangeEdited})
+		}
+		if !reflect.DeepEqual(before.routing, after.routing) {
+			changes = append(changes, VersionChange{Kind: ChangeKindRouting, Action: ChangeEdited})
+		}
 	}
 	if len(changes) == 0 && from.Hash != to.Hash {
 		changes = append(changes, VersionChange{Kind: ChangeKindOther, Action: ChangeEdited})
@@ -168,10 +176,16 @@ type versionContent struct {
 	sources  map[string]map[string]any
 	endpoint string
 	labels   any
+	delivery map[string]any
+	routing  map[string]any
 }
 
 func readVersion(version CollectorConfigVersion) (versionContent, error) {
-	out := versionContent{sources: map[string]map[string]any{}}
+	out := versionContent{
+		sources:  map[string]map[string]any{},
+		delivery: map[string]any{},
+		routing:  map[string]any{},
+	}
 	add := func(source, role, receiver string, config any) {
 		if out.sources[source] == nil {
 			out.sources[source] = map[string]any{}
@@ -187,6 +201,7 @@ func readVersion(version CollectorConfigVersion) (versionContent, error) {
 		var config struct {
 			Receivers  map[string]any            `yaml:"receivers"`
 			Processors map[string]map[string]any `yaml:"processors"`
+			Connectors map[string]map[string]any `yaml:"connectors"`
 			Exporters  map[string]map[string]any `yaml:"exporters"`
 		}
 		if err := yaml.Unmarshal([]byte(text), &config); err != nil {
@@ -215,8 +230,38 @@ func readVersion(version CollectorConfigVersion) (versionContent, error) {
 		if cluster, ok := config.Processors[clusterProcessorName]; ok {
 			out.labels = cluster["attributes"]
 		}
-		if exporter, ok := config.Exporters["otlp_http"]; ok {
-			out.endpoint, _ = exporter["endpoint"].(string)
+		if role == RoleStandalone {
+			extras := map[string]any{}
+			for name, exp := range config.Exporters {
+				if name == "otlp_http" || name == "otlp_grpc" {
+					out.endpoint, _ = exp["endpoint"].(string)
+					primaryCopy := maps.Clone(exp)
+					delete(primaryCopy, "endpoint")
+					out.delivery["primary_"+name] = primaryCopy
+					continue
+				}
+				if name != traceBalancer {
+					extras[name] = exp
+				}
+			}
+			if len(extras) > 0 {
+				out.delivery["extras"] = extras
+			}
+			tuning := map[string]any{}
+			if ml, ok := config.Processors["memory_limiter"]; ok {
+				tuning["memory_limiter"] = ml
+			}
+			if b, ok := config.Processors["batch"]; ok {
+				tuning["batch"] = b
+			}
+			if len(tuning) > 0 {
+				out.delivery["tuning"] = tuning
+			}
+			for name, conn := range config.Connectors {
+				if strings.HasPrefix(name, "routing/") {
+					out.routing[name] = conn
+				}
+			}
 		}
 	}
 	return out, nil

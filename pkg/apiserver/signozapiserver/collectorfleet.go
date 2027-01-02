@@ -185,6 +185,25 @@ func (provider *provider) addCollectorFleetRoutes(router *mux.Router) error {
 		return err
 	}
 
+	if err := router.Handle("/api/v1/collectors/clusters/{id}/delivery", handler.New(
+		provider.authzMiddleware.AdminAccess(provider.collectorFleetHandler.UpdateClusterDelivery),
+		handler.OpenAPIDef{
+			ID:                  "UpdateCollectorClusterDelivery",
+			Tags:                []string{"collectors"},
+			Summary:             "Update cluster destinations, queue tuning, and routing rules",
+			Description:         "Configures primary OTLP protocol/compression/TLS/queue/memory/batch tuning, pause toggle, extra destinations, and conditional routing rules.",
+			Request:             new(collectorfleettypes.ClusterDeliveryPayload),
+			RequestContentType:  "application/json",
+			Response:            new(collectorfleettypes.GettableCluster),
+			ResponseContentType: "application/json",
+			SuccessStatusCode:   http.StatusOK,
+			ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusNotFound, http.StatusForbidden},
+			SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+		},
+	)).Methods(http.MethodPut).GetError(); err != nil {
+		return err
+	}
+
 	if err := router.Handle("/api/v1/collectors/clusters/{id}/collectors/{uid}/restart", handler.New(
 		provider.authzMiddleware.AdminAccess(provider.collectorFleetHandler.RestartCollector),
 		handler.OpenAPIDef{
@@ -803,6 +822,58 @@ func (provider *provider) addCollectorFleetRoutes(router *mux.Router) error {
 			Tags:              []string{"collectors"},
 			Summary:           "Delete a collector snapshot recording",
 			Description:       "Permanently deletes an encrypted snapshot recording.",
+			SuccessStatusCode: http.StatusNoContent,
+			ErrorStatusCodes:  []int{http.StatusBadRequest, http.StatusNotFound, http.StatusForbidden},
+			SecuritySchemes:   []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+		},
+	)).Methods(http.MethodDelete).GetError(); err != nil {
+		return err
+	}
+
+	if err := router.Handle("/api/v1/collectors/bundles", handler.New(
+		provider.authzMiddleware.ViewAccess(provider.collectorFleetHandler.ListBundles),
+		handler.OpenAPIDef{
+			ID:                  "ListCollectorBundles",
+			Tags:                []string{"collectors"},
+			Summary:             "List saved processor bundles",
+			Description:         "Returns reusable user-created processor bundles, optionally filtered by signal.",
+			RequestQuery:        new(collectorfleettypes.BundleParams),
+			Response:            new([]collectorfleettypes.GettableBundle),
+			ResponseContentType: "application/json",
+			SuccessStatusCode:   http.StatusOK,
+			ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusForbidden},
+			SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+		},
+	)).Methods(http.MethodGet).GetError(); err != nil {
+		return err
+	}
+
+	if err := router.Handle("/api/v1/collectors/bundles", handler.New(
+		provider.authzMiddleware.AdminAccess(provider.collectorFleetHandler.CreateBundle),
+		handler.OpenAPIDef{
+			ID:                  "CreateCollectorBundle",
+			Tags:                []string{"collectors"},
+			Summary:             "Create a reusable processor bundle",
+			Description:         "Validates and stores a named group of pipeline steps that can be inserted into any pipeline of the same signal.",
+			Request:             new(collectorfleettypes.PostableBundle),
+			RequestContentType:  "application/json",
+			Response:            new(collectorfleettypes.GettableBundle),
+			ResponseContentType: "application/json",
+			SuccessStatusCode:   http.StatusCreated,
+			ErrorStatusCodes:    []int{http.StatusBadRequest, http.StatusConflict, http.StatusForbidden},
+			SecuritySchemes:     []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},
+		},
+	)).Methods(http.MethodPost).GetError(); err != nil {
+		return err
+	}
+
+	if err := router.Handle("/api/v1/collectors/bundles/{id}", handler.New(
+		provider.authzMiddleware.AdminAccess(provider.collectorFleetHandler.DeleteBundle),
+		handler.OpenAPIDef{
+			ID:                "DeleteCollectorBundle",
+			Tags:              []string{"collectors"},
+			Summary:           "Delete a processor bundle",
+			Description:       "Deletes a saved processor bundle without affecting pipelines that already inserted its steps.",
 			SuccessStatusCode: http.StatusNoContent,
 			ErrorStatusCodes:  []int{http.StatusBadRequest, http.StatusNotFound, http.StatusForbidden},
 			SecuritySchemes:   []handler.OpenAPISecurityScheme{{Name: authtypes.IdentNProviderTokenizer.StringValue()}},

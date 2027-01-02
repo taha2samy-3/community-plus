@@ -1,5 +1,9 @@
 import { useState } from 'react';
-import { createSource, previewSource } from 'api/collectors';
+import {
+	createSource,
+	previewSource,
+	SourceClusterOverride,
+} from 'api/collectors';
 
 import type {
 	SourceFormValues,
@@ -42,10 +46,28 @@ export function useSourceForm({
 	const [isPreviewing, setIsPreviewing] = useState(false);
 	const { mutateAsync: persist, isLoading: isSaving } = useCollectorMutation(
 		(form: SourceFormValues) => {
+			const cleanOverrides: Record<string, SourceClusterOverride> = {};
+			for (const cid of form.clusterIds) {
+				const ov = form.clusterOverrides[cid];
+				if (!ov) {
+					continue;
+				}
+				const hasFields =
+					Boolean(ov.paused) ||
+					Boolean(ov.scrapeInterval?.trim()) ||
+					Boolean(ov.scrapeTimeout?.trim()) ||
+					(ov.targets && ov.targets.length > 0) ||
+					(ov.labels && Object.keys(ov.labels).length > 0);
+				if (hasFields) {
+					cleanOverrides[cid] = ov;
+				}
+			}
 			const input = {
 				name: form.name,
 				spec: toSourceSpec(form, source?.spec),
 				clusterIds: form.clusterIds,
+				clusterOverrides:
+					Object.keys(cleanOverrides).length > 0 ? cleanOverrides : undefined,
 			};
 			return source
 				? changeSource(source.id, () => input)

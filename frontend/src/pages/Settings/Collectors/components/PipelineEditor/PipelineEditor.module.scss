@@ -426,6 +426,69 @@
 	border-top: 1px solid var(--l1-border);
 }
 
+.scopeLabels {
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing-3);
+}
+
+.scopeLabelRow {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 28px;
+	gap: var(--spacing-2);
+	align-items: center;
+}
+
+.addRow {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--spacing-2);
+}
+
+.bundleMenu {
+	display: flex;
+	flex-direction: column;
+	min-width: 240px;
+	max-height: 260px;
+	overflow-y: auto;
+	padding: var(--spacing-2);
+	gap: var(--spacing-1);
+}
+
+.bundleMenuItem {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--spacing-4);
+	padding: var(--spacing-3) var(--spacing-4);
+	border: none;
+	border-radius: var(--radius-1);
+	background: transparent;
+	color: var(--l1-foreground);
+	font-family: inherit;
+	font-size: var(--paragraph-small-400-font-size);
+	text-align: left;
+	cursor: pointer;
+
+	&:hover {
+		background: var(--l2-background);
+	}
+}
+
+.bundleMenuTitle {
+	font-weight: var(--paragraph-base-500-font-weight);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.bundleMenuMeta {
+	flex-shrink: 0;
+	color: var(--l3-foreground);
+	font-size: var(--code-small-400-font-size);
+}
+
 .bpToolbar {
 	display: flex;
 	flex-wrap: wrap;

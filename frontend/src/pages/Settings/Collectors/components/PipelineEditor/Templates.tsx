@@ -1,15 +1,20 @@
 import { useMemo, useState } from 'react';
+import { Trash2 } from '@signozhq/icons';
 import { Button } from '@signozhq/ui/button';
 import { Input } from '@signozhq/ui/input';
-import type { PipelineSignal } from 'api/collectors';
+import { toast } from '@signozhq/ui/toast';
+import type { CollectorBundle, PipelineSignal } from 'api/collectors';
 import cx from 'classnames';
 
 import { TEMPLATES } from '../../pipelines/constants';
 import type { PipelineTemplate, TemplateCategory } from '../../pipelines/types';
+import { getErrorMessage } from '../../utils';
 import Text from '../Text';
 import BlueprintPreviewDialog from './BlueprintPreviewDialog';
 
 import styles from './PipelineEditor.module.scss';
+
+type BlueprintTab = 'all' | TemplateCategory | 'saved';
 
 const CATEGORY_LABELS: { value: 'all' | TemplateCategory; label: string }[] = [
 	{ value: 'all', label: 'All' },
@@ -21,14 +26,24 @@ const CATEGORY_LABELS: { value: 'all' | TemplateCategory; label: string }[] = [
 
 interface TemplatesProps {
 	signal: PipelineSignal;
+	bundles?: CollectorBundle[];
+	isAdmin?: boolean;
 	onUse: (template: PipelineTemplate) => void;
+	onDeleteBundle?: (id: string) => Promise<void>;
 }
 
-/** Ready Blueprints gallery, for a pipeline that has no steps yet. */
-function Templates({ signal, onUse }: TemplatesProps): JSX.Element {
+/** Ready Blueprints gallery + Saved custom bundles, for a pipeline that has no steps yet. */
+function Templates({
+	signal,
+	bundles = [],
+	isAdmin = false,
+	onUse,
+	onDeleteBundle,
+}: TemplatesProps): JSX.Element {
 	const [query, setQuery] = useState('');
-	const [category, setCategory] = useState<'all' | TemplateCategory>('all');
+	const [category, setCategory] = useState<BlueprintTab>('all');
 	const [previewing, setPreviewing] = useState<PipelineTemplate | null>(null);
+	const [deletingId, setDeletingId] = useState<string | null>(null);
 
 	const all = useMemo(
 		() => TEMPLATES[signal].map((template, index) => ({ template, index })),
@@ -38,12 +53,23 @@ function Templates({ signal, onUse }: TemplatesProps): JSX.Element {
 		const present = new Set(
 			all.map(({ template }) => template.category).filter(Boolean),
 		);
-		return CATEGORY_LABELS.filter(
+		const tabs: { value: BlueprintTab; label: string }[] = CATEGORY_LABELS.filter(
 			(item) => item.value === 'all' || present.has(item.value),
 		);
-	}, [all]);
+		if (bundles.length > 0 || isAdmin) {
+			tabs.push({
+				value: 'saved',
+				label:
+					bundles.length > 0 ? `Saved bundles (${bundles.length})` : 'Saved bundles',
+			});
+		}
+		return tabs;
+	}, [all, bundles.length, isAdmin]);
 
-	const visible = useMemo(() => {
+	const visibleTemplates = useMemo(() => {
+		if (category === 'saved') {
+			return [];
+		}
 		const needle = query.trim().toLowerCase();
 		return all.filter(({ template }) => {
 			if (category !== 'all' && template.category !== category) {
@@ -59,6 +85,49 @@ function Templates({ signal, onUse }: TemplatesProps): JSX.Element {
 		});
 	}, [all, category, query]);
 
+	const visibleBundles = useMemo(() => {
+		if (category !== 'saved' && category !== 'all') {
+			return [];
+		}
+		const needle = query.trim().toLowerCase();
+		if (!needle) {
+			return bundles;
+		}
+		return bundles.filter(
+			(b) =>
+				b.name.toLowerCase().includes(needle) ||
+				(b.description ?? '').toLowerCase().includes(needle),
+		);
+	}, [bundles, category, query]);
+
+	const handleDeleteBundle = async (bundle: CollectorBundle): Promise<void> => {
+		if (!onDeleteBundle) {
+			return;
+		}
+		setDeletingId(bundle.id);
+		try {
+			await onDeleteBundle(bundle.id);
+			toast.success(`Deleted bundle "${bundle.name}".`);
+		} catch (err) {
+			toast.danger(getErrorMessage(err, 'The bundle could not be deleted.'), {
+				action: { label: 'Dismiss' },
+			});
+		} finally {
+			setDeletingId(null);
+		}
+	};
+
+	const toTemplate = (bundle: CollectorBundle): PipelineTemplate => ({
+		name: bundle.name,
+		description: bundle.description || 'Saved custom processor bundle.',
+		steps: bundle.steps,
+	});
+
+	const hasAny =
+		category === 'saved'
+			? visibleBundles.length > 0
+			: visibleTemplates.length > 0 || visibleBundles.length > 0;
+
 	return (
 		<section
 			className={styles.templates}
@@ -67,7 +136,7 @@ function Templates({ signal, onUse }: TemplatesProps): JSX.Element {
 		>
 			<div className={styles.bpToolbar}>
 				<h3 className={styles.bpHeading}>Blueprints</h3>
-				{all.length > 2 && (
+				{(all.length > 2 || bundles.length > 0) && (
 					<div className={styles.bpSearch}>
 						<Input
 							aria-label="Search blueprints"
@@ -103,13 +172,71 @@ function Templates({ signal, onUse }: TemplatesProps): JSX.Element {
 					))}
 				</div>
 			)}
-			{visible.length === 0 ? (
+			{!hasAny ? (
 				<div className={styles.bpEmpty}>
-					<Text>No blueprints match this filter.</Text>
+					<Text>
+						{category === 'saved' && bundles.length === 0
+							? 'No saved bundles yet. Build steps in any pipeline and click "Save as bundle" to reuse them here.'
+							: 'No blueprints match this filter.'}
+					</Text>
 				</div>
 			) : (
 				<div className={styles.bpGrid}>
-					{visible.map(({ template, index }) => (
+					{visibleBundles.map((bundle) => {
+						const tpl = toTemplate(bundle);
+						return (
+							<article
+								key={`bundle-${bundle.id}`}
+								className={styles.bpCard}
+								data-testid={`bundle-card-${bundle.name}`}
+							>
+								<div className={styles.templateText}>
+									<Text strong color="main">
+										{bundle.name}
+									</Text>
+									<Text>{bundle.description || 'Saved processor bundle.'}</Text>
+								</div>
+								<div className={styles.bpMeta}>
+									<Text>{`${bundle.steps.length} ${bundle.steps.length === 1 ? 'step' : 'steps'} · Saved`}</Text>
+									<div className={styles.bpActions}>
+										<Button
+											variant="ghost"
+											color="secondary"
+											size="sm"
+											onClick={(): void => setPreviewing(tpl)}
+											testId={`bundle-preview-${bundle.name}`}
+										>
+											Preview
+										</Button>
+										<Button
+											variant="outlined"
+											color="secondary"
+											size="sm"
+											onClick={(): void => onUse(tpl)}
+											testId={`bundle-use-${bundle.name}`}
+										>
+											Use
+										</Button>
+										{isAdmin && onDeleteBundle && (
+											<Button
+												variant="ghost"
+												color="secondary"
+												size="sm"
+												icon
+												loading={deletingId === bundle.id}
+												aria-label={`Delete bundle ${bundle.name}`}
+												onClick={(): Promise<void> => handleDeleteBundle(bundle)}
+												testId={`bundle-delete-${bundle.name}`}
+											>
+												<Trash2 size={14} />
+											</Button>
+										)}
+									</div>
+								</div>
+							</article>
+						);
+					})}
+					{visibleTemplates.map(({ template, index }) => (
 						<article key={template.name} className={styles.bpCard}>
 							<div className={styles.templateText}>
 								<Text strong color="main">

@@ -104,6 +104,8 @@ const KINDS: Record<VersionChange['kind'], string> = {
 	source: 'Source',
 	address: 'The address for the data',
 	labels: 'The labels of the cluster',
+	destination: 'Destinations and queue settings',
+	routing: 'Conditional routing rules',
 	other: 'Settings that SigNoz writes itself',
 };
 const ACTIONS: Record<VersionChange['action'], string> = {

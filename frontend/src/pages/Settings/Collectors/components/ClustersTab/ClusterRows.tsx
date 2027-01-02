@@ -30,6 +30,7 @@ interface ClusterRowsProps {
 	query: ParsedFleetQuery;
 	isAdmin: boolean;
 	onEdit: (cluster: CollectorCluster) => void;
+	onDeliveryOptions: (cluster: CollectorCluster) => void;
 	onHealthOptions: (cluster: CollectorCluster) => void;
 	onRolloutOptions: (cluster: CollectorCluster) => void;
 	onRotate: (cluster: CollectorCluster) => void;
@@ -43,6 +44,7 @@ function ClusterRows({
 	query,
 	isAdmin,
 	onEdit,
+	onDeliveryOptions,
 	onHealthOptions,
 	onRolloutOptions,
 	onRotate,
@@ -79,6 +81,13 @@ function ClusterRows({
 			},
 			{
 				type: 'item' as const,
+				value: 'delivery-options',
+				label: 'Destinations & routing',
+				onClick: (): void => onDeliveryOptions(cluster),
+				testId: `delivery-options-${name}`,
+			},
+			{
+				type: 'item' as const,
 				value: 'health-options',
 				label: 'Health options',
 				onClick: (): void => onHealthOptions(cluster),
@@ -112,6 +121,7 @@ function ClusterRows({
 			id,
 			name,
 			onDelete,
+			onDeliveryOptions,
 			onEdit,
 			onHealthOptions,
 			onRolloutOptions,
@@ -184,6 +194,28 @@ function ClusterRows({
 							</span>
 						)}
 						{labelSummary && <span className={styles.code}>{labelSummary}</span>}
+						{cluster.destinationConfig?.paused && (
+							<span
+								className={styles.tag}
+								data-tone="warning"
+								data-testid={`cluster-paused-${name}`}
+							>
+								Export paused
+							</span>
+						)}
+						{cluster.destinationConfig?.protocol === 'otlp_grpc' && (
+							<span className={styles.code}>gRPC</span>
+						)}
+						{(cluster.extraDestinations?.length ?? 0) > 0 && (
+							<span className={styles.tag}>
+								{`+${cluster.extraDestinations?.length} dest`}
+							</span>
+						)}
+						{(cluster.routingRules?.length ?? 0) > 0 && (
+							<span className={styles.tag}>
+								{`${cluster.routingRules?.length} routing`}
+							</span>
+						)}
 						{hasActivePrevToken && (
 							<span
 								className={styles.tag}

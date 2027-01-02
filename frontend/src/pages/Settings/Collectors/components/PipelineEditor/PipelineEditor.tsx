@@ -1,9 +1,11 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from 'react-query';
 import {
+	CollectorBundle,
 	CollectorCluster,
 	CollectorPipeline,
 	CollectorSnapshot,
+	deleteBundle,
 	deleteSnapshot,
 	listSnapshots,
 	PipelineSignal,
@@ -13,12 +15,14 @@ import {
 
 import { useNavigationBlocker } from 'hooks/useNavigationBlocker';
 
+import { useBundles } from '../../hooks/useCollectors';
 import { usePipelineDraft } from '../../hooks/usePipelineDraft';
 import { usePipelinePreview } from '../../hooks/usePipelinePreview';
 import { PREVIEW_SAMPLES, UNITS } from '../../pipelines/constants';
 import { knownFields } from '../../pipelines/records';
 import {
 	addToFilter,
+	cleanStep,
 	stepForField,
 	toPreviewSpec,
 } from '../../pipelines/steps';
@@ -28,9 +32,11 @@ import SuggestInput from '../../suggest/SuggestInput';
 import { useSuggestions } from '../../suggest/useSuggestions';
 import ErrorCallout from '../ErrorCallout';
 import Text from '../Text';
+import { matchClustersByLabels } from './ClusterPicker';
 import DataPane from './DataPane';
 import EditorHeader from './EditorHeader';
 import LeaveDialog from './LeaveDialog';
+import SaveBundleDialog from './SaveBundleDialog';
 import StepList from './StepList';
 import Templates from './Templates';
 
@@ -60,6 +66,7 @@ function PipelineEditor({
 	const [window, setWindow] = useState<SourceStatusWindow>('1h');
 	const [search, setSearch] = useState('');
 	const [snapshotId, setSnapshotId] = useState('');
+	const [isSavingBundle, setIsSavingBundle] = useState(false);
 	const queryClient = useQueryClient();
 	const snapshotsQuery = useQuery(
 		['collectors', 'snapshots', signal],
@@ -67,7 +74,19 @@ function PipelineEditor({
 		{ enabled: isAdmin, retry: false, staleTime: 30_000 },
 	);
 	const snapshots = snapshotsQuery.data ?? [];
+	const { data: bundles = [] } = useBundles(signal);
 	const openStep = drafts.findIndex(({ id }) => id === openId) + 1;
+
+	const previewClusterIds = useMemo((): string[] | undefined => {
+		if (values.allClusters) {
+			return undefined;
+		}
+		if (Object.keys(values.labelSelector).length > 0) {
+			const matched = matchClustersByLabels(clusters, values.labelSelector);
+			return matched.length > 0 ? matched.map((c) => c.id) : undefined;
+		}
+		return values.clusterIds;
+	}, [clusters, values.allClusters, values.clusterIds, values.labelSelector]);
 
 	const request = (until?: number): PreviewRequest => ({
 		...toPreviewSpec(values.filter, drafts, until),
@@ -75,7 +94,7 @@ function PipelineEditor({
 		window,
 		limit: PREVIEW_SAMPLES,
 		search: search.trim() || undefined,
-		clusterIds: values.allClusters ? undefined : values.clusterIds,
+		clusterIds: previewClusterIds,
 		snapshotId: snapshotId || undefined,
 	});
 	const stepIds = drafts.map(({ id }) => id);
@@ -130,6 +149,19 @@ function PipelineEditor({
 		},
 		[queryClient, signal],
 	);
+	const handleBundleSaved = useCallback(
+		(_bundle: CollectorBundle): void => {
+			void queryClient.invalidateQueries(['collectors', 'bundles']);
+		},
+		[queryClient],
+	);
+	const handleBundleDelete = useCallback(
+		async (id: string): Promise<void> => {
+			await deleteBundle(id);
+			await queryClient.invalidateQueries(['collectors', 'bundles']);
+		},
+		[queryClient],
+	);
 	const handleFilter = useCallback(
 		(filter: string): void => change({ filter }),
 		// oxlint-disable-next-line react-hooks/exhaustive-deps -- only calls setters
@@ -143,8 +175,18 @@ function PipelineEditor({
 				clusters={clusters}
 				canEdit={isAdmin}
 				onSave={handleSave}
+				onSaveBundle={(): void => setIsSavingBundle(true)}
 				onClose={onClose}
 			/>
+			{isSavingBundle && (
+				<SaveBundleDialog
+					signal={signal}
+					steps={drafts.map(({ step }) => cleanStep(step))}
+					defaultName={values.name}
+					onSaved={handleBundleSaved}
+					onClose={(): void => setIsSavingBundle(false)}
+				/>
+			)}
 			<LeaveDialog
 				open={isBlocked}
 				onLeave={confirmNavigation}
@@ -176,9 +218,16 @@ function PipelineEditor({
 						window={window}
 						known={known}
 						isSnapshot={Boolean(snapshotId)}
+						bundles={bundles}
 					/>
 					{drafts.length === 0 && (
-						<Templates signal={signal} onUse={handleTemplate} />
+						<Templates
+							signal={signal}
+							bundles={bundles}
+							isAdmin={isAdmin}
+							onUse={handleTemplate}
+							onDeleteBundle={handleBundleDelete}
+						/>
 					)}
 				</div>
 				<DataPane

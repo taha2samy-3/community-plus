@@ -14,6 +14,7 @@ interface EditorHeaderProps {
 	clusters: CollectorCluster[];
 	canEdit: boolean;
 	onSave: () => Promise<void>;
+	onSaveBundle?: () => void;
 	onClose: () => void;
 }
 
@@ -22,9 +23,10 @@ function EditorHeader({
 	clusters,
 	canEdit,
 	onSave,
+	onSaveBundle,
 	onClose,
 }: EditorHeaderProps): JSX.Element {
-	const { values, change, missing, isChanged, isSaving } = draft;
+	const { values, drafts, change, missing, isChanged, isSaving } = draft;
 
 	return (
 		<header className={styles.header}>
@@ -52,11 +54,23 @@ function EditorHeader({
 				clusters={clusters}
 				allClusters={values.allClusters}
 				clusterIds={values.clusterIds}
+				labelSelector={values.labelSelector}
 				onChange={change}
 			/>
 			<div className={styles.headerEnd}>
 				{canEdit ? (
 					<>
+						{onSaveBundle && drafts.length > 0 && (
+							<Button
+								variant="ghost"
+								color="secondary"
+								size="sm"
+								onClick={onSaveBundle}
+								testId="save-as-bundle"
+							>
+								Save as bundle
+							</Button>
+						)}
 						<Text>{isChanged ? (missing ?? 'Not saved') : ''}</Text>
 						<Button
 							variant="solid"

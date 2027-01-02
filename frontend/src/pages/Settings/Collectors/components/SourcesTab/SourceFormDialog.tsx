@@ -1,19 +1,22 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import { ChevronDown, ChevronRight } from '@signozhq/icons';
 import { Button } from '@signozhq/ui/button';
 import { Checkbox } from '@signozhq/ui/checkbox';
 import { Dialog } from '@signozhq/ui/dialog';
-import { InputField } from '@signozhq/ui/input';
+import { Input, InputField } from '@signozhq/ui/input';
 import { SelectField } from '@signozhq/ui/select';
 import type {
 	CollectorCluster,
 	CollectorSecret,
 	CollectorSource,
+	SourceClusterOverride,
 } from 'api/collectors';
 import CodeBlock from 'components/CodeBlock/CodeBlock';
 
 import { useSourceForm } from '../../hooks/useSourceForm';
-import { missingInSource } from '../../sources/form';
+import { missingInSource, parseList } from '../../sources/form';
 import { SOURCE_KINDS, sourceKindOf } from '../../sources/kinds';
+import { parseLabelsInput, toLabelsInput } from '../../utils';
 import ErrorCallout from '../ErrorCallout';
 import FormFooter from '../FormFooter';
 import Text from '../Text';
@@ -55,6 +58,21 @@ function SourceFormDialog({
 	});
 	const { values, change } = form;
 	const definition = sourceKindOf(values.kind);
+	const [showOverrides, setShowOverrides] = useState(
+		() => Object.keys(values.clusterOverrides).length > 0,
+	);
+	const [overrideTexts, setOverrideTexts] = useState<
+		Record<string, { targets?: string; labels?: string }>
+	>(() => {
+		const init: Record<string, { targets?: string; labels?: string }> = {};
+		for (const [cid, ov] of Object.entries(values.clusterOverrides)) {
+			init[cid] = {
+				targets: (ov.targets ?? []).join(', '),
+				labels: toLabelsInput(ov.labels),
+			};
+		}
+		return init;
+	});
 	const passwords = useMemo(
 		() =>
 			secrets.map(({ name }) => ({
@@ -65,12 +83,47 @@ function SourceFormDialog({
 		[secrets],
 	);
 
-	const toggleCluster = (id: string, isChosen: boolean): void =>
+	const toggleCluster = (id: string, isChosen: boolean): void => {
+		const nextOverrides = { ...values.clusterOverrides };
+		if (!isChosen) {
+			delete nextOverrides[id];
+			setOverrideTexts((prev) => {
+				const copy = { ...prev };
+				delete copy[id];
+				return copy;
+			});
+		}
 		change({
 			clusterIds: isChosen
 				? [...values.clusterIds, id]
 				: values.clusterIds.filter((item) => item !== id),
+			clusterOverrides: nextOverrides,
 		});
+	};
+
+	const updateOverride = (
+		clusterId: string,
+		patch: Partial<SourceClusterOverride>,
+	): void => {
+		const cur = values.clusterOverrides[clusterId] ?? {};
+		const next: SourceClusterOverride = { ...cur, ...patch };
+		const nextMap = { ...values.clusterOverrides, [clusterId]: next };
+		if (
+			!next.paused &&
+			!next.scrapeInterval?.trim() &&
+			!next.scrapeTimeout?.trim() &&
+			(!next.targets || next.targets.length === 0) &&
+			(!next.labels || Object.keys(next.labels).length === 0)
+		) {
+			delete nextMap[clusterId];
+		}
+		change({ clusterOverrides: nextMap });
+	};
+
+	const assignedClusters = clusters.filter((c) =>
+		values.clusterIds.includes(c.id),
+	);
+	const activeOverrideCount = Object.keys(values.clusterOverrides).length;
 
 	let dialogTitle = 'Add source';
 	if (source) {
@@ -194,6 +247,117 @@ function SourceFormDialog({
 						</div>
 					)}
 				</div>
+				{assignedClusters.length > 0 && (
+					<div className={styles.section}>
+						<Button
+							variant="ghost"
+							color="secondary"
+							size="sm"
+							prefix={
+								showOverrides ? <ChevronDown size={14} /> : <ChevronRight size={14} />
+							}
+							onClick={(): void => setShowOverrides((prev) => !prev)}
+							testId="source-overrides-toggle"
+						>
+							{activeOverrideCount > 0
+								? `Per-cluster overrides (${activeOverrideCount})`
+								: 'Per-cluster overrides'}
+						</Button>
+						{showOverrides && (
+							<div className={styles.lines} data-testid="source-overrides-panel">
+								<Text>
+									Pause this source on one cluster, or override its scrape interval,
+									targets, or extra labels without duplicating it.
+								</Text>
+								{assignedClusters.map((cluster) => {
+									const ov = values.clusterOverrides[cluster.id] ?? {};
+									const canOverrideTargets =
+										Boolean(definition.address) &&
+										values.discoveryMode !== 'kubernetes_pods';
+									return (
+										<div
+											key={cluster.id}
+											className={styles.overrideCard}
+											data-testid={`source-override-${cluster.name}`}
+										>
+											<div className={styles.healthCardHead}>
+												<Text strong color="main">
+													{cluster.name}
+												</Text>
+												<Checkbox
+													color="primary"
+													value={Boolean(ov.paused)}
+													onChange={(paused): void =>
+														updateOverride(cluster.id, { paused: paused === true })
+													}
+													testId={`source-override-pause-${cluster.name}`}
+												>
+													Pause on this cluster
+												</Checkbox>
+											</div>
+											{!ov.paused && (
+												<div className={styles.overrideGrid}>
+													{definition.hasInterval && (
+														<Input
+															aria-label={`${cluster.name} scrape interval`}
+															placeholder={`Interval (default ${values.scrapeInterval || '30s'})`}
+															value={ov.scrapeInterval ?? ''}
+															onChange={(e): void =>
+																updateOverride(cluster.id, {
+																	scrapeInterval: e.target.value,
+																})
+															}
+															testId={`source-override-interval-${cluster.name}`}
+														/>
+													)}
+													{canOverrideTargets && (
+														<Input
+															aria-label={`${cluster.name} targets`}
+															placeholder="Targets override (comma-separated)"
+															value={
+																overrideTexts[cluster.id]?.targets ??
+																(ov.targets ?? []).join(', ')
+															}
+															onChange={(e): void => {
+																const raw = e.target.value;
+																setOverrideTexts((prev) => ({
+																	...prev,
+																	[cluster.id]: { ...prev[cluster.id], targets: raw },
+																}));
+																updateOverride(cluster.id, {
+																	targets: parseList(raw),
+																});
+															}}
+															testId={`source-override-targets-${cluster.name}`}
+														/>
+													)}
+													<Input
+														aria-label={`${cluster.name} extra labels`}
+														placeholder="Extra labels (key=value, ...)"
+														value={
+															overrideTexts[cluster.id]?.labels ?? toLabelsInput(ov.labels)
+														}
+														onChange={(e): void => {
+															const raw = e.target.value;
+															setOverrideTexts((prev) => ({
+																...prev,
+																[cluster.id]: { ...prev[cluster.id], labels: raw },
+															}));
+															updateOverride(cluster.id, {
+																labels: parseLabelsInput(raw),
+															});
+														}}
+														testId={`source-override-labels-${cluster.name}`}
+													/>
+												</div>
+											)}
+										</div>
+									);
+								})}
+							</div>
+						)}
+					</div>
+				)}
 				{form.previewYaml && <CodeBlock code={form.previewYaml} language="yaml" />}
 			</div>
 		</Dialog>

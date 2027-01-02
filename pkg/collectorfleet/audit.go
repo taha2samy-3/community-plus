@@ -20,6 +20,7 @@ var (
 	resourceCollectorSecret   = coretypes.NewResourceMetaResource(coretypes.MustNewKind("collector-secret"))
 	resourceCollectorSettings = coretypes.NewResourceMetaResource(coretypes.MustNewKind("collector-settings"))
 	resourceCollectorSnapshot = coretypes.NewResourceMetaResource(coretypes.MustNewKind("collector-snapshot"))
+	resourceCollectorBundle   = coretypes.NewResourceMetaResource(coretypes.MustNewKind("collector-bundle"))
 )
 
 func (h *handler) auditHTTP(

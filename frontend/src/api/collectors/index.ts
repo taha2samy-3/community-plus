@@ -96,6 +96,71 @@ export interface ClusterOptionsPayload {
 	rolloutOptions: RolloutOptions;
 }
 
+export type DestinationProtocol = 'otlp_http' | 'otlp_grpc';
+export type DestinationCompression = 'gzip' | 'zstd' | 'none';
+export type ExtraDestinationKind = 'otlp_http' | 'otlp_grpc' | 'file' | 'kafka';
+
+export interface DestinationConfig {
+	protocol?: DestinationProtocol;
+	compression?: DestinationCompression;
+	paused?: boolean;
+	caFile?: string;
+	certFile?: string;
+	keyFile?: string;
+	tlsInsecure?: boolean;
+	tlsInsecureSkipVerify?: boolean;
+	headers?: Record<string, string>;
+	secretName?: string;
+	secretHeader?: string;
+	secretPrefix?: string;
+	queueEnabled?: boolean;
+	persistentQueue?: boolean;
+	queueSizeMb?: number;
+	numConsumers?: number;
+	memoryLimitMib?: number;
+	memorySpikeMib?: number;
+	batchSize?: number;
+	batchMaxSize?: number;
+	batchTimeout?: string;
+}
+
+export interface ExtraDestination {
+	id: string;
+	name: string;
+	kind: ExtraDestinationKind;
+	signals: PipelineSignal[];
+	paused?: boolean;
+	endpoint?: string;
+	compression?: DestinationCompression;
+	caFile?: string;
+	certFile?: string;
+	keyFile?: string;
+	tlsInsecure?: boolean;
+	tlsInsecureSkipVerify?: boolean;
+	headers?: Record<string, string>;
+	secretName?: string;
+	secretHeader?: string;
+	secretPrefix?: string;
+	filePath?: string;
+	brokers?: string[];
+	topic?: string;
+}
+
+export interface RoutingRule {
+	id: string;
+	name: string;
+	signal: PipelineSignal;
+	condition: string;
+	destinationIds: string[];
+	dropFromPrimary?: boolean;
+}
+
+export interface ClusterDeliveryPayload {
+	destinationConfig: DestinationConfig;
+	extraDestinations: ExtraDestination[];
+	routingRules: RoutingRule[];
+}
+
 export interface RestorePreflightResponse {
 	ok: boolean;
 	version: number;
@@ -134,6 +199,9 @@ export interface CollectorCluster {
 	health?: ClusterHealth;
 	healthOptions?: HealthOptions;
 	rolloutOptions?: RolloutOptions;
+	destinationConfig?: DestinationConfig;
+	extraDestinations?: ExtraDestination[];
+	routingRules?: RoutingRule[];
 	prevTokenExpiresAt?: string;
 	createdAt: string;
 	updatedAt: string;
@@ -200,6 +268,14 @@ export interface SourceSpec {
 	channels?: string[];
 }
 
+export interface SourceClusterOverride {
+	paused?: boolean;
+	scrapeInterval?: string;
+	scrapeTimeout?: string;
+	targets?: string[];
+	labels?: Record<string, string>;
+}
+
 export interface CollectorSource {
 	id: string;
 	orgId: string;
@@ -208,6 +284,7 @@ export interface CollectorSource {
 	enabled: boolean;
 	spec: SourceSpec;
 	clusterIds: string[];
+	clusterOverrides?: Record<string, SourceClusterOverride>;
 	yaml: string;
 	createdAt: string;
 	updatedAt: string;
@@ -234,7 +311,14 @@ export interface CollectorConfigVersion {
 }
 
 export interface VersionChange {
-	kind: 'pipeline' | 'source' | 'address' | 'labels' | 'other';
+	kind:
+		| 'pipeline'
+		| 'source'
+		| 'address'
+		| 'labels'
+		| 'destination'
+		| 'routing'
+		| 'other';
 	action: 'added' | 'removed' | 'changed' | 'moved';
 	name?: string;
 	signal?: PipelineSignal;
@@ -367,6 +451,7 @@ export interface CreateSourceInput {
 	enabled?: boolean;
 	spec: SourceSpec;
 	clusterIds: string[];
+	clusterOverrides?: Record<string, SourceClusterOverride>;
 }
 
 export type UpdateSourceInput = Omit<CreateSourceInput, 'kind'>;
@@ -402,6 +487,12 @@ export const updateClusterOptions = async (
 	payload: ClusterOptionsPayload,
 ): Promise<CollectorCluster> =>
 	unwrap(await axios.put(`/collectors/clusters/${id}/options`, payload));
+
+export const updateClusterDelivery = async (
+	id: string,
+	payload: ClusterDeliveryPayload,
+): Promise<CollectorCluster> =>
+	unwrap(await axios.put(`/collectors/clusters/${id}/delivery`, payload));
 
 export const rotateClusterToken = async (
 	id: string,
@@ -687,6 +778,7 @@ export interface UpdatePipelineInput extends PipelineSpec {
 	enabled: boolean;
 	allClusters: boolean;
 	clusterIds?: string[];
+	labelSelector?: Record<string, string>;
 }
 
 export interface CreatePipelineInput extends UpdatePipelineInput {
@@ -911,4 +1003,40 @@ export const createSnapshot = async (
 
 export const deleteSnapshot = async (id: string): Promise<void> => {
 	await axios.delete(`/collectors/snapshots/${id}`);
+};
+
+export interface CollectorBundle {
+	id: string;
+	signal: PipelineSignal;
+	name: string;
+	description?: string;
+	steps: PipelineStep[];
+	createdBy: string;
+	createdAt: string;
+	updatedAt: string;
+}
+
+export interface CreateBundleInput {
+	signal: PipelineSignal;
+	name: string;
+	description?: string;
+	steps: PipelineStep[];
+}
+
+export const listBundles = async (
+	signal?: PipelineSignal,
+): Promise<CollectorBundle[]> =>
+	unwrap(
+		await axios.get('/collectors/bundles', {
+			params: signal ? { signal } : {},
+		}),
+	);
+
+export const createBundle = async (
+	input: CreateBundleInput,
+): Promise<CollectorBundle> =>
+	unwrap(await axios.post('/collectors/bundles', input));
+
+export const deleteBundle = async (id: string): Promise<void> => {
+	await axios.delete(`/collectors/bundles/${id}`);
 };

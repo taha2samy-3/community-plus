@@ -6,6 +6,7 @@ import {
 	UseQueryResult,
 } from 'react-query';
 import {
+	CollectorBundle,
 	CollectorCluster,
 	CollectorConfigVersion,
 	CollectorPipeline,
@@ -18,6 +19,7 @@ import {
 	checkRestorePreflight,
 	getSourceStatus,
 	getTelemetry,
+	listBundles,
 	listClusters,
 	listClusterVersions,
 	listPipelines,
@@ -61,6 +63,14 @@ export function usePipelines(
 	return useQuery([ROOT_KEY, 'pipelines', signal], () => listPipelines(signal), {
 		refetchInterval: CLUSTERS_REFRESH_MS,
 	});
+}
+
+export function useBundles(
+	signal?: PipelineSignal,
+): UseQueryResult<CollectorBundle[]> {
+	return useQuery([ROOT_KEY, 'bundles', signal ?? 'all'], () =>
+		listBundles(signal),
+	);
 }
 
 export function useSources(): UseQueryResult<CollectorSource[]> {

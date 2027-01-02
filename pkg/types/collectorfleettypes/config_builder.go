@@ -71,6 +71,7 @@ func ConfigSecretFiles(configs ...string) (credentials, certificates []string, e
 	for _, config := range configs {
 		var doc struct {
 			Receivers map[string]any `yaml:"receivers"`
+			Exporters map[string]any `yaml:"exporters"`
 		}
 		if err := yaml.Unmarshal([]byte(config), &doc); err != nil {
 			return nil, nil, errors.WrapInternalf(err, errors.CodeInternal, "failed to read the collector config")
@@ -110,6 +111,19 @@ func ConfigSecretFiles(configs ...string) (credentials, certificates []string, e
 				continue
 			}
 			if tlsCfg, ok := recv["tls"].(map[string]any); ok {
+				for _, key := range []string{"ca_file", "cert_file", "key_file"} {
+					if f, ok := tlsCfg[key].(string); ok {
+						certificates = append(certificates, f)
+					}
+				}
+			}
+		}
+		for _, raw := range doc.Exporters {
+			exp, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			if tlsCfg, ok := exp["tls"].(map[string]any); ok {
 				for _, key := range []string{"ca_file", "cert_file", "key_file"} {
 					if f, ok := tlsCfg[key].(string); ok {
 						certificates = append(certificates, f)

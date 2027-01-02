@@ -67,6 +67,9 @@ export function toSourceFormValues(
 		excludeNamespaces: spec.excludeNamespaces?.join(', ') ?? '',
 		channels: spec.channels?.join('\n') ?? '',
 		clusterIds: source?.clusterIds ?? defaultClusterIds,
+		clusterOverrides: source?.clusterOverrides
+			? { ...source.clusterOverrides }
+			: {},
 	};
 }
 

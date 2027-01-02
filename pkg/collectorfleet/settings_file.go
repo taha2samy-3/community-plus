@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -67,22 +68,33 @@ func (s *service) currentSettings(ctx context.Context, orgID valuer.UUID, signal
 			return nil, err
 		}
 		// A pipeline whose clusters were all deleted runs nowhere.
-		enabled := view.Enabled && (view.AllClusters || len(view.ClusterIDs) > 0)
+		enabled := view.Enabled && (view.AllClusters || len(view.ClusterIDs) > 0 || len(view.LabelSelector) > 0)
 		file.Pipelines = append(file.Pipelines, collectorfleettypes.SettingsPipeline{
-			Signal:       view.Signal,
-			Name:         view.Name,
-			Description:  view.Description,
-			Enabled:      &enabled,
-			AllClusters:  view.AllClusters,
-			Clusters:     clusterNames(view.ClusterIDs, names),
-			PipelineSpec: view.PipelineSpec,
+			Signal:        view.Signal,
+			Name:          view.Name,
+			Description:   view.Description,
+			Enabled:       &enabled,
+			AllClusters:   view.AllClusters,
+			Clusters:      clusterNames(view.ClusterIDs, names),
+			LabelSelector: view.LabelSelector,
+			PipelineSpec:  view.PipelineSpec,
 		})
 	}
 	if signal == "" {
 		for _, cluster := range clusters {
-			file.Clusters = append(file.Clusters, collectorfleettypes.SettingsCluster{
+			sc := collectorfleettypes.SettingsCluster{
 				Name: cluster.Name, DataEndpoint: cluster.DataEndpoint, Labels: cluster.Labels,
-			})
+			}
+			if cluster.DestinationConfig != nil && !reflect.DeepEqual(*cluster.DestinationConfig, collectorfleettypes.DestinationConfig{}) {
+				sc.DestinationConfig = cluster.DestinationConfig
+			}
+			if len(cluster.ExtraDestinations) > 0 {
+				sc.ExtraDestinations = cluster.ExtraDestinations
+			}
+			if len(cluster.RoutingRules) > 0 {
+				sc.RoutingRules = cluster.RoutingRules
+			}
+			file.Clusters = append(file.Clusters, sc)
 		}
 		if err := s.exportSources(ctx, orgID, names, &file); err != nil {
 			return nil, err
@@ -112,12 +124,22 @@ func (s *service) exportSources(ctx context.Context, orgID valuer.UUID, names ma
 		if err != nil {
 			return err
 		}
+		var namedOverrides map[string]collectorfleettypes.SourceClusterOverride
+		for cid, ov := range source.ClusterOverrides {
+			if cname, ok := names[cid]; ok && !ov.IsEmpty() {
+				if namedOverrides == nil {
+					namedOverrides = map[string]collectorfleettypes.SourceClusterOverride{}
+				}
+				namedOverrides[cname] = ov
+			}
+		}
 		file.Sources = append(file.Sources, collectorfleettypes.SettingsSource{
-			Name:     source.Name,
-			Kind:     source.Kind,
-			Enabled:  &source.Enabled,
-			Clusters: clusterNames(links[source.ID.StringValue()], names),
-			Spec:     spec,
+			Name:             source.Name,
+			Kind:             source.Kind,
+			Enabled:          &source.Enabled,
+			Clusters:         clusterNames(links[source.ID.StringValue()], names),
+			ClusterOverrides: namedOverrides,
+			Spec:             spec,
 		})
 	}
 	secrets, err := s.store.ListSecrets(ctx, orgID)
@@ -125,6 +147,13 @@ func (s *service) exportSources(ctx context.Context, orgID valuer.UUID, names ma
 		return err
 	}
 	used := sourcesBySecretFile(sources, secrets)
+	clusters, err := s.store.ListClusters(ctx, orgID)
+	if err != nil {
+		return err
+	}
+	for file, labels := range clustersBySecretFile(clusters, secrets) {
+		used[file] = append(used[file], labels...)
+	}
 	for _, secret := range secrets {
 		if len(used[secret.FileName]) > 0 {
 			file.Secrets = append(file.Secrets, collectorfleettypes.SettingsSecret{
@@ -278,6 +307,23 @@ func (i *settingsImport) clusters(ctx context.Context) error {
 		if err != nil {
 			return inItem(err, "cluster", name)
 		}
+		if cluster.DestinationConfig != nil || len(cluster.ExtraDestinations) > 0 || len(cluster.RoutingRules) > 0 {
+			var cfg collectorfleettypes.DestinationConfig
+			if cluster.DestinationConfig != nil {
+				cfg = *cluster.DestinationConfig
+			}
+			validated, err := collectorfleettypes.ValidateClusterDeliveryPayload(collectorfleettypes.ClusterDeliveryPayload{
+				DestinationConfig: cfg,
+				ExtraDestinations: cluster.ExtraDestinations,
+				RoutingRules:      cluster.RoutingRules,
+			})
+			if err != nil {
+				return inItem(err, "cluster", name)
+			}
+			cluster.DestinationConfig = &validated.DestinationConfig
+			cluster.ExtraDestinations = validated.ExtraDestinations
+			cluster.RoutingRules = validated.RoutingRules
+		}
 		cluster.Name, cluster.DataEndpoint, cluster.Labels = name, endpoint, labels
 		if _, ok := inFile[cluster.Name]; ok {
 			return duplicate("cluster", cluster.Name)
@@ -318,9 +364,21 @@ func (i *settingsImport) clusters(ctx context.Context) error {
 		cluster, exists := existing[want.Name]
 		change := collectorfleettypes.SettingsChange{Kind: collectorfleettypes.SettingsKindCluster, Name: want.Name}
 		if exists {
+			var curCfg, wantCfg collectorfleettypes.DestinationConfig
+			if cluster.DestinationConfig != nil {
+				curCfg = *cluster.DestinationConfig
+			}
+			if want.DestinationConfig != nil {
+				wantCfg = *want.DestinationConfig
+			}
+			deliveryChanged := (want.DestinationConfig != nil || len(want.ExtraDestinations) > 0 || len(want.RoutingRules) > 0) &&
+				(!reflect.DeepEqual(curCfg, wantCfg) ||
+					!reflect.DeepEqual(cluster.ExtraDestinations, want.ExtraDestinations) ||
+					!reflect.DeepEqual(cluster.RoutingRules, want.RoutingRules))
 			change.Fields = changedFields(
 				field{"data endpoint", cluster.DataEndpoint != want.DataEndpoint},
 				field{"labels", !maps.Equal(cluster.Labels, want.Labels)},
+				field{"delivery", deliveryChanged},
 			)
 		} else {
 			// Nobody knows the token. The user replaces it to get the install command.
@@ -341,12 +399,22 @@ func (i *settingsImport) clusters(ctx context.Context) error {
 			continue
 		}
 		cluster.DataEndpoint, cluster.Labels, cluster.UpdatedAt = want.DataEndpoint, want.Labels, i.audit.UpdatedAt
+		if want.DestinationConfig != nil || len(want.ExtraDestinations) > 0 || len(want.RoutingRules) > 0 {
+			cluster.DestinationConfig = want.DestinationConfig
+			cluster.ExtraDestinations = want.ExtraDestinations
+			cluster.RoutingRules = want.RoutingRules
+		}
 		save := i.store.CreateCluster
 		if exists {
 			save = i.store.UpdateCluster
 		}
 		if err := save(ctx, &cluster); err != nil {
 			return err
+		}
+		if exists && (want.DestinationConfig != nil || len(want.ExtraDestinations) > 0 || len(want.RoutingRules) > 0) {
+			if err := i.store.UpdateClusterDelivery(ctx, i.orgID, cluster.ID, cluster.DestinationConfig, cluster.ExtraDestinations, cluster.RoutingRules, i.audit.UpdatedAt); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -446,6 +514,13 @@ func (i *settingsImport) secrets(ctx context.Context) error {
 			}
 		}
 	}
+	for _, cluster := range i.file.Clusters {
+		for _, secName := range collectorfleettypes.DeliverySecretNames(cluster.DestinationConfig, cluster.ExtraDestinations) {
+			if _, ok := names[secName]; !ok {
+				return errors.NewInvalidInputf(errors.CodeInvalidInput, "cluster %q uses secret %q, which is neither here nor in the file", cluster.Name, secName)
+			}
+		}
+	}
 	return nil
 }
 
@@ -499,6 +574,25 @@ func (i *settingsImport) sources(ctx context.Context) error {
 			return errors.WrapInternalf(err, errors.CodeInternal, "failed to encode source spec")
 		}
 		clusterIDs := i.clusterIDsOf(want.Clusters)
+		idStrings := make([]string, len(clusterIDs))
+		for idx, cid := range clusterIDs {
+			idStrings[idx] = cid.StringValue()
+		}
+		var mappedOverrides map[string]collectorfleettypes.SourceClusterOverride
+		for cname, ov := range want.ClusterOverrides {
+			if cid, ok := i.clusterIDs[cname]; ok && !ov.IsEmpty() {
+				if mappedOverrides == nil {
+					mappedOverrides = map[string]collectorfleettypes.SourceClusterOverride{}
+				}
+				mappedOverrides[cid.StringValue()] = ov
+			}
+		}
+		if len(mappedOverrides) > 0 {
+			mappedOverrides, err = collectorfleettypes.ValidateSourceClusterOverrides(want.Kind, name, spec, mappedOverrides, idStrings)
+			if err != nil {
+				return inItem(err, "source", want.Name)
+			}
+		}
 		source, exists := existing[name]
 		change := collectorfleettypes.SettingsChange{Kind: collectorfleettypes.SettingsKindSource, Name: name}
 		if exists {
@@ -517,6 +611,7 @@ func (i *settingsImport) sources(ctx context.Context) error {
 				field{"settings", string(currentSpec) != string(encoded)},
 				field{"on or off", source.Enabled != enabled},
 				field{"clusters", !sameIDs(links[source.ID.StringValue()], clusterIDs)},
+				field{"overrides", !reflect.DeepEqual(source.ClusterOverrides, mappedOverrides)},
 			)
 		} else {
 			source = collectorfleettypes.CollectorSource{
@@ -530,7 +625,7 @@ func (i *settingsImport) sources(ctx context.Context) error {
 		if !i.record(change, exists) {
 			continue
 		}
-		source.Spec, source.Enabled, source.UpdatedAt = string(encoded), enabled, i.audit.UpdatedAt
+		source.Spec, source.Enabled, source.ClusterOverrides, source.UpdatedAt = string(encoded), enabled, mappedOverrides, i.audit.UpdatedAt
 		save := i.store.CreateSource
 		if exists {
 			save = i.store.UpdateSource
@@ -561,16 +656,17 @@ func (i *settingsImport) pipelines(ctx context.Context) error {
 			return inItem(err, "pipeline", want.Name)
 		}
 		enabled := want.Enabled == nil || *want.Enabled
-		if enabled && !want.AllClusters && len(want.Clusters) == 0 {
-			return errors.NewInvalidInputf(errors.CodeInvalidInput, "%s pipeline %q is on, so it must have clusters", want.Signal, want.Name)
+		if enabled && !want.AllClusters && len(want.Clusters) == 0 && len(want.LabelSelector) == 0 {
+			return errors.NewInvalidInputf(errors.CodeInvalidInput, "%s pipeline %q is on, so it must have clusters or a label selector", want.Signal, want.Name)
 		}
 		clusterIDs := i.clusterIDsOf(want.Clusters)
 		update := collectorfleettypes.UpdatablePipeline{
-			Name:         want.Name,
-			Description:  want.Description,
-			Enabled:      enabled,
-			PipelineSpec: want.PipelineSpec,
-			AllClusters:  want.AllClusters,
+			Name:          want.Name,
+			Description:   want.Description,
+			Enabled:       enabled,
+			PipelineSpec:  want.PipelineSpec,
+			AllClusters:   want.AllClusters,
+			LabelSelector: want.LabelSelector,
 		}
 		for _, id := range clusterIDs {
 			update.ClusterIDs = append(update.ClusterIDs, id.StringValue())
@@ -599,7 +695,7 @@ func (i *settingsImport) pipelines(ctx context.Context) error {
 				field{"rules", old.Rules != next.Rules},
 				field{"description", old.Description != next.Description},
 				field{"on or off", old.Enabled != next.Enabled},
-				field{"clusters", old.AllClusters != next.AllClusters || !next.AllClusters && !sameIDs(old.ClusterIDs, clusterIDs)},
+				field{"clusters", old.AllClusters != next.AllClusters || !maps.Equal(old.LabelSelector, next.LabelSelector) || (!next.AllClusters && len(next.LabelSelector) == 0 && !sameIDs(old.ClusterIDs, clusterIDs))},
 			)
 		}
 		imported[next.Signal] = append(imported[next.Signal], next.ID)

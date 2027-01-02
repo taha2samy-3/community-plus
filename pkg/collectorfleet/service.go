@@ -28,6 +28,7 @@ type Service interface {
 	GetCluster(ctx context.Context, orgID, id valuer.UUID) (*collectorfleettypes.GettableCluster, error)
 	UpdateCluster(ctx context.Context, orgID, id valuer.UUID, req *collectorfleettypes.UpdatableCluster) (*collectorfleettypes.GettableCluster, error)
 	UpdateClusterOptions(ctx context.Context, orgID, id valuer.UUID, req *collectorfleettypes.ClusterOptionsPayload) (*collectorfleettypes.GettableCluster, error)
+	UpdateClusterDelivery(ctx context.Context, orgID, id valuer.UUID, req *collectorfleettypes.ClusterDeliveryPayload) (*collectorfleettypes.GettableCluster, error)
 	DeleteCluster(ctx context.Context, orgID, id valuer.UUID) error
 	DeleteCollectorInstance(ctx context.Context, orgID, clusterID valuer.UUID, instanceUID string) error
 	RestartCollector(ctx context.Context, orgID, clusterID valuer.UUID, instanceUID string) error
@@ -85,6 +86,10 @@ type Service interface {
 	GetSnapshot(ctx context.Context, orgID, id valuer.UUID) (*collectorfleettypes.GettableSnapshotWithSamples, error)
 	CreateSnapshot(ctx context.Context, orgID valuer.UUID, user string, req *collectorfleettypes.PostableSnapshot) (*collectorfleettypes.GettableSnapshot, error)
 	DeleteSnapshot(ctx context.Context, orgID, id valuer.UUID) error
+
+	ListBundles(ctx context.Context, orgID valuer.UUID, signal string) ([]collectorfleettypes.GettableBundle, error)
+	CreateBundle(ctx context.Context, orgID valuer.UUID, user string, req *collectorfleettypes.PostableBundle) (*collectorfleettypes.GettableBundle, error)
+	DeleteBundle(ctx context.Context, orgID, id valuer.UUID) error
 }
 
 // liveOpAMPConn is never changed: a collector that gets another UID gets a new entry.
@@ -395,6 +400,39 @@ func (s *service) UpdateClusterOptions(ctx context.Context, orgID, id valuer.UUI
 	return &view, nil
 }
 
+func (s *service) UpdateClusterDelivery(ctx context.Context, orgID, id valuer.UUID, req *collectorfleettypes.ClusterDeliveryPayload) (*collectorfleettypes.GettableCluster, error) {
+	clean, err := collectorfleettypes.ValidateClusterDeliveryPayload(*req)
+	if err != nil {
+		return nil, err
+	}
+	for _, secretName := range collectorfleettypes.DeliverySecretNames(&clean.DestinationConfig, clean.ExtraDestinations) {
+		if _, err := s.store.GetSecretByName(ctx, orgID, secretName); err != nil {
+			return nil, err
+		}
+	}
+	cluster, err := s.store.GetCluster(ctx, orgID, id)
+	if err != nil {
+		return nil, err
+	}
+	now := s.now()
+	if err := s.store.UpdateClusterDelivery(ctx, orgID, id, &clean.DestinationConfig, clean.ExtraDestinations, clean.RoutingRules, now); err != nil {
+		return nil, err
+	}
+	cluster.DestinationConfig = &clean.DestinationConfig
+	cluster.ExtraDestinations = clean.ExtraDestinations
+	cluster.RoutingRules = clean.RoutingRules
+	cluster.UpdatedAt = now
+	instances, err := s.store.ListInstancesByCluster(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	view := s.buildClusterView(*cluster, instances, true)
+	if err := s.addConfigStatus(ctx, *cluster, instances, &view); err != nil {
+		return nil, err
+	}
+	return &view, nil
+}
+
 func (s *service) RestartCollector(ctx context.Context, orgID, clusterID valuer.UUID, instanceUID string) error {
 	if _, err := s.store.GetCluster(ctx, orgID, clusterID); err != nil {
 		return err
@@ -453,6 +491,18 @@ func (s *service) buildClusterView(cluster collectorfleettypes.CollectorCluster,
 	if cluster.RolloutOptions != nil {
 		rolloutOpts = *cluster.RolloutOptions
 	}
+	var destCfg collectorfleettypes.DestinationConfig
+	if cluster.DestinationConfig != nil {
+		destCfg = *cluster.DestinationConfig
+	}
+	extras := cluster.ExtraDestinations
+	if extras == nil {
+		extras = []collectorfleettypes.ExtraDestination{}
+	}
+	rules := cluster.RoutingRules
+	if rules == nil {
+		rules = []collectorfleettypes.RoutingRule{}
+	}
 	view := collectorfleettypes.GettableCluster{
 		ID:                 cluster.ID,
 		OrgID:              cluster.OrgID,
@@ -463,6 +513,9 @@ func (s *service) buildClusterView(cluster collectorfleettypes.CollectorCluster,
 		State:              collectorfleettypes.StateDisconnected,
 		HealthOptions:      healthOpts,
 		RolloutOptions:     rolloutOpts,
+		DestinationConfig:  destCfg,
+		ExtraDestinations:  extras,
+		RoutingRules:       rules,
 		PrevTokenExpiresAt: cluster.PrevTokenExpiresAt,
 		CreatedAt:          cluster.CreatedAt,
 		UpdatedAt:          cluster.UpdatedAt,
@@ -629,10 +682,24 @@ func (s *service) renderClusterConfig(ctx context.Context, cluster collectorflee
 		return nil, err
 	}
 	configSources := make([]collectorfleettypes.ClusterConfigSource, 0, len(sources))
+	clusterIDStr := cluster.ID.StringValue()
 	for _, src := range sources {
 		var spec collectorfleettypes.SourceSpec
 		if err := json.Unmarshal([]byte(src.Spec), &spec); err != nil {
 			return nil, errors.WrapInternalf(err, errors.CodeInternal, "failed to decode source spec for %q", src.Name)
+		}
+		if ov, ok := src.ClusterOverrides[clusterIDStr]; ok {
+			if ov.Paused {
+				continue
+			}
+			if !ov.IsEmpty() {
+				merged := collectorfleettypes.ApplyClusterOverride(spec, ov)
+				_, norm, err := collectorfleettypes.ValidateAndNormalizeSource(src.Kind, src.Name, merged)
+				if err != nil {
+					return nil, errors.NewInvalidInputf(errors.CodeInvalidInput, "source %q cluster override: %v", src.Name, err)
+				}
+				spec = norm
+			}
 		}
 		configSources = append(configSources, collectorfleettypes.ClusterConfigSource{Kind: src.Kind, Name: src.Name, Spec: spec})
 	}
@@ -640,7 +707,7 @@ func (s *service) renderClusterConfig(ctx context.Context, cluster collectorflee
 	if err != nil {
 		return nil, err
 	}
-	steps, err := collectorfleettypes.ProcessorsForCluster(pipelines, cluster.ID)
+	steps, err := collectorfleettypes.ProcessorsForClusterTarget(pipelines, cluster)
 	if err != nil {
 		return nil, err
 	}
@@ -649,8 +716,8 @@ func (s *service) renderClusterConfig(ctx context.Context, cluster collectorflee
 		return nil, err
 	}
 	return &collectorfleettypes.CollectorConfigVersion{
-		ClusterID: cluster.ID, YAML: yamlStr, RoleYAML: roleYAML, Hash: hash, Pipelines: collectorfleettypes.SnapshotPipelines(pipelines, cluster.ID),
-		ClusterName: cluster.Name, ClusterLabels: cluster.Labels, PipelineRules: collectorfleettypes.NewVersionPipelines(pipelines, cluster.ID),
+		ClusterID: cluster.ID, YAML: yamlStr, RoleYAML: roleYAML, Hash: hash, Pipelines: collectorfleettypes.SnapshotPipelinesForCluster(pipelines, cluster),
+		ClusterName: cluster.Name, ClusterLabels: cluster.Labels, PipelineRules: collectorfleettypes.NewVersionPipelinesForCluster(pipelines, cluster),
 	}, nil
 }
 
