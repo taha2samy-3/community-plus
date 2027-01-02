@@ -310,9 +310,9 @@ def test_secrets_sources_pipelines_review_apply_and_restore(
             requests.delete(base.get(f"{PIPELINES_BASE}/{pid}"), headers=_headers(token), timeout=10)
         for sid in source_ids:
             requests.delete(base.get(f"{SOURCES_BASE}/{sid}"), headers=_headers(token), timeout=10)
+        requests.delete(base.get(f"{CLUSTERS_BASE}/{cluster_id}"), headers=_headers(token), timeout=10)
         if secret_id:
             requests.delete(base.get(f"{SECRETS_BASE}/{secret_id}"), headers=_headers(token), timeout=10)
-        requests.delete(base.get(f"{CLUSTERS_BASE}/{cluster_id}"), headers=_headers(token), timeout=10)
 
 
 def test_viewer_is_read_only_and_cannot_see_yaml_or_secrets(

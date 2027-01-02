@@ -51,8 +51,9 @@ test.describe('Collectors — secrets', () => {
 			// A secret still referenced by a source disables deletion.
 			await expect(collectors.secrets.deleteButton(secretName)).toBeDisabled();
 
-			// Remove the source first, then delete the secret cleanly.
+			// Remove the source and reapply cluster config so the secret is no longer deployed, then delete it.
 			await collectors.api.deleteSource(source.id);
+			await collectors.api.applyCluster(cluster.id);
 			await collectors.reload();
 			await expect(collectors.secrets.deleteButton(secretName)).toBeEnabled();
 			await collectors.secrets.deleteButton(secretName).click();
@@ -61,6 +62,7 @@ test.describe('Collectors — secrets', () => {
 			await expect(collectors.secrets.replaceButton(secretName)).toBeHidden();
 		} finally {
 			await collectors.api.deleteSourceByName(sourceName);
+			await collectors.api.deleteCluster(cluster.id);
 			await collectors.api.deleteSecretByName(secretName);
 		}
 	});

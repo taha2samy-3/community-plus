@@ -336,18 +336,18 @@ export function collectorsDriver(page: Page): CollectorsDriver {
 		},
 
 		cleanup: async () => {
-			// Delete dependents first: pipelines & sources before secrets & clusters.
+			// Delete dependents first: pipelines & sources, then clusters (clearing deployedBy), then secrets.
 			for (const id of [...owned.pipelineIds]) {
 				await http.tryDel(`/api/v1/collectors/pipelines/${id}`);
 			}
 			for (const id of [...owned.sourceIds]) {
 				await http.tryDel(`/api/v1/collectors/sources/${id}`);
 			}
-			for (const id of [...owned.secretIds]) {
-				await http.tryDel(`/api/v1/collectors/secrets/${id}`);
-			}
 			for (const id of [...owned.clusterIds]) {
 				await http.tryDel(`/api/v1/collectors/clusters/${id}`);
+			}
+			for (const id of [...owned.secretIds]) {
+				await http.tryDel(`/api/v1/collectors/secrets/${id}`);
 			}
 			owned.pipelineIds.clear();
 			owned.sourceIds.clear();
